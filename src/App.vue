@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onMounted, onBeforeUnmount, watch } from "vue";
+import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import TileGrid from "./components/TileGrid.vue";
 import AddStreamBar from "./components/AddStreamBar.vue";
@@ -36,6 +37,16 @@ function handleAdd(platform: Platform, channel: string, useGpu: boolean) {
   else addStream(platform, channel);
 }
 
+// Option B milestone 1 (see compositor_poc.rs) — manual trigger only, not
+// part of the real tile grid yet. Opens a *separate* window hosting this
+// same page via a DirectComposition-composited WebView2, with a solid
+// color square layered on top of it in the same visual tree, proving a
+// future mpv-fed visual could sit above real DOM content — the thing
+// Option A's opaque top-level overlay window could never do.
+function launchCompositionPoc() {
+  invoke("spawn_composition_poc", { url: window.location.href });
+}
+
 onMounted(async () => {
   restore();
   // Keeps every GPU overlay window positioned over its DOM placeholder as
@@ -66,6 +77,7 @@ onBeforeUnmount(() => {
 <template>
   <main class="app">
     <AddStreamBar @add="handleAdd" />
+    <button class="poc-button" @click="launchCompositionPoc">Option B PoC (DirectComposition)</button>
     <div class="grid-area">
       <div v-if="tiles.length === 0 && gpu.tiles.length === 0" class="empty-hint">
         Add a Twitch channel above to start watching.
@@ -121,5 +133,17 @@ body {
   justify-content: center;
   height: 100%;
   color: #888;
+}
+
+.poc-button {
+  margin: 4px 8px;
+  padding: 4px 10px;
+  align-self: flex-start;
+  background: #333;
+  color: #ccc;
+  border: 1px dashed #666;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 0.8em;
 }
 </style>

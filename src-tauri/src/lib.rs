@@ -1,4 +1,5 @@
 mod commands;
+mod compositor_poc;
 mod mpv;
 mod mpv_gpu;
 mod overlay;
@@ -27,6 +28,7 @@ pub fn run() {
             commands::set_gpu_bounds,
             commands::set_gpu_mute,
             commands::debug_log,
+            compositor_poc::spawn_composition_poc,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
