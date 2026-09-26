@@ -1,0 +1,261 @@
+import { reactive, shallowReactive } from "vue";
+import { invoke, Channel } from "@tauri-apps/api/core";
+import { load, type Store } from "@tauri-apps/plugin-store";
+import type { MpvEventMsg, Platform, TileState } from "./types";
+
+interface TileChannels {
+  frames: Channel<ArrayBuffer>;
+  events: Channel<MpvEventMsg>;
+  onFrame: (buf: ArrayBuffer) => void;
+}
+
+const RECONNECT_BASE_DELAY_MS = 3000;
+const RECONNECT_MAX_DELAY_MS = 30000;
+const LOADING_TIMEOUT_MS = 15000;
+
+let storePromise: Promise<Store> | null = null;
+function getStore(): Promise<Store> {
+  if (!storePromise) storePromise = load("layout.json", { autoSave: true });
+  return storePromise;
+}
+
+export function useTiles() {
+  const tiles = reactive<TileState[]>([]);
+  // Non-reactive: holds live Channel objects + per-tile frame callback, keyed by tile id.
+  const channels = shallowReactive(new Map<string, TileChannels>());
+  // Watchdog: mpv can silently never fire FileLoaded or FileEnded (a stalled
+  // network read with no error), so a tile stuck "loading" too long is
+  // treated as failed and retried, same as an explicit FileEnded-while-loading.
+  const loadingTimeouts = new Map<string, ReturnType<typeof setTimeout>>();
+  // Consecutive-failure count per tile, for exponential reconnect backoff —
+  // a persistently-stalling stream (bad CDN edge, offline channel) would
+  // otherwise retry every few seconds forever, repeatedly adding a fresh
+  // streamlink+mpv load on top of whatever else is already playing.
+  const retryCounts = new Map<string, number>();
+
+  function clearLoadingTimeout(id: string) {
+    const t = loadingTimeouts.get(id);
+    if (t) {
+      clearTimeout(t);
+      loadingTimeouts.delete(id);
+    }
+  }
+
+  /** Schedules an automatic reconnect with exponential backoff (3s, 6s, 12s... capped at 30s). */
+  function scheduleReconnect(id: string) {
+    const tile = findTile(id);
+    if (!tile) return;
+    tile.status = "reconnecting";
+    const attempt = (retryCounts.get(id) ?? 0) + 1;
+    retryCounts.set(id, attempt);
+    const delay = Math.min(RECONNECT_BASE_DELAY_MS * 2 ** (attempt - 1), RECONNECT_MAX_DELAY_MS);
+    setTimeout(() => reload(id), delay);
+  }
+
+  function findTile(id: string): TileState | undefined {
+    return tiles.find((t) => t.id === id);
+  }
+
+  async function persist() {
+    const store = await getStore();
+    await store.set(
+      "tiles",
+      tiles.map((t) => ({ id: t.id, platform: t.platform, channel: t.channel }))
+    );
+  }
+
+  /** Registers the canvas paint callback for a tile; called by Tile.vue on mount. */
+  function setFrameHandler(id: string, cb: (buf: ArrayBuffer) => void) {
+    const ch = channels.get(id);
+    if (ch) ch.onFrame = cb;
+  }
+
+  async function startPlayback(tileId: string) {
+    // Always mutate through the reactive proxy the tiles array hands back —
+    // holding on to the plain object passed into push() bypasses Vue's
+    // reactivity (writes land on the raw target, no re-render is triggered).
+    const tile = findTile(tileId);
+    if (!tile) return;
+    const { platform, channel } = tile;
+
+    const frames = new Channel<ArrayBuffer>();
+    const events = new Channel<MpvEventMsg>();
+    const entry: TileChannels = { frames, events, onFrame: () => {} };
+    channels.set(tileId, entry);
+
+    frames.onmessage = (buf) => entry.onFrame(buf);
+    events.onmessage = (msg) => handleEvent(tileId, msg);
+
+    tile.status = "loading";
+    tile.errorMessage = undefined;
+    try {
+      // Only confirms mpv's loadfile command was *issued* — actual playback
+      // is confirmed by the FileLoaded event in handleEvent(), so status
+      // stays "loading" (with its overlay) until a frame is truly coming.
+      await invoke("add_stream", { tileId, platform, channel, frames, events });
+      clearLoadingTimeout(tileId);
+      loadingTimeouts.set(
+        tileId,
+        setTimeout(() => {
+          const t = findTile(tileId);
+          if (t && t.status === "loading") scheduleReconnect(tileId);
+        }, LOADING_TIMEOUT_MS)
+      );
+    } catch (e) {
+      console.error("add_stream failed for", tileId, e);
+      const t = findTile(tileId);
+      if (t) {
+        t.status = "error";
+        t.errorMessage = String(e);
+      }
+    }
+  }
+
+  function handleEvent(id: string, msg: MpvEventMsg) {
+    console.log("[mpv event]", id, msg.event);
+    const tile = findTile(id);
+    if (!tile) return;
+    if (msg.event === "FileLoaded") {
+      clearLoadingTimeout(id);
+      retryCounts.delete(id);
+      tile.status = "playing";
+      tile.errorMessage = undefined;
+    } else if (msg.event === "FileEnded") {
+      // Fires both when a stream that was playing drops, AND when mpv fails
+      // to start playback in the first place (bad/expired URL, network
+      // hiccup, a stalled CDN edge hitting the network-timeout option) — in
+      // that case FileLoaded never arrives, so status is still "loading".
+      // Either way, retry (with backoff) rather than leaving the tile stuck.
+      if (tile.status === "playing" || tile.status === "loading") {
+        scheduleReconnect(id);
+      }
+    }
+  }
+
+  async function addStream(platform: Platform, channel: string) {
+    const id = crypto.randomUUID();
+    const tile: TileState = { id, platform, channel, muted: true, status: "loading" };
+    tiles.push(tile);
+    await persist();
+    await startPlayback(id);
+  }
+
+  async function removeStream(id: string) {
+    const idx = tiles.findIndex((t) => t.id === id);
+    if (idx === -1) return;
+    tiles.splice(idx, 1);
+    channels.delete(id);
+    clearLoadingTimeout(id);
+    retryCounts.delete(id);
+    await persist();
+    try {
+      await invoke("remove_stream", { tileId: id });
+    } catch (e) {
+      console.error("remove_stream failed", e);
+    }
+  }
+
+  async function reload(id: string) {
+    const tile = findTile(id);
+    if (!tile) return;
+    tile.status = "loading";
+    tile.errorMessage = undefined;
+    try {
+      // As in startPlayback: this only confirms the reload command was
+      // issued, not that mpv is actually playing — FileLoaded (or the
+      // watchdog below) decides that.
+      await invoke("reload_stream", { tileId: id });
+      clearLoadingTimeout(id);
+      loadingTimeouts.set(
+        id,
+        setTimeout(() => {
+          const t = findTile(id);
+          if (t && t.status === "loading") scheduleReconnect(id);
+        }, LOADING_TIMEOUT_MS)
+      );
+    } catch (e) {
+      scheduleReconnect(id);
+    }
+  }
+
+  function reorder(fromId: string, toId: string) {
+    const fromIdx = tiles.findIndex((t) => t.id === fromId);
+    const toIdx = tiles.findIndex((t) => t.id === toId);
+    if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return;
+    const [moved] = tiles.splice(fromIdx, 1);
+    tiles.splice(toIdx, 0, moved);
+    void persist();
+  }
+
+  async function focus(id: string) {
+    for (const t of tiles) t.muted = t.id !== id;
+    try {
+      await invoke("set_focus", { tileId: id });
+    } catch (e) {
+      console.error("set_focus failed", e);
+    }
+  }
+
+  async function toggleMute(id: string) {
+    const tile = findTile(id);
+    if (!tile) return;
+    tile.muted = !tile.muted;
+    try {
+      await invoke("set_mute", { tileId: id, muted: tile.muted });
+    } catch (e) {
+      console.error("set_mute failed", e);
+    }
+  }
+
+  async function resizeTile(id: string, width: number, height: number, attempt = 0) {
+    try {
+      await invoke("resize_tile", { tileId: id, width, height });
+    } catch {
+      // The most common cause here isn't a torn-down tile — it's the
+      // opposite: Tile.vue's ResizeObserver fires almost immediately on
+      // mount, often before add_stream (still resolving via the slow
+      // streamlink subprocess) has registered the tile on the Rust side.
+      // Silently dropping that meant the mpv instance kept its 1x1 default
+      // size forever, rendering a single flat-color pixel stretched over
+      // the whole tile until something else (e.g. a window resize)
+      // happened to fire the observer again. Retry briefly instead.
+      if (attempt < 15 && findTile(id)) {
+        setTimeout(() => resizeTile(id, width, height, attempt + 1), 300);
+      }
+    }
+  }
+
+  async function frameConsumed(id: string) {
+    try {
+      await invoke("frame_consumed", { tileId: id });
+    } catch (e) {
+      console.error("frame_consumed failed", id, e);
+    }
+  }
+
+  async function restore() {
+    const store = await getStore();
+    const saved = (await store.get<{ id: string; platform: Platform; channel: string }[]>(
+      "tiles"
+    )) ?? [];
+    for (const s of saved) {
+      const tile: TileState = { ...s, muted: true, status: "loading" };
+      tiles.push(tile);
+      await startPlayback(tile.id);
+    }
+  }
+
+  return {
+    tiles,
+    addStream,
+    removeStream,
+    reload,
+    reorder,
+    focus,
+    toggleMute,
+    resizeTile,
+    frameConsumed,
+    setFrameHandler,
+    restore,
+  };
+}

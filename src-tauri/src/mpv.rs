@@ -1,0 +1,558 @@
+//! libmpv FFI + per-tile software-render playback.
+//!
+//! Mirrors the approach in xivod-local's `src/main/mpv.ts`: mpv decodes into
+//! an in-memory RGBA pixel buffer via MPV_RENDER_API_TYPE_SW instead of
+//! opening a native window, so N instances can run concurrently with no
+//! window Z-order/compositing to manage. Frames are pushed to the frontend
+//! over a binary Tauri IPC channel and painted onto a <canvas>.
+
+use std::ffi::{c_void, CString};
+use std::os::raw::{c_char, c_double, c_int};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread;
+use std::time::Duration;
+
+use libloading::Library;
+use tauri::ipc::{Channel, Response};
+
+// ─── mpv C API constants ────────────────────────────────────────────────────
+
+const MPV_FORMAT_STRING: c_int = 1;
+const MPV_FORMAT_FLAG: c_int = 3;
+const MPV_FORMAT_DOUBLE: c_int = 5;
+
+const MPV_EVENT_NONE: c_int = 0;
+const MPV_EVENT_END_FILE: c_int = 7;
+const MPV_EVENT_FILE_LOADED: c_int = 8;
+const MPV_EVENT_PROPERTY_CHANGE: c_int = 22;
+
+const MPV_RENDER_PARAM_INVALID: c_int = 0;
+const MPV_RENDER_PARAM_API_TYPE: c_int = 1;
+const MPV_RENDER_PARAM_SW_SIZE: c_int = 17;
+const MPV_RENDER_PARAM_SW_FORMAT: c_int = 18;
+const MPV_RENDER_PARAM_SW_STRIDE: c_int = 19;
+const MPV_RENDER_PARAM_SW_POINTER: c_int = 20;
+const MPV_RENDER_UPDATE_FRAME: u64 = 1;
+
+#[repr(C)]
+struct MpvEvent {
+    event_id: c_int,
+    error: c_int,
+    reply_userdata: u64,
+    data: *mut c_void,
+}
+
+#[repr(C)]
+struct MpvEventProperty {
+    name: *const c_char,
+    format: c_int,
+    data: *mut c_void,
+}
+
+// mpv_event_end_file: reason is first field, ABI-stable across mpv versions.
+// MPV_END_FILE_REASON_EOF=0, STOP=2, QUIT=3, ERROR=4, REDIRECT=5.
+const MPV_END_FILE_REASON_ERROR: c_int = 4;
+#[repr(C)]
+struct MpvEventEndFile {
+    reason: c_int,
+}
+
+// mpv_render_param: { type: i32, _pad: i32, data: *mut c_void } — 16 bytes on x64
+#[repr(C)]
+struct MpvRenderParam {
+    param_type: c_int,
+    _pad: c_int,
+    data: *mut c_void,
+}
+
+// ─── raw function signatures ────────────────────────────────────────────────
+
+type MpvCreate = unsafe extern "C" fn() -> *mut c_void;
+type MpvInitialize = unsafe extern "C" fn(*mut c_void) -> c_int;
+type MpvTerminateDestroy = unsafe extern "C" fn(*mut c_void);
+type MpvSetOptionString =
+    unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char) -> c_int;
+type MpvSetPropertyString =
+    unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char) -> c_int;
+type MpvObserveProperty =
+    unsafe extern "C" fn(*mut c_void, u64, *const c_char, c_int) -> c_int;
+type MpvWaitEvent = unsafe extern "C" fn(*mut c_void, c_double) -> *mut MpvEvent;
+type MpvCommandString = unsafe extern "C" fn(*mut c_void, *const c_char) -> c_int;
+type MpvGetPropertyString = unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_char;
+type MpvFree = unsafe extern "C" fn(*mut c_void);
+type MpvRenderContextCreate =
+    unsafe extern "C" fn(*mut *mut c_void, *mut c_void, *mut MpvRenderParam) -> c_int;
+type MpvRenderContextRender = unsafe extern "C" fn(*mut c_void, *mut MpvRenderParam) -> c_int;
+type MpvRenderContextUpdate = unsafe extern "C" fn(*mut c_void) -> u64;
+type MpvRenderContextReportSwap = unsafe extern "C" fn(*mut c_void);
+type MpvRenderContextFree = unsafe extern "C" fn(*mut c_void);
+
+struct LibMpv {
+    _lib: Library,
+    create: MpvCreate,
+    initialize: MpvInitialize,
+    terminate_destroy: MpvTerminateDestroy,
+    set_option_string: MpvSetOptionString,
+    set_property_string: MpvSetPropertyString,
+    observe_property: MpvObserveProperty,
+    wait_event: MpvWaitEvent,
+    command_string: MpvCommandString,
+    get_property_string: MpvGetPropertyString,
+    free: MpvFree,
+    render_context_create: MpvRenderContextCreate,
+    render_context_render: MpvRenderContextRender,
+    render_context_update: MpvRenderContextUpdate,
+    render_context_report_swap: MpvRenderContextReportSwap,
+    render_context_free: MpvRenderContextFree,
+}
+
+// Safety: all mpv_handle/render_context usage in this module is confined to
+// one dedicated thread per instance; the Library itself is never unloaded
+// while any handle derived from it is alive.
+unsafe impl Send for LibMpv {}
+unsafe impl Sync for LibMpv {}
+
+unsafe fn load_libmpv(dll_path: &PathBuf) -> Result<LibMpv, String> {
+    let lib = unsafe { Library::new(dll_path) }
+        .map_err(|e| format!("failed to load libmpv-2.dll at {:?}: {e}", dll_path))?;
+    macro_rules! sym {
+        ($name:literal) => {
+            unsafe {
+                *lib.get::<_>($name).map_err(|e| {
+                    format!(
+                        "missing symbol {}: {e}",
+                        String::from_utf8_lossy($name)
+                    )
+                })?
+            }
+        };
+    }
+    Ok(LibMpv {
+        create: sym!(b"mpv_create\0"),
+        initialize: sym!(b"mpv_initialize\0"),
+        terminate_destroy: sym!(b"mpv_terminate_destroy\0"),
+        set_option_string: sym!(b"mpv_set_option_string\0"),
+        set_property_string: sym!(b"mpv_set_property_string\0"),
+        observe_property: sym!(b"mpv_observe_property\0"),
+        wait_event: sym!(b"mpv_wait_event\0"),
+        command_string: sym!(b"mpv_command_string\0"),
+        get_property_string: sym!(b"mpv_get_property_string\0"),
+        free: sym!(b"mpv_free\0"),
+        render_context_create: sym!(b"mpv_render_context_create\0"),
+        render_context_render: sym!(b"mpv_render_context_render\0"),
+        render_context_update: sym!(b"mpv_render_context_update\0"),
+        render_context_report_swap: sym!(b"mpv_render_context_report_swap\0"),
+        render_context_free: sym!(b"mpv_render_context_free\0"),
+        _lib: lib,
+    })
+}
+
+fn cstr(s: &str) -> CString {
+    CString::new(s).unwrap_or_default()
+}
+
+static LIBMPV: OnceLock<Arc<LibMpv>> = OnceLock::new();
+
+/// Loads libmpv-2.dll once for the process lifetime and caches it; every
+/// MpvInstance and command call shares the same Arc<LibMpv>.
+fn get_libmpv(dll_path: &PathBuf) -> Result<Arc<LibMpv>, String> {
+    if let Some(lib) = LIBMPV.get() {
+        return Ok(lib.clone());
+    }
+    let lib = Arc::new(unsafe { load_libmpv(dll_path) }?);
+    let _ = LIBMPV.set(lib.clone());
+    Ok(lib)
+}
+
+// ─── frame payload sent to the frontend ─────────────────────────────────────
+
+// Reverted JPEG encoding (tried to cut IPC/paint cost, which does scale with
+// tile size) — in practice the pure-Rust encoder's per-frame CPU cost (no
+// system libjpeg-turbo available; that needs cmake, which isn't installed
+// here) was worse than the transfer cost it was meant to save, on top of an
+// already CPU-constrained pipeline (vd-lavc-threads=2 × N concurrent tiles).
+// Back to raw RGBA; revisit with a SIMD encoder (turbojpeg) if cmake is
+// ever available, or by only encoding for tiles above some size threshold.
+/// Wire format: [u32 width LE][u32 height LE][u32 stride LE][rgba bytes...]
+fn encode_frame(width: u32, height: u32, stride: u32, pixels: &[u8]) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(12 + pixels.len());
+    buf.extend_from_slice(&width.to_le_bytes());
+    buf.extend_from_slice(&height.to_le_bytes());
+    buf.extend_from_slice(&stride.to_le_bytes());
+    buf.extend_from_slice(pixels);
+    buf
+}
+
+#[derive(Clone, serde::Serialize)]
+#[serde(tag = "event", content = "data")]
+pub enum MpvEventMsg {
+    FileLoaded,
+    FileEnded,
+    TimeUpdate { seconds: f64 },
+    DurationChange { seconds: f64 },
+    PauseChange { paused: bool },
+}
+
+/// Wraps a raw mpv handle so it can live inside an Arc<Mutex<_>> shared
+/// across threads. Safe because all dereferences go through libmpv's
+/// documented-thread-safe client API.
+#[derive(Clone, Copy)]
+struct RawHandle(*mut c_void);
+unsafe impl Send for RawHandle {}
+unsafe impl Sync for RawHandle {}
+
+pub struct MpvInstance {
+    handle: Arc<Mutex<RawHandle>>,
+    running: Arc<AtomicBool>,
+    size: Arc<Mutex<(u32, u32)>>,
+    frame_pending: Arc<AtomicBool>,
+    #[allow(dead_code)]
+    events: Channel<MpvEventMsg>,
+    dll_path: PathBuf,
+}
+
+// The raw mpv_handle pointer is only ever touched from the single worker
+// thread spawned in `spawn`; Send/Sync are needed only to store it in
+// Tauri's managed state map.
+unsafe impl Send for MpvInstance {}
+unsafe impl Sync for MpvInstance {}
+
+impl MpvInstance {
+    pub fn spawn(
+        dll_path: PathBuf,
+        frames: Channel<Response>,
+        events: Channel<MpvEventMsg>,
+    ) -> Result<Self, String> {
+        let handle: Arc<Mutex<RawHandle>> = Arc::new(Mutex::new(RawHandle(std::ptr::null_mut())));
+        let running = Arc::new(AtomicBool::new(true));
+        let size = Arc::new(Mutex::new((1u32, 1u32)));
+        let frame_pending = Arc::new(AtomicBool::new(false));
+
+        let handle_for_thread = handle.clone();
+        let running_for_thread = running.clone();
+        let size_for_thread = size.clone();
+        let frame_pending_for_thread = frame_pending.clone();
+        let frames_for_thread = frames.clone();
+        let events_for_thread = events.clone();
+
+        let (init_tx, init_rx) = std::sync::mpsc::channel::<Result<(), String>>();
+        let dll_path_for_instance = dll_path.clone();
+
+        thread::spawn(move || {
+            let api = match get_libmpv(&dll_path) {
+                Ok(a) => a,
+                Err(e) => {
+                    let _ = init_tx.send(Err(e));
+                    return;
+                }
+            };
+
+            let mpv = unsafe { (api.create)() };
+            if mpv.is_null() {
+                let _ = init_tx.send(Err("mpv_create failed".into()));
+                return;
+            }
+
+            let opts: &[(&str, &str)] = &[
+                ("keep-open", "yes"),
+                ("idle", "yes"),
+                ("config", "no"),
+                ("terminal", "no"),
+                ("osc", "no"),
+                ("osd-level", "0"),
+                ("input-default-bindings", "no"),
+                ("input-vo-keyboard", "no"),
+                // "-copy" hwdec variants decode on the GPU then copy the
+                // frame back to system memory, which the sw render API
+                // needs — cuts CPU decode load a lot with several
+                // concurrent tiles, vs. hwdec=no (fully CPU-bound decode).
+                ("hwdec", "auto-copy"),
+                ("vo", "libmpv"),
+                // xivod-local never needed these: it plays one local file at
+                // a time, decoded from disk with no other instance competing
+                // for CPU. We run N concurrent *live network* decodes, so:
+                // - ffmpeg's default per-decoder thread count is generous
+                //   (scales with core count); N instances each spinning up
+                //   that many threads causes real contention/context-switch
+                //   overhead a single-instance player never sees. Cap it.
+                ("vd-lavc-threads", "2"),
+                // Explicit rather than relying on mpv's default — drop
+                // decoded frames to keep up with the live edge instead of
+                // letting a momentary stall (common with several tiles
+                // competing for CPU) snowball into growing desync/backlog.
+                ("framedrop", "vo"),
+                // Ported from the user's own mpv.conf (tuned for smooth
+                // Twitch playback): a much bigger cache than mpv's tiny
+                // network-stream defaults, and — the important part —
+                // cache-pause=no so a momentary underrun (more likely here
+                // with several tiles competing for CPU/network) doesn't
+                // freeze playback outright; it just plays through with
+                // whatever's buffered and lets framedrop catch up instead.
+                // Sized per-tile (not the user's 500M) since this is
+                // multiplied across N concurrent instances.
+                ("cache", "yes"),
+                ("demuxer-max-bytes", "128MiB"),
+                ("demuxer-max-back-bytes", "64MiB"),
+                ("cache-pause", "no"),
+                // Some CDN edges stall mid-stream (data trickles in, cache
+                // fills, but decode position barely advances) with no error
+                // — mpv has no default timeout for this. Give up after 10s
+                // of no progress so FileEnded actually fires and the
+                // frontend's reconnect logic can retry against a
+                // (hopefully different) edge instead of hanging.
+                ("network-timeout", "10"),
+            ];
+            for (k, v) in opts {
+                unsafe {
+                    (api.set_option_string)(mpv, cstr(k).as_ptr(), cstr(v).as_ptr());
+                }
+            }
+
+            let init_err = unsafe { (api.initialize)(mpv) };
+            if init_err != 0 {
+                let _ = init_tx.send(Err(format!("mpv_initialize failed: {init_err}")));
+                return;
+            }
+
+            unsafe {
+                (api.observe_property)(mpv, 1, cstr("time-pos").as_ptr(), MPV_FORMAT_DOUBLE);
+                (api.observe_property)(mpv, 2, cstr("duration").as_ptr(), MPV_FORMAT_DOUBLE);
+                (api.observe_property)(mpv, 3, cstr("pause").as_ptr(), MPV_FORMAT_FLAG);
+            }
+
+            let api_type = cstr("sw");
+            let mut init_params = [
+                MpvRenderParam {
+                    param_type: MPV_RENDER_PARAM_API_TYPE,
+                    _pad: 0,
+                    data: api_type.as_ptr() as *mut c_void,
+                },
+                MpvRenderParam {
+                    param_type: MPV_RENDER_PARAM_INVALID,
+                    _pad: 0,
+                    data: std::ptr::null_mut(),
+                },
+            ];
+            let mut render_ctx: *mut c_void = std::ptr::null_mut();
+            let rc_err = unsafe {
+                (api.render_context_create)(&mut render_ctx, mpv, init_params.as_mut_ptr())
+            };
+            if rc_err != 0 {
+                let _ = init_tx.send(Err(format!("mpv_render_context_create failed: {rc_err}")));
+                unsafe { (api.terminate_destroy)(mpv) };
+                return;
+            }
+
+            *handle_for_thread.lock().unwrap() = RawHandle(mpv);
+            let _ = init_tx.send(Ok(()));
+
+            let mut pixel_buf: Vec<u8> = Vec::new();
+            let mut cur_w = 0u32;
+            let mut cur_h = 0u32;
+            let mut file_opened = false;
+
+            while running_for_thread.load(Ordering::Relaxed) {
+                for _ in 0..64 {
+                    let ev_ptr = unsafe { (api.wait_event)(mpv, 0.0) };
+                    if ev_ptr.is_null() {
+                        break;
+                    }
+                    let ev = unsafe { &*ev_ptr };
+                    if ev.event_id == MPV_EVENT_NONE {
+                        break;
+                    }
+                    match ev.event_id {
+                        MPV_EVENT_FILE_LOADED => {
+                            file_opened = true;
+                            let _ = events_for_thread.send(MpvEventMsg::FileLoaded);
+                        }
+                        MPV_EVENT_END_FILE => {
+                            // mpv fires END_FILE for far more than "the stream
+                            // died" — e.g. eof/stop/quit/redirect — and with
+                            // keep-open=yes/idle=yes on a live HLS stream it's
+                            // common to see a benign END_FILE immediately
+                            // followed by a fresh FILE_LOADED as mpv internally
+                            // re-opens the input. Treating every END_FILE as a
+                            // dropped connection turned that normal transition
+                            // into a reconnect storm (fresh streamlink
+                            // resolution + reload every couple seconds).
+                            // Only reason 4 (ERROR) is an actual failure.
+                            let reason = if ev.data.is_null() {
+                                None
+                            } else {
+                                Some(unsafe { (*(ev.data as *const MpvEventEndFile)).reason })
+                            };
+                            if reason == Some(MPV_END_FILE_REASON_ERROR) {
+                                let _ = events_for_thread.send(MpvEventMsg::FileEnded);
+                            }
+                        }
+                        MPV_EVENT_PROPERTY_CHANGE => {
+                            if ev.data.is_null() {
+                                continue;
+                            }
+                            let prop = unsafe { &*(ev.data as *mut MpvEventProperty) };
+                            if prop.data.is_null() {
+                                continue;
+                            }
+                            let name = unsafe {
+                                std::ffi::CStr::from_ptr(prop.name).to_string_lossy()
+                            };
+                            match (name.as_ref(), prop.format) {
+                                ("time-pos", MPV_FORMAT_DOUBLE) => {
+                                    let v = unsafe { *(prop.data as *const c_double) };
+                                    let _ = events_for_thread
+                                        .send(MpvEventMsg::TimeUpdate { seconds: v });
+                                }
+                                ("duration", MPV_FORMAT_DOUBLE) => {
+                                    let v = unsafe { *(prop.data as *const c_double) };
+                                    let _ = events_for_thread
+                                        .send(MpvEventMsg::DurationChange { seconds: v });
+                                }
+                                ("pause", MPV_FORMAT_FLAG) => {
+                                    let v = unsafe { *(prop.data as *const c_int) };
+                                    let _ = events_for_thread
+                                        .send(MpvEventMsg::PauseChange { paused: v != 0 });
+                                }
+                                _ => {}
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+
+                if file_opened {
+                    let flags = unsafe { (api.render_context_update)(render_ctx) };
+                    if flags & MPV_RENDER_UPDATE_FRAME != 0
+                        && !frame_pending_for_thread.load(Ordering::Relaxed)
+                    {
+                        let (w, h) = *size_for_thread.lock().unwrap();
+                        let w = w.max(1);
+                        let h = h.max(1);
+                        let stride = w * 4;
+                        let needed = (stride * h) as usize;
+                        if pixel_buf.len() != needed {
+                            pixel_buf = vec![0u8; needed];
+                            cur_w = w;
+                            cur_h = h;
+                        }
+
+                        let mut size_buf = [cur_w as i32, cur_h as i32];
+                        let mut fmt_buf = *b"rgba\0";
+                        let mut stride_buf: u64 = (cur_w * 4) as u64;
+
+                        let mut render_params = [
+                            MpvRenderParam {
+                                param_type: MPV_RENDER_PARAM_SW_SIZE,
+                                _pad: 0,
+                                data: size_buf.as_mut_ptr() as *mut c_void,
+                            },
+                            MpvRenderParam {
+                                param_type: MPV_RENDER_PARAM_SW_FORMAT,
+                                _pad: 0,
+                                data: fmt_buf.as_mut_ptr() as *mut c_void,
+                            },
+                            MpvRenderParam {
+                                param_type: MPV_RENDER_PARAM_SW_STRIDE,
+                                _pad: 0,
+                                data: &mut stride_buf as *mut u64 as *mut c_void,
+                            },
+                            MpvRenderParam {
+                                param_type: MPV_RENDER_PARAM_SW_POINTER,
+                                _pad: 0,
+                                data: pixel_buf.as_mut_ptr() as *mut c_void,
+                            },
+                            MpvRenderParam {
+                                param_type: MPV_RENDER_PARAM_INVALID,
+                                _pad: 0,
+                                data: std::ptr::null_mut(),
+                            },
+                        ];
+
+                        let rc = unsafe {
+                            (api.render_context_render)(render_ctx, render_params.as_mut_ptr())
+                        };
+                        if rc == 0 {
+                            unsafe { (api.render_context_report_swap)(render_ctx) };
+                            frame_pending_for_thread.store(true, Ordering::Relaxed);
+                            let payload = encode_frame(cur_w, cur_h, cur_w * 4, &pixel_buf);
+                            let _ = frames_for_thread.send(Response::new(payload));
+                        }
+                    }
+                }
+
+                thread::sleep(Duration::from_millis(8));
+            }
+
+            unsafe {
+                (api.render_context_free)(render_ctx);
+                (api.terminate_destroy)(mpv);
+            }
+        });
+
+        init_rx
+            .recv()
+            .map_err(|e| format!("mpv worker thread died before init: {e}"))??;
+
+        Ok(Self {
+            handle,
+            running,
+            size,
+            frame_pending,
+            events,
+            dll_path: dll_path_for_instance,
+        })
+    }
+
+    fn with_handle<R>(&self, f: impl FnOnce(*mut c_void) -> R) -> Option<R> {
+        let h = self.handle.lock().unwrap().0;
+        if h.is_null() {
+            None
+        } else {
+            Some(f(h))
+        }
+    }
+
+    pub fn load_url(&self, url: &str) -> Result<(), String> {
+        eprintln!("[mpv] load_url called at {:?}: {url}", std::time::Instant::now());
+        let api = get_libmpv(&self.dll_path)?;
+        let escaped = url.replace('"', "\\\"");
+        let cmd = format!("loadfile \"{escaped}\"");
+        self.with_handle(|h| unsafe { (api.command_string)(h, cstr(&cmd).as_ptr()) });
+        Ok(())
+    }
+
+    pub fn set_size(&self, w: u32, h: u32) {
+        *self.size.lock().unwrap() = (w.max(1), h.max(1));
+    }
+
+    pub fn frame_consumed(&self) {
+        self.frame_pending.store(false, Ordering::Relaxed);
+    }
+
+    pub fn set_property_string(&self, name: &str, value: &str) {
+        if let Ok(api) = get_libmpv(&self.dll_path) {
+            self.with_handle(|h| unsafe {
+                (api.set_property_string)(h, cstr(name).as_ptr(), cstr(value).as_ptr())
+            });
+        }
+    }
+
+    pub fn command(&self, args: &[String]) {
+        if let Ok(api) = get_libmpv(&self.dll_path) {
+            let cmd = args.join(" ");
+            self.with_handle(|h| unsafe { (api.command_string)(h, cstr(&cmd).as_ptr()) });
+        }
+    }
+
+    pub fn quit(&self) {
+        self.running.store(false, Ordering::Relaxed);
+    }
+}
+
+impl Drop for MpvInstance {
+    fn drop(&mut self) {
+        self.quit();
+    }
+}

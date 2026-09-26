@@ -1,0 +1,173 @@
+<script setup lang="ts">
+import { onMounted, onBeforeUnmount, ref } from "vue";
+import type { TileState } from "../types";
+
+const props = defineProps<{ tile: TileState }>();
+const emit = defineEmits<{
+  remove: [id: string];
+  reload: [id: string];
+  focus: [id: string];
+  toggleMute: [id: string];
+  resize: [id: string, width: number, height: number];
+  frameConsumed: [id: string];
+  registerFrameHandler: [id: string, cb: (buf: ArrayBuffer) => void];
+  dragReorder: [fromId: string, toId: string];
+}>();
+
+const canvasRef = ref<HTMLCanvasElement | null>(null);
+let ctx: CanvasRenderingContext2D | null = null;
+let resizeObserver: ResizeObserver | null = null;
+
+// Reverted JPEG decoding (createImageBitmap) — the encoder-side CPU cost
+// (pure-Rust, no system libjpeg-turbo available) made playback worse, not
+// better, on top of an already CPU-constrained decode pipeline. Back to raw
+// RGBA; see the matching revert note in mpv.rs's encode_frame.
+function paintFrame(buf: ArrayBuffer) {
+  const view = new DataView(buf);
+  const width = view.getUint32(0, true);
+  const height = view.getUint32(4, true);
+  const pixels = new Uint8ClampedArray(buf, 12, width * height * 4);
+
+  const canvas = canvasRef.value;
+  if (!canvas || !ctx) return;
+  if (canvas.width !== width) canvas.width = width;
+  if (canvas.height !== height) canvas.height = height;
+  ctx.putImageData(new ImageData(pixels, width, height), 0, 0);
+  emit("frameConsumed", props.tile.id);
+}
+
+onMounted(() => {
+  ctx = canvasRef.value?.getContext("2d") ?? null;
+  emit("registerFrameHandler", props.tile.id, paintFrame);
+
+  const container = canvasRef.value?.parentElement;
+  if (container) {
+    resizeObserver = new ResizeObserver((entries) => {
+      const { width, height } = entries[0].contentRect;
+      emit("resize", props.tile.id, Math.round(width), Math.round(height));
+    });
+    resizeObserver.observe(container);
+  }
+});
+
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect();
+});
+
+function onDragStart(e: DragEvent) {
+  e.dataTransfer?.setData("text/tile-id", props.tile.id);
+  e.dataTransfer!.effectAllowed = "move";
+}
+
+function onDrop(e: DragEvent) {
+  e.preventDefault();
+  const fromId = e.dataTransfer?.getData("text/tile-id");
+  if (fromId && fromId !== props.tile.id) emit("dragReorder", fromId, props.tile.id);
+}
+</script>
+
+<template>
+  <div
+    class="tile"
+    :class="{ focused: !tile.muted }"
+    draggable="true"
+    @dragstart="onDragStart"
+    @dragover.prevent
+    @drop="onDrop"
+    @click="emit('focus', tile.id)"
+  >
+    <canvas ref="canvasRef" class="tile-canvas"></canvas>
+
+    <div v-if="tile.status !== 'playing'" class="tile-overlay">
+      <span v-if="tile.status === 'loading'">Loading {{ tile.channel }}…</span>
+      <span v-else-if="tile.status === 'reconnecting'">Reconnecting…</span>
+      <span v-else-if="tile.status === 'error'">{{ tile.errorMessage ?? "Error" }}</span>
+    </div>
+
+    <div class="tile-bar" @click.stop>
+      <span class="tile-label">{{ tile.channel }}</span>
+      <button title="Mute/unmute" @click="emit('toggleMute', tile.id)">
+        {{ tile.muted ? "🔇" : "🔊" }}
+      </button>
+      <button title="Reload stream" @click="emit('reload', tile.id)">⟳</button>
+      <button title="Remove tile" @click="emit('remove', tile.id)">✕</button>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.tile {
+  position: relative;
+  background: #000;
+  border: 2px solid transparent;
+  border-radius: 4px;
+  overflow: hidden;
+  min-width: 0;
+  min-height: 0;
+}
+
+.tile.focused {
+  border-color: #6a5cff;
+}
+
+.tile-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+  background: #111;
+}
+
+.tile-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #eee;
+  background: rgba(0, 0, 0, 0.55);
+  font-size: 0.9em;
+  pointer-events: none;
+}
+
+.tile-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.7));
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.tile:hover .tile-bar {
+  opacity: 1;
+}
+
+.tile-label {
+  flex: 1;
+  color: #fff;
+  font-size: 0.8em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tile-bar button {
+  background: rgba(255, 255, 255, 0.1);
+  border: none;
+  color: #fff;
+  border-radius: 3px;
+  padding: 2px 6px;
+  cursor: pointer;
+  font-size: 0.85em;
+}
+
+.tile-bar button:hover {
+  background: rgba(255, 255, 255, 0.25);
+}
+</style>

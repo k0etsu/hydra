@@ -1,0 +1,26 @@
+mod commands;
+mod mpv;
+mod streamlink;
+
+use commands::AppState;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_store::Builder::new().build())
+        .manage(AppState::new())
+        .invoke_handler(tauri::generate_handler![
+            commands::add_stream,
+            commands::remove_stream,
+            commands::reload_stream,
+            commands::resize_tile,
+            commands::frame_consumed,
+            commands::set_mute,
+            commands::set_volume,
+            commands::set_focus,
+            commands::toggle_pause,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

@@ -1,0 +1,60 @@
+//! Resolves a channel/platform pair to a direct playable media URL via the
+//! `streamlink` CLI, so mpv never has to deal with Twitch's page/iframe/ads.
+
+use std::process::Command;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+pub fn channel_url(platform: &str, channel: &str) -> Result<String, String> {
+    match platform {
+        "twitch" => Ok(format!("https://twitch.tv/{channel}")),
+        "youtube" => Ok(if channel.starts_with("http") {
+            channel.to_string()
+        } else {
+            format!("https://youtube.com/{channel}/live")
+        }),
+        other => Err(format!("unsupported platform: {other}")),
+    }
+}
+
+/// Runs `streamlink --stream-url <url> best` and returns the resolved URL.
+pub fn resolve_stream_url(platform: &str, channel: &str) -> Result<String, String> {
+    let url = channel_url(platform, channel)?;
+
+    let mut cmd = Command::new("streamlink");
+    cmd.arg("--stream-url").arg(&url).arg("best");
+    if platform == "twitch" {
+        cmd.arg("--twitch-disable-ads");
+        cmd.arg("--twitch-low-latency");
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let output = cmd
+        .output()
+        .map_err(|e| format!("failed to run streamlink (is it installed / on PATH?): {e}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let msg = stderr
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .or_else(|| stdout.lines().rev().find(|l| !l.trim().is_empty()))
+            .unwrap_or("channel is likely offline")
+            .trim()
+            .to_string();
+        return Err(format!("streamlink couldn't resolve {channel}: {msg}"));
+    }
+
+    let resolved = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if resolved.is_empty() {
+        return Err(format!("streamlink returned no URL for {channel}"));
+    }
+    Ok(resolved)
+}
