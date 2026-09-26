@@ -6,6 +6,7 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 
 use crate::mpv::{MpvEventMsg, MpvInstance};
+use crate::mpv_gpu::MpvGpuInstance;
 use crate::streamlink;
 
 struct Tile {
@@ -14,9 +15,16 @@ struct Tile {
     channel: String,
 }
 
+/// Option A tiles — see mpv_gpu.rs/overlay.rs. Kept in a separate map from
+/// the SW-render `tiles` above so the two rendering paths stay independent.
+struct GpuTile {
+    instance: MpvGpuInstance,
+}
+
 #[derive(Default)]
 pub struct AppState {
     tiles: Mutex<HashMap<String, Tile>>,
+    gpu_tiles: Mutex<HashMap<String, GpuTile>>,
 }
 
 impl AppState {
@@ -173,5 +181,70 @@ pub fn toggle_pause(state: State<'_, AppState>, tile_id: String) -> Result<(), S
         .get(&tile_id)
         .ok_or_else(|| format!("no such tile: {tile_id}"))?;
     tile.instance.command(&["cycle".into(), "pause".into()]);
+    Ok(())
+}
+
+// ─── Option A: GPU-rendered overlay-window tiles ────────────────────────────
+
+#[tauri::command]
+pub async fn add_gpu_stream(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    tile_id: String,
+    platform: String,
+    channel: String,
+    events: Channel<MpvEventMsg>,
+) -> Result<(), String> {
+    let dll = dll_path(&app)?;
+    let instance = MpvGpuInstance::spawn(dll, events)?;
+
+    let url = streamlink::resolve_stream_url(&platform, &channel)?;
+    instance.load_url(&url)?;
+    instance.set_property_string("mute", "yes");
+
+    state
+        .gpu_tiles
+        .lock()
+        .unwrap()
+        .insert(tile_id, GpuTile { instance });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn remove_gpu_stream(state: State<'_, AppState>, tile_id: String) -> Result<(), String> {
+    if let Some(tile) = state.gpu_tiles.lock().unwrap().remove(&tile_id) {
+        tile.instance.quit();
+    }
+    Ok(())
+}
+
+/// x/y/width/height are absolute screen coordinates in physical pixels —
+/// the frontend computes these from the tile element's DOM rect plus the
+/// main window's screen position (see resizeGpuTile in useTiles.ts).
+#[tauri::command]
+pub fn set_gpu_bounds(
+    state: State<'_, AppState>,
+    tile_id: String,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+) -> Result<(), String> {
+    let guard = state.gpu_tiles.lock().unwrap();
+    let tile = guard
+        .get(&tile_id)
+        .ok_or_else(|| format!("no such gpu tile: {tile_id}"))?;
+    tile.instance.set_bounds(x, y, width, height);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_gpu_mute(state: State<'_, AppState>, tile_id: String, muted: bool) -> Result<(), String> {
+    let guard = state.gpu_tiles.lock().unwrap();
+    let tile = guard
+        .get(&tile_id)
+        .ok_or_else(|| format!("no such gpu tile: {tile_id}"))?;
+    tile.instance
+        .set_property_string("mute", if muted { "yes" } else { "no" });
     Ok(())
 }

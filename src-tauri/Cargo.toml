@@ -24,6 +24,18 @@ tauri-plugin-store = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 libloading = "0.8"
+# Option A (see mpv_gpu.rs / overlay.rs): native borderless windows that host
+# a hardware-GPU-rendered mpv surface, positioned to track each tile's
+# on-screen rect. Avoids the SW-render pixel-over-IPC pipeline entirely.
+[target.'cfg(windows)'.dependencies]
+# Pinned to match the version tauri/wry/webview2-com already pull in —
+# otherwise cargo builds two incompatible copies of HWND et al.
+windows = { version = "=0.61.3", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

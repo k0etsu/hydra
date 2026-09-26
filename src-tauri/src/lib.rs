@@ -1,5 +1,7 @@
 mod commands;
 mod mpv;
+mod mpv_gpu;
+mod overlay;
 mod streamlink;
 
 use commands::AppState;
@@ -20,6 +22,10 @@ pub fn run() {
             commands::set_volume,
             commands::set_focus,
             commands::toggle_pause,
+            commands::add_gpu_stream,
+            commands::remove_gpu_stream,
+            commands::set_gpu_bounds,
+            commands::set_gpu_mute,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
