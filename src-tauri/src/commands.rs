@@ -9,6 +9,15 @@ use crate::mpv::{MpvEventMsg, MpvInstance};
 use crate::mpv_gpu::MpvGpuInstance;
 use crate::streamlink;
 
+/// Diagnostic passthrough: prints to the terminal running `tauri dev`.
+/// Devtools has repeatedly been unreliable to drive via UI automation in
+/// this session — this is a much more robust channel for frontend debug
+/// output while that's the case.
+#[tauri::command]
+pub fn debug_log(message: String) {
+    eprintln!("[js] {message}");
+}
+
 struct Tile {
     instance: MpvInstance,
     platform: String,

@@ -266,6 +266,7 @@ impl MpvGpuInstance {
     /// how the frontend computes these from the tile's DOM rect plus the
     /// main window's screen position.
     pub fn set_bounds(&self, x: i32, y: i32, w: i32, h: i32) {
+        eprintln!("[mpv_gpu] set_bounds x={x} y={y} w={w} h={h}");
         if let Some(handle) = *self.overlay.lock().unwrap() {
             crate::overlay::set_window_bounds(handle, x, y, w, h);
         }

@@ -37,6 +37,8 @@ function addGpuStream() {
 
 onMounted(async () => {
   restore();
+  // Keeps every GPU overlay window (see useGpuTiles.ts / mpv_gpu.rs)
+  // positioned over its DOM placeholder as the main window moves/resizes.
   const appWindow = getCurrentWindow();
   unlistenMove = await appWindow.onMoved(() => gpu.syncAllBounds());
   unlistenResize = await appWindow.onResized(() => gpu.syncAllBounds());

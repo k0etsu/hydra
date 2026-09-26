@@ -3,6 +3,15 @@ import { invoke, Channel } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { MpvEventMsg, Platform, TileState } from "./types";
 
+// See the note on debug_log in commands.rs — devtools has been unreliable
+// to drive via UI automation this session, so route diagnostics through the
+// terminal instead. Fire-and-forget; never let a logging call itself throw.
+function dlog(...args: unknown[]) {
+  const line = args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" ");
+  console.log(line);
+  invoke("debug_log", { message: line }).catch(() => {});
+}
+
 // Option A prototype: each tile here is a native overlay window positioned
 // to track a DOM placeholder element's on-screen rect (see GpuTile.vue),
 // hosting a hardware-GPU-rendered mpv surface instead of the SW-render +
@@ -85,28 +94,27 @@ export function useGpuTiles() {
   /** Converts a DOM element's viewport rect to absolute physical screen
    * coordinates and repositions that tile's native overlay window. */
   async function syncBounds(id: string) {
-    const el = elements.get(id);
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    if (rect.width < 1 || rect.height < 1) return;
-
-    const appWindow = getCurrentWindow();
-    const [innerPos, scale] = await Promise.all([
-      appWindow.innerPosition(),
-      appWindow.scaleFactor(),
-    ]);
-
-    const x = Math.round(innerPos.x + rect.left * scale);
-    const y = Math.round(innerPos.y + rect.top * scale);
-    const width = Math.round(rect.width * scale);
-    const height = Math.round(rect.height * scale);
-
     try {
+      const el = elements.get(id);
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 1 || rect.height < 1) return;
+
+      const appWindow = getCurrentWindow();
+      const innerPos = await appWindow.innerPosition();
+      const scale = await appWindow.scaleFactor();
+
+      const x = Math.round(innerPos.x + rect.left * scale);
+      const y = Math.round(innerPos.y + rect.top * scale);
+      const width = Math.round(rect.width * scale);
+      const height = Math.round(rect.height * scale);
+
       await invoke("set_gpu_bounds", { tileId: id, x, y, width, height });
-    } catch {
-      // tile may not be registered on the Rust side yet (add_gpu_stream
-      // still resolving via streamlink) — same race as resizeTile in
-      // useTiles.ts. Not retried here yet; revisit if this proves flaky.
+    } catch (e) {
+      // Most commonly: the tile isn't registered on the Rust side yet
+      // (add_gpu_stream still resolving via streamlink). Not retried here
+      // yet — the next move/resize event will simply try again.
+      dlog("[gpu syncBounds]", id, "failed:", String(e));
     }
   }
 

@@ -26,6 +26,7 @@ pub fn run() {
             commands::remove_gpu_stream,
             commands::set_gpu_bounds,
             commands::set_gpu_mute,
+            commands::debug_log,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
