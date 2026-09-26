@@ -26,6 +26,7 @@
 //! Wired up for manual testing via the `spawn_composition_poc` Tauri
 //! command — not part of the normal tile-grid UI.
 
+use std::cell::RefCell;
 use std::sync::mpsc;
 
 use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
@@ -45,26 +46,89 @@ use windows::{
         },
         System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::{
-            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, PeekMessageW,
-            PostQuitMessage, RegisterClassExW, ShowWindow, TranslateMessage, CS_HREDRAW,
-            CS_VREDRAW, MSG, PM_REMOVE, SW_SHOW, WM_DESTROY, WNDCLASSEXW, WS_EX_APPWINDOW,
+            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
+            PeekMessageW, PostQuitMessage, RegisterClassExW, ShowWindow, TranslateMessage,
+            CS_HREDRAW, CS_VREDRAW, MSG, PM_REMOVE, SW_SHOW, WM_DESTROY, WM_LBUTTONDOWN,
+            WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+            WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WM_SIZE, WNDCLASSEXW, WS_EX_APPWINDOW,
             WS_OVERLAPPEDWINDOW,
         },
     },
 };
 
+// WebView2's composition mode gives WebView2 no HWND of its own, so Windows
+// has nothing to route WM_MOUSEMOVE/WM_LBUTTONDOWN/etc or focus to — the
+// host window (this one) must forward them itself via SendMouseInput and
+// MoveFocus. Stashed thread-local (not passed through wnd_proc's opaque
+// C callback signature) since everything here runs on one dedicated thread.
+thread_local! {
+    static HOST: RefCell<Option<(ICoreWebView2CompositionController, ICoreWebView2Controller)>> =
+        const { RefCell::new(None) };
+}
+
+fn forward_mouse_input(msg: u32, wparam: WPARAM, lparam: LPARAM) {
+    HOST.with(|host| {
+        let host = host.borrow();
+        let Some((composition_controller, _)) = host.as_ref() else { return };
+        // WM_* mouse message values and COREWEBVIEW2_MOUSE_EVENT_KIND values
+        // are numerically identical by design (both mirror the Win32 codes),
+        // so the message id can be passed straight through.
+        let kind = COREWEBVIEW2_MOUSE_EVENT_KIND(msg as i32);
+        // Low word of wParam is the same MK_* button/modifier bitmask Win32
+        // uses, which WebView2's virtual-keys flags are defined to match.
+        let virtual_keys = COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS((wparam.0 & 0xFFFF) as i32);
+        let mouse_data = if msg == WM_MOUSEWHEEL {
+            (wparam.0 >> 16) as u32
+        } else {
+            0
+        };
+        let point = POINT {
+            x: (lparam.0 & 0xFFFF) as i16 as i32,
+            y: ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
+        };
+        unsafe {
+            let _ = composition_controller.SendMouseInput(kind, virtual_keys, mouse_data, point);
+        }
+    });
+}
+
+unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match msg {
+        WM_DESTROY => {
+            unsafe { PostQuitMessage(0) };
+            return LRESULT(0);
+        }
+        WM_SETFOCUS => {
+            HOST.with(|host| {
+                if let Some((_, controller)) = host.borrow().as_ref() {
+                    unsafe { let _ = controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC); }
+                }
+            });
+        }
+        WM_SIZE => {
+            HOST.with(|host| {
+                if let Some((_, controller)) = host.borrow().as_ref() {
+                    let mut rect = RECT::default();
+                    unsafe {
+                        let _ = GetClientRect(hwnd, &mut rect);
+                        let _ = controller.SetBounds(rect);
+                    }
+                }
+            });
+        }
+        WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP
+        | WM_MBUTTONDOWN | WM_MBUTTONUP | WM_MOUSEWHEEL => {
+            forward_mouse_input(msg, wparam, lparam);
+        }
+        _ => {}
+    }
+    unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+}
+
 const CLASS_NAME: &str = "StreamMultiviewCompositionPocWindow";
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
-unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if msg == WM_DESTROY {
-        unsafe { PostQuitMessage(0) };
-        return LRESULT(0);
-    }
-    unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
 
 fn create_window() -> windows::core::Result<HWND> {
@@ -227,6 +291,9 @@ fn run(navigate_url: String) -> windows::core::Result<()> {
         controller.SetBounds(RECT { left: 0, top: 0, right: 900, bottom: 700 })?;
         controller.SetIsVisible(true)?;
     }
+    HOST.with(|host| {
+        *host.borrow_mut() = Some((composition_controller.clone(), controller.clone()));
+    });
 
     let webview = unsafe { controller.CoreWebView2()? };
     let url = HSTRING::from(navigate_url);
@@ -265,6 +332,7 @@ fn run(navigate_url: String) -> windows::core::Result<()> {
         }
     }
 
+    HOST.with(|host| *host.borrow_mut() = None);
     unsafe {
         let _ = DestroyWindow(hwnd);
     }
