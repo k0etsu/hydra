@@ -2,15 +2,18 @@
 import { ref } from "vue";
 import type { Platform } from "../types";
 
-const emit = defineEmits<{ add: [platform: Platform, channel: string] }>();
+const emit = defineEmits<{
+  add: [platform: Platform, channel: string, useGpu: boolean];
+}>();
 
 const platform = ref<Platform>("twitch");
 const channel = ref("");
+const useGpu = ref(false);
 
 function submit() {
   const name = channel.value.trim().replace(/^https?:\/\/(www\.)?(twitch\.tv|youtube\.com)\//, "");
   if (!name) return;
-  emit("add", platform.value, name);
+  emit("add", platform.value, name, useGpu.value);
   channel.value = "";
 }
 </script>
@@ -22,6 +25,10 @@ function submit() {
       <option value="youtube">YouTube</option>
     </select>
     <input v-model="channel" placeholder="channel name or URL" />
+    <label class="gpu-toggle" title="Option A: real GPU-hardware-decoded video via a native overlay window, instead of the default software-render pipeline">
+      <input type="checkbox" v-model="useGpu" />
+      GPU (experimental)
+    </label>
     <button type="submit">Add stream</button>
   </form>
 </template>
@@ -46,6 +53,15 @@ function submit() {
 
 .add-bar input {
   flex: 1;
+}
+
+.gpu-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: #aaa;
+  font-size: 0.85em;
+  white-space: nowrap;
 }
 
 .add-bar button {

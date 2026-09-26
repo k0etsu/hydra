@@ -22,6 +22,14 @@ export function useGpuTiles() {
   // DOM elements whose bounding rect defines where each tile's native
   // overlay window should be positioned — registered by GpuTile.vue.
   const elements = new Map<string, HTMLElement>();
+  // Per-tile monotonic counter so that during a continuous drag-resize
+  // (many rapid onMoved/onResized events, each triggering an async
+  // syncBounds with 2+ awaited IPC round-trips) an older call that happens
+  // to resolve *after* a newer one can't clobber it with a stale position —
+  // observed as the overlay window visibly lagging behind/jumping back to
+  // an old spot mid-drag.
+  const syncSeq = new Map<string, number>();
+  let cachedScale: number | null = null;
 
   function findTile(id: string): TileState | undefined {
     return tiles.find((t) => t.id === id);
@@ -73,6 +81,7 @@ export function useGpuTiles() {
     if (idx === -1) return;
     tiles.splice(idx, 1);
     elements.delete(id);
+    syncSeq.delete(id);
     try {
       await invoke("remove_gpu_stream", { tileId: id });
     } catch (e) {
@@ -94,6 +103,8 @@ export function useGpuTiles() {
   /** Converts a DOM element's viewport rect to absolute physical screen
    * coordinates and repositions that tile's native overlay window. */
   async function syncBounds(id: string) {
+    const mySeq = (syncSeq.get(id) ?? 0) + 1;
+    syncSeq.set(id, mySeq);
     try {
       const el = elements.get(id);
       if (!el) return;
@@ -101,8 +112,20 @@ export function useGpuTiles() {
       if (rect.width < 1 || rect.height < 1) return;
 
       const appWindow = getCurrentWindow();
+      // scaleFactor (DPI) essentially never changes mid-drag — cache it to
+      // cut one of the (otherwise 3) sequential IPC round-trips per call,
+      // which matters a lot for how far behind the overlay lags during a
+      // continuous drag-resize.
+      if (cachedScale === null) cachedScale = await appWindow.scaleFactor();
+      const scale = cachedScale;
       const innerPos = await appWindow.innerPosition();
-      const scale = await appWindow.scaleFactor();
+
+      // A newer syncBounds call for this same tile has started (and may
+      // already have finished) since this one did — its result is more
+      // current than whatever we're about to compute, so drop this one
+      // rather than risk overwriting a correct newer position with a stale
+      // one once our own awaits above finally resolve.
+      if (syncSeq.get(id) !== mySeq) return;
 
       const x = Math.round(innerPos.x + rect.left * scale);
       const y = Math.round(innerPos.y + rect.top * scale);

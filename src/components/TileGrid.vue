@@ -1,9 +1,14 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import Tile from "./Tile.vue";
+import GpuTile from "./GpuTile.vue";
 import type { TileState } from "../types";
 
-const props = defineProps<{ tiles: TileState[] }>();
+// gpuTiles (Option A — see useGpuTiles.ts) share the same grid as the
+// default SW-render tiles so total tile count (both kinds combined)
+// determines the auto layout, even though the two are driven by separate
+// composables under the hood.
+const props = defineProps<{ tiles: TileState[]; gpuTiles: TileState[] }>();
 const emit = defineEmits<{
   remove: [id: string];
   reload: [id: string];
@@ -13,11 +18,17 @@ const emit = defineEmits<{
   frameConsumed: [id: string];
   registerFrameHandler: [id: string, cb: (buf: ArrayBuffer) => void];
   dragReorder: [fromId: string, toId: string];
+  gpuRemove: [id: string];
+  gpuToggleMute: [id: string];
+  gpuRegister: [id: string, el: HTMLElement];
+  gpuUnregister: [id: string];
+  gpuResize: [id: string];
 }>();
 
 // Near-square auto layout, same default behavior as Holodex multiview.
-const cols = computed(() => Math.max(1, Math.ceil(Math.sqrt(props.tiles.length))));
-const rows = computed(() => Math.max(1, Math.ceil(props.tiles.length / cols.value)));
+const totalCount = computed(() => props.tiles.length + props.gpuTiles.length);
+const cols = computed(() => Math.max(1, Math.ceil(Math.sqrt(totalCount.value))));
+const rows = computed(() => Math.max(1, Math.ceil(totalCount.value / cols.value)));
 </script>
 
 <template>
@@ -40,6 +51,16 @@ const rows = computed(() => Math.max(1, Math.ceil(props.tiles.length / cols.valu
       @frame-consumed="(id) => emit('frameConsumed', id)"
       @register-frame-handler="(id, cb) => emit('registerFrameHandler', id, cb)"
       @drag-reorder="(from, to) => emit('dragReorder', from, to)"
+    />
+    <GpuTile
+      v-for="tile in gpuTiles"
+      :key="tile.id"
+      :tile="tile"
+      @remove="(id) => emit('gpuRemove', id)"
+      @toggle-mute="(id) => emit('gpuToggleMute', id)"
+      @register="(id, el) => emit('gpuRegister', id, el)"
+      @unregister="(id) => emit('gpuUnregister', id)"
+      @resize="(id) => emit('gpuResize', id)"
     />
   </div>
 </template>

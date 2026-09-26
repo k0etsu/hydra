@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref } from "vue";
+import { nextTick, onMounted, onBeforeUnmount, watch } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import TileGrid from "./components/TileGrid.vue";
 import AddStreamBar from "./components/AddStreamBar.vue";
-import GpuTile from "./components/GpuTile.vue";
 import { useTiles } from "./useTiles";
 import { useGpuTiles } from "./useGpuTiles";
+import type { Platform } from "./types";
 
 const {
   tiles,
@@ -21,28 +21,41 @@ const {
   restore,
 } = useTiles();
 
-// Option A prototype — see useGpuTiles.ts. Kept in its own section rather
-// than mixed into the main grid while this is being proven out.
+// Option A — see useGpuTiles.ts / mpv_gpu.rs. GPU tiles share the same
+// TileGrid as the default SW-render tiles (see TileGrid.vue) but are driven
+// by a separate composable, since the two rendering paths (canvas paint vs.
+// native overlay window) have very different plumbing under the hood.
+// Not yet persisted across restarts like the SW tiles are (restore() only
+// covers useTiles' own store) — a follow-up once this has had more mileage.
 const gpu = useGpuTiles();
-const gpuChannelInput = ref("");
 let unlistenMove: (() => void) | undefined;
 let unlistenResize: (() => void) | undefined;
 
-function addGpuStream() {
-  const name = gpuChannelInput.value.trim();
-  if (!name) return;
-  gpu.addStream("twitch", name);
-  gpuChannelInput.value = "";
+function handleAdd(platform: Platform, channel: string, useGpu: boolean) {
+  if (useGpu) gpu.addStream(platform, channel);
+  else addStream(platform, channel);
 }
 
 onMounted(async () => {
   restore();
-  // Keeps every GPU overlay window (see useGpuTiles.ts / mpv_gpu.rs)
-  // positioned over its DOM placeholder as the main window moves/resizes.
+  // Keeps every GPU overlay window positioned over its DOM placeholder as
+  // the main window moves/resizes.
   const appWindow = getCurrentWindow();
   unlistenMove = await appWindow.onMoved(() => gpu.syncAllBounds());
   unlistenResize = await appWindow.onResized(() => gpu.syncAllBounds());
 });
+
+// Adding/removing *any* tile (SW or GPU) reflows the shared CSS grid, which
+// can shift a GPU tile's on-screen position without changing its size — the
+// one case its own ResizeObserver (see GpuTile.vue) won't catch. Re-sync
+// after the DOM has actually reflowed to the new tile count.
+watch(
+  () => tiles.length + gpu.tiles.length,
+  async () => {
+    await nextTick();
+    gpu.syncAllBounds();
+  }
+);
 
 onBeforeUnmount(() => {
   unlistenMove?.();
@@ -52,14 +65,15 @@ onBeforeUnmount(() => {
 
 <template>
   <main class="app">
-    <AddStreamBar @add="addStream" />
+    <AddStreamBar @add="handleAdd" />
     <div class="grid-area">
-      <div v-if="tiles.length === 0" class="empty-hint">
+      <div v-if="tiles.length === 0 && gpu.tiles.length === 0" class="empty-hint">
         Add a Twitch channel above to start watching.
       </div>
       <TileGrid
         v-else
         :tiles="tiles"
+        :gpu-tiles="gpu.tiles"
         @remove="removeStream"
         @reload="reload"
         @focus="focus"
@@ -68,28 +82,12 @@ onBeforeUnmount(() => {
         @frame-consumed="frameConsumed"
         @register-frame-handler="setFrameHandler"
         @drag-reorder="reorder"
+        @gpu-remove="gpu.removeStream"
+        @gpu-toggle-mute="gpu.toggleMute"
+        @gpu-register="gpu.registerElement"
+        @gpu-unregister="gpu.unregisterElement"
+        @gpu-resize="gpu.syncBounds"
       />
-    </div>
-
-    <!-- Option A prototype section — see useGpuTiles.ts / mpv_gpu.rs -->
-    <div class="gpu-section">
-      <form class="gpu-add-bar" @submit.prevent="addGpuStream">
-        <span class="gpu-label">GPU test (Option A):</span>
-        <input v-model="gpuChannelInput" placeholder="twitch channel" />
-        <button type="submit">Add</button>
-      </form>
-      <div v-if="gpu.tiles.length > 0" class="gpu-grid">
-        <GpuTile
-          v-for="tile in gpu.tiles"
-          :key="tile.id"
-          :tile="tile"
-          @remove="gpu.removeStream"
-          @toggle-mute="gpu.toggleMute"
-          @register="gpu.registerElement"
-          @unregister="gpu.unregisterElement"
-          @resize="gpu.syncBounds"
-        />
-      </div>
     </div>
   </main>
 </template>
@@ -123,49 +121,5 @@ body {
   justify-content: center;
   height: 100%;
   color: #888;
-}
-
-.gpu-section {
-  border-top: 1px solid #333;
-  flex-shrink: 0;
-}
-
-.gpu-add-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px;
-  background: #1a1a1a;
-}
-
-.gpu-label {
-  color: #aaa;
-  font-size: 0.85em;
-}
-
-.gpu-add-bar input {
-  flex: 1;
-  padding: 4px 8px;
-  border-radius: 4px;
-  border: 1px solid #444;
-  background: #222;
-  color: #eee;
-}
-
-.gpu-add-bar button {
-  padding: 4px 12px;
-  border-radius: 4px;
-  border: none;
-  background: #6a5cff;
-  color: #fff;
-  cursor: pointer;
-}
-
-.gpu-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 4px;
-  padding: 4px;
-  height: 240px;
 }
 </style>

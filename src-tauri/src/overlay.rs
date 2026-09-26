@@ -21,9 +21,12 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, PeekMessageW,
     RegisterClassExW, SetWindowPos, ShowWindow, TranslateMessage, CS_HREDRAW, CS_VREDRAW, MSG,
-    PM_REMOVE, SWP_NOACTIVATE, SW_SHOWNOACTIVATE, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_POPUP,
+    PM_REMOVE, SWP_NOACTIVATE, SW_SHOWNOACTIVATE, WNDCLASSEXW, WM_NCHITTEST, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
 };
+
+// Not exposed as a typed constant by the `windows` crate at this version.
+const HTTRANSPARENT: LRESULT = LRESULT(-1);
 
 const CLASS_NAME: &str = "StreamMultiviewOverlay";
 
@@ -32,8 +35,16 @@ fn class_name_wide() -> Vec<u16> {
 }
 
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    // WS_EX_TRANSPARENT alone mainly affects paint order, not hit-testing —
+    // the reliable way to make a window fully click-through (so DOM buttons
+    // drawn over the video in the webview underneath stay clickable) is to
+    // answer every hit-test as "not here", which tells Windows to route the
+    // mouse message to whatever is next in Z-order instead.
+    if msg == WM_NCHITTEST {
+        return HTTRANSPARENT;
+    }
     // mpv's vo=gpu drives its own D3D/OpenGL swap chain against this window;
-    // we don't need to handle any messages ourselves beyond the defaults.
+    // we don't need to handle any other messages ourselves.
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
 
@@ -95,7 +106,12 @@ impl OverlayWindow {
                 // NOACTIVATE: never steals focus from the main app window.
                 // TOOLWINDOW: hidden from taskbar/alt-tab — this is a video
                 // surface, not a real top-level app window.
-                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                // TRANSPARENT: click-through — mouse input passes to
+                // whatever is underneath (our webview), so DOM controls
+                // (mute/remove buttons) drawn over the video stay clickable
+                // and clicking the video area can still reach the tile's
+                // click-to-focus handler. mpv doesn't need mouse input here.
+                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT,
                 PCWSTR(class_name.as_ptr()),
                 PCWSTR::null(),
                 WS_POPUP,
