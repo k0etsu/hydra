@@ -138,7 +138,13 @@ export function useTiles() {
     const id = crypto.randomUUID();
     const tile: TileState = { id, platform, channel, muted: true, status: "loading" };
     tiles.push(tile);
-    await persist();
+    // Deliberately not awaited: restore() goes tiles.push() -> startPlayback()
+    // with no gap, and only that path has been reliably rendering video on a
+    // cold WebView2 profile — addStream() used to await this IPC round trip
+    // (save_layout) before startPlayback(), the one structural difference
+    // between the two for a single, isolated tile. Matching restore()'s
+    // immediate timing here to test/fix that.
+    void persist();
     await startPlayback(id);
   }
 
