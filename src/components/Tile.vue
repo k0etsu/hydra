@@ -28,11 +28,31 @@ let resizeObserver: ResizeObserver | null = null;
 // WebView2's PostWebMessageAsJson can only carry JSON, not a raw binary
 // buffer like Tauri's old Channel<Response> did — known CPU cost regression,
 // see the matching note in mpv.rs's encode_frame.
+//
+// The naive atob()+charCodeAt loop below is a classic JS perf trap: atob()
+// itself is native, but the subsequent per-byte JS loop is not, and its cost
+// scales with pixel count — exactly why playback got choppier as tiles got
+// bigger (fewer tiles / larger window). WebView2's Chromium is new enough to
+// have the native Uint8Array.fromBase64 (decodes in native code, no JS loop
+// at all); fall back to the manual loop only if it's ever unavailable.
+const hasNativeBase64 = typeof (Uint8Array as unknown as { fromBase64?: unknown }).fromBase64 === "function";
+
+function decodeBase64ToBytes(data: string): Uint8ClampedArray<ArrayBuffer> {
+  if (hasNativeBase64) {
+    const bytes = (Uint8Array as unknown as { fromBase64: (s: string) => Uint8Array }).fromBase64(data);
+    const pixels = new Uint8ClampedArray(bytes.length);
+    pixels.set(bytes); // bulk memcpy, not an element-wise JS loop
+    return pixels;
+  }
+  const binary = atob(data);
+  const bytes = new Uint8ClampedArray(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
 function paintFrame(frame: FramePayload) {
   const { width, height, data } = frame;
-  const binary = atob(data);
-  const pixels = new Uint8ClampedArray(binary.length);
-  for (let i = 0; i < binary.length; i++) pixels[i] = binary.charCodeAt(i);
+  const pixels = decodeBase64ToBytes(data);
 
   const canvas = canvasRef.value;
   if (!canvas || !ctx) return;
