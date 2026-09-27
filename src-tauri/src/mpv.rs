@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use libloading::Library;
 
@@ -357,6 +357,7 @@ impl MpvInstance {
             let mut cur_w = 0u32;
             let mut cur_h = 0u32;
             let mut file_opened = false;
+            let mut pending_since: Option<Instant> = None;
 
             while running_for_thread.load(Ordering::Relaxed) {
                 for _ in 0..64 {
@@ -444,6 +445,29 @@ impl MpvInstance {
 
                 if file_opened {
                     let flags = unsafe { (api.render_context_update)(render_ctx) };
+
+                    // Backpressure gate: don't render+send a new frame until
+                    // the frontend acks the last one via frame_consumed().
+                    // But WebView2's PostWebMessageAsJson (bridge.rs) has no
+                    // delivery guarantee back to us, and a multi-MB
+                    // base64-encoded frame payload has been observed to be
+                    // silently dropped in transit on rare occasions — when
+                    // that happens the ack this gate waits for never comes,
+                    // wedging the tile on a permanently black canvas forever
+                    // even though mpv keeps decoding fine underneath (the
+                    // events channel, carrying much smaller payloads, is
+                    // unaffected, so status still flips to "playing"). Treat
+                    // a stale pending flag as a lost ack and force a fresh
+                    // attempt rather than waiting indefinitely.
+                    if frame_pending_for_thread.load(Ordering::Relaxed) {
+                        if pending_since.is_some_and(|t: Instant| t.elapsed() > Duration::from_millis(750)) {
+                            frame_pending_for_thread.store(false, Ordering::Relaxed);
+                            pending_since = None;
+                        }
+                    } else {
+                        pending_since = None;
+                    }
+
                     if flags & MPV_RENDER_UPDATE_FRAME != 0
                         && !frame_pending_for_thread.load(Ordering::Relaxed)
                     {
@@ -496,6 +520,7 @@ impl MpvInstance {
                         if rc == 0 {
                             unsafe { (api.render_context_report_swap)(render_ctx) };
                             frame_pending_for_thread.store(true, Ordering::Relaxed);
+                            pending_since = Some(Instant::now());
                             let payload = encode_frame(cur_w, cur_h, &pixel_buf);
                             bridge_for_thread.send_event(frames_channel, payload);
                         }
