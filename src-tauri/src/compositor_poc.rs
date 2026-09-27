@@ -265,6 +265,135 @@ fn create_composition_controller(
     wait_with_pump(rx)?
 }
 
+// Milestone 3: Tauri's invoke()/Channel system only works because wry
+// registers a custom `ipc://` protocol on its webview and intercepts
+// requests to it — there is no such protocol here, since this window's
+// WebView2 isn't created by wry at all. This is a minimal replacement
+// built directly on WebView2's own message-passing primitives:
+// `chrome.webview.postMessage` (JS -> native, always a JSON string here)
+// and `PostWebMessageAsJson` (native -> JS, arrives as a parsed object on
+// the `message` event, per WebView2's own contract). Not yet handling the
+// real command set (add_stream, add_gpu_stream, ...) — just proving the
+// round trip with a "ping" command before migrating the frontend over.
+const BRIDGE_INIT_JS: &str = r#"
+window.__hostBridge = (function () {
+  let nextId = 1;
+  const pending = new Map();
+  const channelListeners = new Map();
+  window.chrome.webview.addEventListener('message', (event) => {
+    const msg = event.data;
+    if (msg && msg.kind === 'reply') {
+      const p = pending.get(msg.id);
+      if (p) {
+        pending.delete(msg.id);
+        if (msg.ok) p.resolve(msg.result); else p.reject(new Error(msg.error));
+      }
+    } else if (msg && msg.kind === 'event') {
+      const cb = channelListeners.get(msg.channelId);
+      if (cb) cb(msg.payload);
+    }
+  });
+  return {
+    invoke(cmd, args) {
+      return new Promise((resolve, reject) => {
+        const id = nextId++;
+        pending.set(id, { resolve, reject });
+        window.chrome.webview.postMessage(JSON.stringify({ kind: 'invoke', id, cmd, args: args || {} }));
+      });
+    },
+    registerChannel(channelId, cb) {
+      channelListeners.set(channelId, cb);
+    },
+  };
+})();
+window.__hostBridge.invoke('ping', { msg: 'hello from js' })
+  .then((result) => { window.__hostBridge.invoke('jslog', { text: 'PING OK: ' + JSON.stringify(result) }); })
+  .catch((err) => { window.__hostBridge.invoke('jslog', { text: 'PING FAILED: ' + err.message }); });
+"#;
+
+#[derive(serde::Deserialize)]
+struct InvokeMessage {
+    kind: String,
+    id: u32,
+    cmd: String,
+    args: serde_json::Value,
+}
+
+#[derive(serde::Serialize)]
+struct ReplyMessage<'a> {
+    kind: &'a str,
+    id: u32,
+    ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    result: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+/// Dispatches one decoded invoke message to its command handler. Only
+/// "ping" exists so far — this is where add_stream/add_gpu_stream/etc.
+/// get wired in once the transport itself is proven.
+fn dispatch_ipc_command(webview: &ICoreWebView2, msg: InvokeMessage) {
+    eprintln!("[compositor_poc] IPC invoke received: cmd={} args={}", msg.cmd, msg.args);
+    let reply = match msg.cmd.as_str() {
+        "ping" => ReplyMessage { kind: "reply", id: msg.id, ok: true, result: Some(msg.args), error: None },
+        "jslog" => {
+            if let Some(text) = msg.args.get("text").and_then(|v| v.as_str()) {
+                eprintln!("[compositor_poc] [js] {text}");
+            }
+            ReplyMessage { kind: "reply", id: msg.id, ok: true, result: None, error: None }
+        }
+        other => ReplyMessage {
+            kind: "reply",
+            id: msg.id,
+            ok: false,
+            result: None,
+            error: Some(format!("unknown command: {other}")),
+        },
+    };
+    if let Ok(json) = serde_json::to_string(&reply) {
+        unsafe {
+            let _ = webview.PostWebMessageAsJson(&HSTRING::from(json));
+        }
+    }
+}
+
+fn setup_ipc_bridge(webview: &ICoreWebView2) -> webview2_com::Result<()> {
+    let (tx, rx) = mpsc::channel();
+    unsafe {
+        webview.AddScriptToExecuteOnDocumentCreated(
+            &HSTRING::from(BRIDGE_INIT_JS),
+            &AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |error_code, _id| {
+                tx.send(error_code).ok();
+                Ok(())
+            })),
+        )?;
+    }
+    wait_with_pump(rx)??;
+
+    let webview_for_handler = webview.clone();
+    let mut token = 0i64;
+    unsafe {
+        webview.add_WebMessageReceived(
+            &WebMessageReceivedEventHandler::create(Box::new(move |_sender, args| {
+                if let Some(args) = args {
+                    let mut raw = windows::core::PWSTR::null();
+                    unsafe { args.TryGetWebMessageAsString(&mut raw)? };
+                    let json = take_pwstr(raw);
+                    match serde_json::from_str::<InvokeMessage>(&json) {
+                        Ok(msg) if msg.kind == "invoke" => dispatch_ipc_command(&webview_for_handler, msg),
+                        Ok(_) => {}
+                        Err(e) => eprintln!("[compositor_poc] bad IPC message from JS: {e}"),
+                    }
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+    }
+    Ok(())
+}
+
 fn run(navigate_url: String) -> windows::core::Result<()> {
     let hwnd = create_window()?;
 
@@ -296,6 +425,7 @@ fn run(navigate_url: String) -> windows::core::Result<()> {
     });
 
     let webview = unsafe { controller.CoreWebView2()? };
+    setup_ipc_bridge(&webview).map_err(poc_err_to_windows)?;
     let url = HSTRING::from(navigate_url);
     unsafe { webview.Navigate(&url)? };
 
