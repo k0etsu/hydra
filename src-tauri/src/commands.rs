@@ -1,21 +1,30 @@
+//! Command handlers dispatched by the IPC bridge (see bridge.rs/host.rs).
+//! These used to be `#[tauri::command]` functions taking `State<AppState>`/
+//! `AppHandle`/`tauri::ipc::Channel` — rewritten as plain functions over a
+//! shared `Arc<AppState>` and `Bridge`, since nothing here is wry-hosted
+//! anymore and Tauri's command macros have no transport to dispatch over.
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use tauri::ipc::Channel;
-use tauri::{AppHandle, Manager, State};
+use serde::Deserialize;
+use serde_json::Value;
 
-use crate::mpv::{MpvEventMsg, MpvInstance};
+use crate::bridge::Bridge;
+use crate::mpv::MpvInstance;
 use crate::mpv_gpu::MpvGpuInstance;
 use crate::streamlink;
 
-/// Diagnostic passthrough: prints to the terminal running `tauri dev`.
-/// Devtools has repeatedly been unreliable to drive via UI automation in
-/// this session — this is a much more robust channel for frontend debug
-/// output while that's the case.
-#[tauri::command]
-pub fn debug_log(message: String) {
-    eprintln!("[js] {message}");
+#[derive(Deserialize)]
+struct DebugLogArgs {
+    message: String,
+}
+
+pub fn debug_log(_state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
+    let a: DebugLogArgs = arg(&args)?;
+    eprintln!("[js] {}", a.message);
+    Ok(Value::Null)
 }
 
 struct Tile {
@@ -42,36 +51,88 @@ impl AppState {
     }
 }
 
-fn dll_path(app: &AppHandle) -> Result<PathBuf, String> {
-    if cfg!(debug_assertions) {
-        // `tauri dev` runs `cargo run` directly and never copies bundle
-        // resources next to the exe (that only happens on `tauri build`),
-        // so BaseDirectory::Resource points at a nonexistent file in dev.
-        // Read straight from the source resources/ folder instead.
-        let dev_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/libmpv-2.dll");
-        if dev_path.exists() {
-            return Ok(dev_path);
-        }
+/// Was resolved via `tauri::path`'s BaseDirectory::Resource; that resolver
+/// no longer exists here, so this replicates the same dev-vs-bundled
+/// fallback by hand: the source resources/ folder in dev (matches
+/// CARGO_MANIFEST_DIR, since `cargo run` never copies bundle resources next
+/// to the exe), or an exe-relative resources/ folder for a packaged build.
+fn dll_path() -> Result<PathBuf, String> {
+    let dev_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/libmpv-2.dll");
+    if dev_path.exists() {
+        return Ok(dev_path);
     }
-    app.path()
-        .resolve("libmpv-2.dll", tauri::path::BaseDirectory::Resource)
-        .map_err(|e| format!("could not locate libmpv-2.dll resource: {e}"))
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|p| p.to_path_buf()))
+        .ok_or("could not determine executable directory")?;
+    let bundled = exe_dir.join("resources/libmpv-2.dll");
+    if bundled.exists() {
+        return Ok(bundled);
+    }
+    Err("could not locate libmpv-2.dll (checked dev resources/ and exe-relative resources/)".into())
 }
 
-#[tauri::command]
-pub async fn add_stream(
-    app: AppHandle,
-    state: State<'_, AppState>,
+fn layout_path() -> Result<PathBuf, String> {
+    let appdata = std::env::var("APPDATA").map_err(|_| "APPDATA not set".to_string())?;
+    let dir = PathBuf::from(appdata).join("stream-multiview");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.join("layout.json"))
+}
+
+fn arg<T: for<'de> Deserialize<'de>>(args: &Value) -> Result<T, String> {
+    serde_json::from_value(args.clone()).map_err(|e| format!("bad arguments: {e}"))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SavedTile {
+    id: String,
+    platform: String,
+    channel: String,
+}
+
+#[derive(Deserialize)]
+struct SaveLayoutArgs {
+    tiles: Vec<SavedTile>,
+}
+
+pub fn save_layout(_state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
+    let a: SaveLayoutArgs = arg(&args)?;
+    let tiles = a.tiles;
+    let path = layout_path()?;
+    let json = serde_json::to_string(&tiles.iter().map(|t| serde_json::json!({
+        "id": t.id, "platform": t.platform, "channel": t.channel,
+    })).collect::<Vec<_>>()).map_err(|e| e.to_string())?;
+    std::fs::write(&path, json).map_err(|e| e.to_string())?;
+    Ok(Value::Null)
+}
+
+pub fn load_layout(_state: &AppState, _bridge: &Bridge, _args: Value) -> Result<Value, String> {
+    let path = layout_path()?;
+    if !path.exists() {
+        return Ok(Value::Array(vec![]));
+    }
+    let raw = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let value: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    Ok(value)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AddStreamArgs {
     tile_id: String,
     platform: String,
     channel: String,
-    frames: Channel<tauri::ipc::Response>,
-    events: Channel<MpvEventMsg>,
-) -> Result<(), String> {
-    let dll = dll_path(&app)?;
-    let instance = MpvInstance::spawn(dll, frames, events)?;
+    frames: u32,
+    events: u32,
+}
 
-    let url = streamlink::resolve_stream_url(&platform, &channel)?;
+pub fn add_stream(state: &AppState, bridge: &Bridge, args: Value) -> Result<Value, String> {
+    let a: AddStreamArgs = arg(&args)?;
+    let dll = dll_path()?;
+    let instance = MpvInstance::spawn(dll, bridge.clone(), a.frames, a.events)?;
+
+    let url = streamlink::resolve_stream_url(&a.platform, &a.channel)?;
     instance.load_url(&url)?;
     instance.set_property_string("mute", "yes");
     // New tiles always start muted (see useTiles.ts) — skip decoding audio
@@ -79,29 +140,35 @@ pub async fn add_stream(
     instance.set_property_string("aid", "no");
 
     state.tiles.lock().unwrap().insert(
-        tile_id,
+        a.tile_id,
         Tile {
             instance,
-            platform,
-            channel,
+            platform: a.platform,
+            channel: a.channel,
         },
     );
-    Ok(())
+    Ok(Value::Null)
 }
 
-#[tauri::command]
-pub fn remove_stream(state: State<'_, AppState>, tile_id: String) -> Result<(), String> {
-    if let Some(tile) = state.tiles.lock().unwrap().remove(&tile_id) {
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TileIdArgs {
+    tile_id: String,
+}
+
+pub fn remove_stream(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
+    let a: TileIdArgs = arg(&args)?;
+    if let Some(tile) = state.tiles.lock().unwrap().remove(&a.tile_id) {
         tile.instance.quit();
     }
-    Ok(())
+    Ok(Value::Null)
 }
 
 /// Re-resolves the channel's stream URL and reloads it into the same tile
 /// (used both for the manual "reload" button and frontend-driven auto-retry
 /// after a stream drop / URL expiry).
-#[tauri::command]
-pub fn reload_stream(state: State<'_, AppState>, tile_id: String) -> Result<(), String> {
+pub fn reload_stream(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
+    let a: TileIdArgs = arg(&args)?;
     // Don't hold the tiles lock across the slow streamlink subprocess call —
     // frame_consumed() needs this same lock on every rendered frame, for
     // every tile, so holding it here stalls every other tile's render loop
@@ -109,70 +176,93 @@ pub fn reload_stream(state: State<'_, AppState>, tile_id: String) -> Result<(), 
     let (platform, channel) = {
         let guard = state.tiles.lock().unwrap();
         let tile = guard
-            .get(&tile_id)
-            .ok_or_else(|| format!("no such tile: {tile_id}"))?;
+            .get(&a.tile_id)
+            .ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
         (tile.platform.clone(), tile.channel.clone())
     };
     let url = streamlink::resolve_stream_url(&platform, &channel)?;
     let guard = state.tiles.lock().unwrap();
     let tile = guard
-        .get(&tile_id)
-        .ok_or_else(|| format!("no such tile: {tile_id}"))?;
-    tile.instance.load_url(&url)
+        .get(&a.tile_id)
+        .ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
+    tile.instance.load_url(&url)?;
+    Ok(Value::Null)
 }
 
-#[tauri::command]
-pub fn resize_tile(state: State<'_, AppState>, tile_id: String, width: u32, height: u32) -> Result<(), String> {
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ResizeTileArgs {
+    tile_id: String,
+    width: u32,
+    height: u32,
+}
+
+pub fn resize_tile(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
+    let a: ResizeTileArgs = arg(&args)?;
     let guard = state.tiles.lock().unwrap();
     let tile = guard
-        .get(&tile_id)
-        .ok_or_else(|| format!("no such tile: {tile_id}"))?;
-    tile.instance.set_size(width, height);
-    Ok(())
+        .get(&a.tile_id)
+        .ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
+    tile.instance.set_size(a.width, a.height);
+    Ok(Value::Null)
 }
 
-#[tauri::command]
-pub fn frame_consumed(state: State<'_, AppState>, tile_id: String) -> Result<(), String> {
+pub fn frame_consumed(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
+    let a: TileIdArgs = arg(&args)?;
     let guard = state.tiles.lock().unwrap();
-    if let Some(tile) = guard.get(&tile_id) {
+    if let Some(tile) = guard.get(&a.tile_id) {
         tile.instance.frame_consumed();
     }
-    Ok(())
+    Ok(Value::Null)
 }
 
-#[tauri::command]
-pub fn set_mute(state: State<'_, AppState>, tile_id: String, muted: bool) -> Result<(), String> {
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetMuteArgs {
+    tile_id: String,
+    muted: bool,
+}
+
+pub fn set_mute(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
+    let a: SetMuteArgs = arg(&args)?;
     let guard = state.tiles.lock().unwrap();
     let tile = guard
-        .get(&tile_id)
-        .ok_or_else(|| format!("no such tile: {tile_id}"))?;
+        .get(&a.tile_id)
+        .ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
     tile.instance
-        .set_property_string("mute", if muted { "yes" } else { "no" });
+        .set_property_string("mute", if a.muted { "yes" } else { "no" });
     // Muting alone silences output but mpv still decodes the audio track.
     // With several concurrent tiles and only one ever actually audible,
     // that's wasted decode CPU competing with the video decode that
     // actually matters — drop the audio track entirely while muted.
     tile.instance
-        .set_property_string("aid", if muted { "no" } else { "auto" });
-    Ok(())
+        .set_property_string("aid", if a.muted { "no" } else { "auto" });
+    Ok(Value::Null)
 }
 
-#[tauri::command]
-pub fn set_volume(state: State<'_, AppState>, tile_id: String, level: f64) -> Result<(), String> {
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetVolumeArgs {
+    tile_id: String,
+    level: f64,
+}
+
+pub fn set_volume(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
+    let a: SetVolumeArgs = arg(&args)?;
     let guard = state.tiles.lock().unwrap();
     let tile = guard
-        .get(&tile_id)
-        .ok_or_else(|| format!("no such tile: {tile_id}"))?;
-    let pct = (level.clamp(0.0, 1.0) * 100.0).round() as i64;
+        .get(&a.tile_id)
+        .ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
+    let pct = (a.level.clamp(0.0, 1.0) * 100.0).round() as i64;
     tile.instance.set_property_string("volume", &pct.to_string());
-    Ok(())
+    Ok(Value::Null)
 }
 
-#[tauri::command]
-pub fn set_focus(state: State<'_, AppState>, tile_id: String) -> Result<(), String> {
+pub fn set_focus(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
+    let a: TileIdArgs = arg(&args)?;
     let guard = state.tiles.lock().unwrap();
     for (id, tile) in guard.iter() {
-        let is_focused = *id == tile_id;
+        let is_focused = *id == a.tile_id;
         tile.instance
             .set_property_string("mute", if is_focused { "no" } else { "yes" });
         // See set_mute: skip decoding audio entirely for every tile that
@@ -180,34 +270,36 @@ pub fn set_focus(state: State<'_, AppState>, tile_id: String) -> Result<(), Stri
         tile.instance
             .set_property_string("aid", if is_focused { "auto" } else { "no" });
     }
-    Ok(())
+    Ok(Value::Null)
 }
 
-#[tauri::command]
-pub fn toggle_pause(state: State<'_, AppState>, tile_id: String) -> Result<(), String> {
+pub fn toggle_pause(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
+    let a: TileIdArgs = arg(&args)?;
     let guard = state.tiles.lock().unwrap();
     let tile = guard
-        .get(&tile_id)
-        .ok_or_else(|| format!("no such tile: {tile_id}"))?;
+        .get(&a.tile_id)
+        .ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
     tile.instance.command(&["cycle".into(), "pause".into()]);
-    Ok(())
+    Ok(Value::Null)
 }
 
 // ─── Option A: GPU-rendered overlay-window tiles ────────────────────────────
 
-#[tauri::command]
-pub async fn add_gpu_stream(
-    app: AppHandle,
-    state: State<'_, AppState>,
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AddGpuStreamArgs {
     tile_id: String,
     platform: String,
     channel: String,
-    events: Channel<MpvEventMsg>,
-) -> Result<(), String> {
-    let dll = dll_path(&app)?;
-    let instance = MpvGpuInstance::spawn(dll, events)?;
+    events: u32,
+}
 
-    let url = streamlink::resolve_stream_url(&platform, &channel)?;
+pub fn add_gpu_stream(state: &AppState, bridge: &Bridge, args: Value) -> Result<Value, String> {
+    let a: AddGpuStreamArgs = arg(&args)?;
+    let dll = dll_path()?;
+    let instance = MpvGpuInstance::spawn(dll, bridge.clone(), a.events)?;
+
+    let url = streamlink::resolve_stream_url(&a.platform, &a.channel)?;
     instance.load_url(&url)?;
     instance.set_property_string("mute", "yes");
 
@@ -215,45 +307,48 @@ pub async fn add_gpu_stream(
         .gpu_tiles
         .lock()
         .unwrap()
-        .insert(tile_id, GpuTile { instance });
-    Ok(())
+        .insert(a.tile_id, GpuTile { instance });
+    Ok(Value::Null)
 }
 
-#[tauri::command]
-pub fn remove_gpu_stream(state: State<'_, AppState>, tile_id: String) -> Result<(), String> {
-    if let Some(tile) = state.gpu_tiles.lock().unwrap().remove(&tile_id) {
+pub fn remove_gpu_stream(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
+    let a: TileIdArgs = arg(&args)?;
+    if let Some(tile) = state.gpu_tiles.lock().unwrap().remove(&a.tile_id) {
         tile.instance.quit();
     }
-    Ok(())
+    Ok(Value::Null)
 }
 
-/// x/y/width/height are absolute screen coordinates in physical pixels —
-/// the frontend computes these from the tile element's DOM rect plus the
-/// main window's screen position (see resizeGpuTile in useTiles.ts).
-#[tauri::command]
-pub fn set_gpu_bounds(
-    state: State<'_, AppState>,
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetGpuBoundsArgs {
     tile_id: String,
     x: i32,
     y: i32,
     width: i32,
     height: i32,
-) -> Result<(), String> {
-    let guard = state.gpu_tiles.lock().unwrap();
-    let tile = guard
-        .get(&tile_id)
-        .ok_or_else(|| format!("no such gpu tile: {tile_id}"))?;
-    tile.instance.set_bounds(x, y, width, height);
-    Ok(())
 }
 
-#[tauri::command]
-pub fn set_gpu_mute(state: State<'_, AppState>, tile_id: String, muted: bool) -> Result<(), String> {
+/// x/y/width/height are absolute screen coordinates in physical pixels —
+/// the frontend computes these from the tile element's DOM rect plus the
+/// main window's screen position (see syncBounds in useGpuTiles.ts).
+pub fn set_gpu_bounds(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
+    let a: SetGpuBoundsArgs = arg(&args)?;
     let guard = state.gpu_tiles.lock().unwrap();
     let tile = guard
-        .get(&tile_id)
-        .ok_or_else(|| format!("no such gpu tile: {tile_id}"))?;
+        .get(&a.tile_id)
+        .ok_or_else(|| format!("no such gpu tile: {}", a.tile_id))?;
+    tile.instance.set_bounds(a.x, a.y, a.width, a.height);
+    Ok(Value::Null)
+}
+
+pub fn set_gpu_mute(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
+    let a: SetMuteArgs = arg(&args)?;
+    let guard = state.gpu_tiles.lock().unwrap();
+    let tile = guard
+        .get(&a.tile_id)
+        .ok_or_else(|| format!("no such gpu tile: {}", a.tile_id))?;
     tile.instance
-        .set_property_string("mute", if muted { "yes" } else { "no" });
-    Ok(())
+        .set_property_string("mute", if a.muted { "yes" } else { "no" });
+    Ok(Value::Null)
 }

@@ -1,6 +1,5 @@
 import { reactive } from "vue";
-import { invoke, Channel } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { invoke, Channel, onWindowChange, type WindowInfo } from "./bridge";
 import type { MpvEventMsg, Platform, TileState } from "./types";
 
 // See the note on debug_log in commands.rs — devtools has been unreliable
@@ -23,13 +22,24 @@ export function useGpuTiles() {
   // overlay window should be positioned — registered by GpuTile.vue.
   const elements = new Map<string, HTMLElement>();
   // Per-tile monotonic counter so that during a continuous drag-resize
-  // (many rapid onMoved/onResized events, each triggering an async
-  // syncBounds with 2+ awaited IPC round-trips) an older call that happens
-  // to resolve *after* a newer one can't clobber it with a stale position —
-  // observed as the overlay window visibly lagging behind/jumping back to
-  // an old spot mid-drag.
+  // (many rapid window-info pushes, each triggering an async syncBounds
+  // with an IPC round trip) an older call that happens to resolve *after*
+  // a newer one can't clobber it with a stale position.
   const syncSeq = new Map<string, number>();
-  let cachedScale: number | null = null;
+  // Kept current by onWindowChange (see below) instead of an async
+  // getCurrentWindow().scaleFactor()/.innerPosition() round trip per call —
+  // the old Tauri window APIs this replaced don't exist for a
+  // manually-hosted window, so the host now just pushes changes directly.
+  let windowInfo: WindowInfo | null = null;
+
+  onWindowChange((info) => {
+    windowInfo = info;
+    void syncAllBounds();
+  });
+  void invoke<WindowInfo>("get_window_info").then((info) => {
+    windowInfo = info;
+    void syncAllBounds();
+  });
 
   function findTile(id: string): TileState | undefined {
     return tiles.find((t) => t.id === id);
@@ -107,41 +117,32 @@ export function useGpuTiles() {
     syncSeq.set(id, mySeq);
     try {
       const el = elements.get(id);
-      if (!el) return;
+      if (!el || !windowInfo) return;
       const rect = el.getBoundingClientRect();
       if (rect.width < 1 || rect.height < 1) return;
 
-      const appWindow = getCurrentWindow();
-      // scaleFactor (DPI) essentially never changes mid-drag — cache it to
-      // cut one of the (otherwise 3) sequential IPC round-trips per call,
-      // which matters a lot for how far behind the overlay lags during a
-      // continuous drag-resize.
-      if (cachedScale === null) cachedScale = await appWindow.scaleFactor();
-      const scale = cachedScale;
-      const innerPos = await appWindow.innerPosition();
-
-      // A newer syncBounds call for this same tile has started (and may
-      // already have finished) since this one did — its result is more
-      // current than whatever we're about to compute, so drop this one
-      // rather than risk overwriting a correct newer position with a stale
-      // one once our own awaits above finally resolve.
-      if (syncSeq.get(id) !== mySeq) return;
-
-      const x = Math.round(innerPos.x + rect.left * scale);
-      const y = Math.round(innerPos.y + rect.top * scale);
+      const scale = windowInfo.scale;
+      const x = Math.round(windowInfo.x + rect.left * scale);
+      const y = Math.round(windowInfo.y + rect.top * scale);
       const width = Math.round(rect.width * scale);
       const height = Math.round(rect.height * scale);
+
+      // A newer syncBounds call for this same tile has started since this
+      // one did — drop this one rather than risk overwriting a correct
+      // newer position with a stale one.
+      if (syncSeq.get(id) !== mySeq) return;
 
       await invoke("set_gpu_bounds", { tileId: id, x, y, width, height });
     } catch (e) {
       // Most commonly: the tile isn't registered on the Rust side yet
       // (add_gpu_stream still resolving via streamlink). Not retried here
-      // yet — the next move/resize event will simply try again.
+      // yet — the next window-info push or registration will try again.
       dlog("[gpu syncBounds]", id, "failed:", String(e));
     }
   }
 
-  /** Call from a window move/resize listener to reposition every gpu tile. */
+  /** Call whenever the window moves/resizes, or any tile might have moved
+   * within it, to reposition every gpu tile. */
   async function syncAllBounds() {
     for (const id of elements.keys()) {
       await syncBounds(id);

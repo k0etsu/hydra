@@ -7,35 +7,34 @@ edition = "2021"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
-[lib]
-# The `_lib` suffix may seem redundant but it is necessary
-# to make the lib name unique and wouldn't conflict with the bin name.
-# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
-name = "stream_multiview_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+[[bin]]
+name = "stream-multiview"
+path = "src/main.rs"
 
-[build-dependencies]
-tauri-build = { version = "2", features = [] }
+[lib]
+name = "stream_multiview_lib"
+path = "src/lib.rs"
 
 [dependencies]
-tauri = { version = "2", features = [] }
-tauri-plugin-opener = "2"
-tauri-plugin-store = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 libloading = "0.8"
+# Frame pixel payloads over the IPC bridge (bridge.rs) are base64-encoded
+# JSON strings — WebView2's PostWebMessageAsJson has no raw-bytes path like
+# Tauri's old Channel<Response> did. See the note in mpv.rs's encode_frame.
+base64 = "0.22"
 # Option A (see mpv_gpu.rs / overlay.rs): native borderless windows that host
 # a hardware-GPU-rendered mpv surface, positioned to track each tile's
 # on-screen rect. Avoids the SW-render pixel-over-IPC pipeline entirely.
 #
-# Option B (see compositor_poc.rs): a manually-hosted WebView2, using
-# ICoreWebView2CompositionController instead of wry's default windowed
-# controller, so mpv's video can be composited as a DirectComposition
-# visual in the *same* visual tree as the page — arbitrary z-order with
-# real DOM content, not a separate top-level window fighting for stacking.
+# Option B (see host.rs): the app's real main window is a manually-hosted
+# WebView2, using ICoreWebView2CompositionController instead of wry's
+# default windowed controller, so mpv's video can eventually be composited
+# as a DirectComposition visual in the *same* visual tree as the page —
+# arbitrary z-order with real DOM content, not a separate top-level window
+# fighting for stacking. This replaced Tauri/wry entirely for this window
+# (see bridge.rs for the custom IPC transport that had to come with it).
 [target.'cfg(windows)'.dependencies]
-# Pinned to match the version tauri/wry/webview2-com already pull in —
-# otherwise cargo builds two incompatible copies of HWND et al.
 windows = { version = "=0.61.3", features = [
     "Win32_Foundation",
     "Win32_UI_WindowsAndMessaging",
@@ -47,12 +46,12 @@ windows = { version = "=0.61.3", features = [
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
     "Win32_System_Com",
+    "Win32_UI_HiDpi",
 ] }
-# Same version tauri-runtime-wry/wry already pull in transitively — gives us
-# the safe(r) callback wrappers for WebView2's async COM creation calls
+# The safe(r) callback wrappers for WebView2's async COM creation calls
 # (CreateCoreWebView2Environment*, CreateCoreWebView2CompositionController)
 # instead of hand-rolling vtable calls against webview2-com-sys directly.
-webview2-com = "=0.38.2"
+webview2-com = "0.38"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

@@ -18,8 +18,8 @@ use std::thread;
 use std::time::Duration;
 
 use libloading::Library;
-use tauri::ipc::Channel;
 
+use crate::bridge::Bridge;
 use crate::mpv::MpvEventMsg;
 use crate::overlay::{OverlayHandle, OverlayWindow};
 
@@ -112,7 +112,7 @@ pub struct MpvGpuInstance {
 }
 
 impl MpvGpuInstance {
-    pub fn spawn(dll_path: PathBuf, events: Channel<MpvEventMsg>) -> Result<Self, String> {
+    pub fn spawn(dll_path: PathBuf, bridge: Bridge, events_channel: u32) -> Result<Self, String> {
         let handle = Arc::new(Mutex::new(RawHandle(std::ptr::null_mut())));
         let overlay: Arc<Mutex<Option<OverlayHandle>>> = Arc::new(Mutex::new(None));
         let running = Arc::new(AtomicBool::new(true));
@@ -202,7 +202,10 @@ impl MpvGpuInstance {
                     }
                     match ev.event_id {
                         MPV_EVENT_FILE_LOADED => {
-                            let _ = events.send(MpvEventMsg::FileLoaded);
+                            bridge.send_event(
+                                events_channel,
+                                serde_json::to_value(MpvEventMsg::FileLoaded).unwrap(),
+                            );
                         }
                         MPV_EVENT_END_FILE => {
                             let reason = if ev.data.is_null() {
@@ -211,7 +214,10 @@ impl MpvGpuInstance {
                                 Some(unsafe { (*(ev.data as *const MpvEventEndFile)).reason })
                             };
                             if reason == Some(MPV_END_FILE_REASON_ERROR) {
-                                let _ = events.send(MpvEventMsg::FileEnded);
+                                bridge.send_event(
+                                    events_channel,
+                                    serde_json::to_value(MpvEventMsg::FileEnded).unwrap(),
+                                );
                             }
                         }
                         _ => {}

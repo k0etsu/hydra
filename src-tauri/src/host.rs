@@ -1,0 +1,464 @@
+//! The app's real main window (Option B): the Vue frontend hosted in
+//! WebView2 via `ICoreWebView2CompositionController` instead of wry's
+//! default windowed `ICoreWebView2Controller`, so a future mpv-fed
+//! DirectComposition visual can be composited in the *same* visual tree as
+//! the page — arbitrary z-order with real DOM content, not a separate
+//! top-level window (Option A's overlay.rs) fighting for stacking order.
+//!
+//! Grew out of compositor_poc.rs's three proven milestones (composition
+//! hosting, input forwarding, a custom IPC bridge) — see that file's
+//! history on this branch. This is the generalized, real version: no
+//! throwaway color-square visual, dispatches the actual command set
+//! (commands.rs) instead of a "ping", and is the only window the app
+//! creates (there is no wry/tauri window underneath it anymore).
+
+use std::cell::RefCell;
+use std::sync::mpsc;
+use std::sync::Arc;
+
+use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
+use windows::{
+    core::{Interface, HSTRING, PCWSTR},
+    Win32::{
+        Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+        Graphics::{
+            Direct3D::D3D_DRIVER_TYPE_HARDWARE,
+            Direct3D11::{D3D11CreateDevice, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION},
+            DirectComposition::{DCompositionCreateDevice, IDCompositionDevice, IDCompositionVisual},
+            Dxgi::IDXGIDevice,
+            Gdi::ClientToScreen,
+        },
+        UI::HiDpi::GetDpiForWindow,
+        System::LibraryLoader::GetModuleHandleW,
+        UI::WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
+            PeekMessageW, PostQuitMessage, RegisterClassExW, ShowWindow,
+            TranslateMessage, CS_HREDRAW, CS_VREDRAW, MSG, PM_REMOVE, SW_SHOW, WM_DESTROY,
+            WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE,
+            WM_MOUSEWHEEL, WM_MOVE, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WM_SIZE,
+            WNDCLASSEXW, WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW,
+        },
+    },
+};
+
+use crate::bridge::{Bridge, WINDOW_CHANNEL_ID};
+use crate::commands::{self, AppState};
+
+const CLASS_NAME: &str = "StreamMultiviewMainWindow";
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+// See mpv_gpu.rs/overlay.rs's OverlayHandle for the same reasoning: raw HWND
+// wrapped so it can be read from any thread (get_window_info runs on
+// whatever thread dispatches that command) — GetWindowRect/GetDpiForWindow
+// are documented as safe to call cross-thread; only the message pump has a
+// same-thread requirement.
+#[derive(Clone, Copy)]
+struct MainHwnd(isize);
+unsafe impl Send for MainHwnd {}
+unsafe impl Sync for MainHwnd {}
+
+static MAIN_HWND: std::sync::OnceLock<MainHwnd> = std::sync::OnceLock::new();
+
+/// Reports the *client area's* screen-space origin and size — not the outer
+/// window rect (which would include the title bar and borders, throwing off
+/// the GPU overlay math in useGpuTiles.ts by that many pixels, since the
+/// WebView2 content — and this info — needs to agree on the same origin
+/// the DOM's own getBoundingClientRect() uses). Matches the semantics
+/// Tauri's old `window.innerPosition()`/`innerSize()` had.
+fn window_info_json(hwnd: HWND) -> serde_json::Value {
+    let mut origin = POINT::default();
+    unsafe { let _ = ClientToScreen(hwnd, &mut origin); }
+    let mut client = RECT::default();
+    unsafe { let _ = GetClientRect(hwnd, &mut client); }
+    let dpi = unsafe { GetDpiForWindow(hwnd) };
+    serde_json::json!({
+        "x": origin.x,
+        "y": origin.y,
+        "width": client.right - client.left,
+        "height": client.bottom - client.top,
+        "scale": dpi as f64 / 96.0,
+    })
+}
+
+/// Command dispatched from anywhere (get_window_info has no natural owner
+/// among the per-tile state) — reads live geometry from the one window this
+/// process creates.
+pub fn get_window_info(_state: &AppState, _bridge: &Bridge, _args: serde_json::Value) -> std::result::Result<serde_json::Value, String> {
+    let hwnd = MAIN_HWND.get().ok_or("main window not created yet".to_string())?;
+    Ok(window_info_json(HWND(hwnd.0 as *mut _)))
+}
+
+// See compositor_poc.rs's original comment: WebView2's composition mode
+// gives WebView2 no HWND of its own, so Windows has nothing to route
+// WM_MOUSEMOVE/WM_LBUTTONDOWN/etc or focus to — this window forwards them
+// itself via SendMouseInput and MoveFocus.
+thread_local! {
+    static HOST: RefCell<Option<(ICoreWebView2CompositionController, ICoreWebView2Controller)>> =
+        const { RefCell::new(None) };
+}
+
+fn forward_mouse_input(msg: u32, wparam: WPARAM, lparam: LPARAM) {
+    HOST.with(|host| {
+        let host = host.borrow();
+        let Some((composition_controller, _)) = host.as_ref() else { return };
+        let kind = COREWEBVIEW2_MOUSE_EVENT_KIND(msg as i32);
+        let virtual_keys = COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS((wparam.0 & 0xFFFF) as i32);
+        let mouse_data = if msg == WM_MOUSEWHEEL { (wparam.0 >> 16) as u32 } else { 0 };
+        let point = POINT {
+            x: (lparam.0 & 0xFFFF) as i16 as i32,
+            y: ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
+        };
+        unsafe {
+            let _ = composition_controller.SendMouseInput(kind, virtual_keys, mouse_data, point);
+        }
+    });
+}
+
+thread_local! {
+    static WINDOW_BRIDGE: RefCell<Option<Bridge>> = const { RefCell::new(None) };
+}
+
+fn broadcast_window_info(hwnd: HWND) {
+    WINDOW_BRIDGE.with(|b| {
+        if let Some(bridge) = b.borrow().as_ref() {
+            bridge.send_event(WINDOW_CHANNEL_ID, window_info_json(hwnd));
+        }
+    });
+}
+
+unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match msg {
+        WM_DESTROY => {
+            unsafe { PostQuitMessage(0) };
+            return LRESULT(0);
+        }
+        WM_SETFOCUS => {
+            HOST.with(|host| {
+                if let Some((_, controller)) = host.borrow().as_ref() {
+                    unsafe { let _ = controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC); }
+                }
+            });
+        }
+        WM_SIZE => {
+            HOST.with(|host| {
+                if let Some((_, controller)) = host.borrow().as_ref() {
+                    let mut rect = RECT::default();
+                    unsafe {
+                        let _ = GetClientRect(hwnd, &mut rect);
+                        let _ = controller.SetBounds(rect);
+                    }
+                }
+            });
+            broadcast_window_info(hwnd);
+        }
+        WM_MOVE => broadcast_window_info(hwnd),
+        WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP
+        | WM_MBUTTONDOWN | WM_MBUTTONUP | WM_MOUSEWHEEL => {
+            forward_mouse_input(msg, wparam, lparam);
+        }
+        _ => {}
+    }
+    unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+}
+
+fn create_window() -> windows::core::Result<HWND> {
+    unsafe {
+        let hinstance = GetModuleHandleW(PCWSTR::null())?;
+        let class_name = wide(CLASS_NAME);
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            style: CS_HREDRAW | CS_VREDRAW,
+            lpfnWndProc: Some(wnd_proc),
+            hInstance: hinstance.into(),
+            lpszClassName: PCWSTR(class_name.as_ptr()),
+            ..Default::default()
+        };
+        RegisterClassExW(&wc);
+
+        let title = wide("stream-multiview");
+        let hwnd = CreateWindowExW(
+            WS_EX_APPWINDOW,
+            PCWSTR(class_name.as_ptr()),
+            PCWSTR(title.as_ptr()),
+            WS_OVERLAPPEDWINDOW,
+            100,
+            100,
+            1000,
+            700,
+            None,
+            None,
+            Some(hinstance.into()),
+            None,
+        )?;
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        Ok(hwnd)
+    }
+}
+
+fn create_d3d11_dxgi_device() -> windows::core::Result<IDXGIDevice> {
+    unsafe {
+        let mut device = None;
+        D3D11CreateDevice(
+            None,
+            D3D_DRIVER_TYPE_HARDWARE,
+            windows::Win32::Foundation::HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            None,
+        )?;
+        device.unwrap().cast::<IDXGIDevice>()
+    }
+}
+
+fn create_environment() -> webview2_com::Result<ICoreWebView2Environment> {
+    let (tx, rx) = mpsc::channel();
+    let mut user_data_dir = std::env::temp_dir();
+    user_data_dir.push("stream-multiview-webview2");
+    let user_data_dir = HSTRING::from(user_data_dir.to_string_lossy().to_string());
+
+    let options = CoreWebView2EnvironmentOptions::default();
+    unsafe {
+        CreateCoreWebView2EnvironmentWithOptions(
+            PCWSTR::null(),
+            &user_data_dir,
+            &ICoreWebView2EnvironmentOptions::from(options),
+            &CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |error_code, environment| {
+                let result = (|| {
+                    error_code?;
+                    environment.ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_POINTER).into())
+                })();
+                tx.send(result).map_err(|_| windows::core::Error::from(windows::Win32::Foundation::E_UNEXPECTED))
+            })),
+        )?;
+    }
+    wait_with_pump(rx)?
+}
+
+fn create_composition_controller(
+    env: &ICoreWebView2Environment,
+    hwnd: HWND,
+) -> webview2_com::Result<ICoreWebView2CompositionController> {
+    let (tx, rx) = mpsc::channel();
+    let env3 = env.cast::<ICoreWebView2Environment3>()?;
+    unsafe {
+        env3.CreateCoreWebView2CompositionController(
+            hwnd,
+            &CreateCoreWebView2CompositionControllerCompletedHandler::create(Box::new(move |error_code, controller| {
+                let result = (|| {
+                    error_code?;
+                    controller.ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_POINTER).into())
+                })();
+                tx.send(result).map_err(|_| windows::core::Error::from(windows::Win32::Foundation::E_UNEXPECTED))
+            })),
+        )?;
+    }
+    wait_with_pump(rx)?
+}
+
+const BRIDGE_INIT_JS: &str = r#"
+window.__hostBridge = (function () {
+  let nextId = 1;
+  const pending = new Map();
+  const channelListeners = new Map();
+  window.chrome.webview.addEventListener('message', (event) => {
+    const msg = event.data;
+    if (msg && msg.kind === 'reply') {
+      const p = pending.get(msg.id);
+      if (p) {
+        pending.delete(msg.id);
+        if (msg.ok) p.resolve(msg.result); else p.reject(new Error(msg.error));
+      }
+    } else if (msg && msg.kind === 'event') {
+      const cb = channelListeners.get(msg.channelId);
+      if (cb) cb(msg.payload);
+    }
+  });
+  return {
+    invoke(cmd, args) {
+      return new Promise((resolve, reject) => {
+        const id = nextId++;
+        pending.set(id, { resolve, reject });
+        window.chrome.webview.postMessage(JSON.stringify({ kind: 'invoke', id, cmd, args: args || {} }));
+      });
+    },
+    registerChannel(channelId, cb) {
+      channelListeners.set(channelId, cb);
+    },
+  };
+})();
+"#;
+
+#[derive(serde::Deserialize)]
+struct InvokeMessage {
+    kind: String,
+    id: u32,
+    cmd: String,
+    args: serde_json::Value,
+}
+
+type CommandFn = fn(&AppState, &Bridge, serde_json::Value) -> std::result::Result<serde_json::Value, String>;
+
+fn lookup_command(cmd: &str) -> Option<CommandFn> {
+    Some(match cmd {
+        "debug_log" => commands::debug_log,
+        "save_layout" => commands::save_layout,
+        "load_layout" => commands::load_layout,
+        "add_stream" => commands::add_stream,
+        "remove_stream" => commands::remove_stream,
+        "reload_stream" => commands::reload_stream,
+        "resize_tile" => commands::resize_tile,
+        "frame_consumed" => commands::frame_consumed,
+        "set_mute" => commands::set_mute,
+        "set_volume" => commands::set_volume,
+        "set_focus" => commands::set_focus,
+        "toggle_pause" => commands::toggle_pause,
+        "add_gpu_stream" => commands::add_gpu_stream,
+        "remove_gpu_stream" => commands::remove_gpu_stream,
+        "set_gpu_bounds" => commands::set_gpu_bounds,
+        "set_gpu_mute" => commands::set_gpu_mute,
+        "get_window_info" => get_window_info,
+        _ => return None,
+    })
+}
+
+/// Dispatches one decoded invoke message on a fresh thread — several
+/// commands block on a slow streamlink subprocess call or mpv
+/// initialization, and this handler runs on the webview's own UI thread
+/// (WebMessageReceived), so running them inline would freeze the whole
+/// window's message pump (and every other tile's playback) for as long as
+/// that takes. Tauri used to do this thread dispatch for us automatically;
+/// nothing here does it unless we do it ourselves.
+fn dispatch_ipc_command(state: Arc<AppState>, bridge: Bridge, msg: InvokeMessage) {
+    std::thread::spawn(move || {
+        let result = match lookup_command(&msg.cmd) {
+            Some(f) => f(&state, &bridge, msg.args),
+            None => Err(format!("unknown command: {}", msg.cmd)),
+        };
+        match result {
+            Ok(value) => bridge.reply_ok(msg.id, value),
+            Err(e) => bridge.reply_err(msg.id, e),
+        }
+    });
+}
+
+fn setup_ipc_bridge(webview: &ICoreWebView2, state: Arc<AppState>, bridge: Bridge) -> webview2_com::Result<()> {
+    let (tx, rx) = mpsc::channel();
+    unsafe {
+        webview.AddScriptToExecuteOnDocumentCreated(
+            &HSTRING::from(BRIDGE_INIT_JS),
+            &AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |error_code, _id| {
+                tx.send(error_code).ok();
+                Ok(())
+            })),
+        )?;
+    }
+    wait_with_pump(rx)??;
+
+    let mut token = 0i64;
+    unsafe {
+        webview.add_WebMessageReceived(
+            &WebMessageReceivedEventHandler::create(Box::new(move |_sender, args| {
+                if let Some(args) = args {
+                    let mut raw = windows::core::PWSTR::null();
+                    args.TryGetWebMessageAsString(&mut raw)?;
+                    let json = take_pwstr(raw);
+                    match serde_json::from_str::<InvokeMessage>(&json) {
+                        Ok(msg) if msg.kind == "invoke" => {
+                            dispatch_ipc_command(state.clone(), bridge.clone(), msg);
+                        }
+                        Ok(_) => {}
+                        Err(e) => eprintln!("[host] bad IPC message from JS: {e}"),
+                    }
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+    }
+    Ok(())
+}
+
+pub fn run(navigate_url: String, state: Arc<AppState>) -> windows::core::Result<()> {
+    let hwnd = create_window()?;
+    let _ = MAIN_HWND.set(MainHwnd(hwnd.0 as isize));
+
+    let dxgi_device = create_d3d11_dxgi_device()?;
+    let dcomp_device: IDCompositionDevice = unsafe { DCompositionCreateDevice(&dxgi_device)? };
+    let target = unsafe { dcomp_device.CreateTargetForHwnd(hwnd, true)? };
+    let root_visual = unsafe { dcomp_device.CreateVisual()? };
+    unsafe { target.SetRoot(&root_visual)? };
+
+    let env = create_environment().map_err(poc_err_to_windows)?;
+    let composition_controller = create_composition_controller(&env, hwnd).map_err(poc_err_to_windows)?;
+
+    let webview_visual: IDCompositionVisual = unsafe { dcomp_device.CreateVisual()? };
+    unsafe {
+        root_visual.AddVisual(&webview_visual, true, None::<&IDCompositionVisual>)?;
+        composition_controller.SetRootVisualTarget(&webview_visual.cast::<windows::core::IUnknown>()?)?;
+        dcomp_device.Commit()?;
+    }
+
+    let controller = composition_controller.cast::<ICoreWebView2Controller>()?;
+    let mut client_rect = RECT::default();
+    unsafe {
+        let _ = GetClientRect(hwnd, &mut client_rect);
+        controller.SetBounds(client_rect)?;
+        controller.SetIsVisible(true)?;
+    }
+    HOST.with(|host| {
+        *host.borrow_mut() = Some((composition_controller.clone(), controller.clone()));
+    });
+
+    let webview = unsafe { controller.CoreWebView2()? };
+    let (bridge, outbound_rx) = Bridge::new();
+    setup_ipc_bridge(&webview, state, bridge.clone()).map_err(poc_err_to_windows)?;
+    WINDOW_BRIDGE.with(|b| *b.borrow_mut() = Some(bridge));
+
+    let url = HSTRING::from(navigate_url);
+    unsafe { webview.Navigate(&url)? };
+
+    eprintln!("[host] main window is live");
+
+    let mut msg = MSG::default();
+    loop {
+        unsafe {
+            let has_msg = PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool();
+            if has_msg {
+                if msg.message == windows::Win32::UI::WindowsAndMessaging::WM_QUIT {
+                    break;
+                }
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        // Drain every queued outbound message (command replies + pushed
+        // events) and post them from this thread — the only one allowed to
+        // touch this webview's COM interfaces.
+        while let Ok(json) = outbound_rx.try_recv() {
+            unsafe {
+                let _ = webview.PostWebMessageAsJson(&HSTRING::from(json));
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(4));
+    }
+
+    HOST.with(|host| *host.borrow_mut() = None);
+    WINDOW_BRIDGE.with(|b| *b.borrow_mut() = None);
+    unsafe {
+        let _ = DestroyWindow(hwnd);
+    }
+    Ok(())
+}
+
+fn poc_err_to_windows(e: webview2_com::Error) -> windows::core::Error {
+    match e {
+        webview2_com::Error::WindowsError(e) => e,
+        other => windows::core::Error::new(windows::Win32::Foundation::E_FAIL, format!("{other}")),
+    }
+}

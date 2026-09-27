@@ -1,23 +1,27 @@
 import { reactive, shallowReactive } from "vue";
-import { invoke, Channel } from "@tauri-apps/api/core";
-import { load, type Store } from "@tauri-apps/plugin-store";
+import { invoke, Channel } from "./bridge";
 import type { MpvEventMsg, Platform, TileState } from "./types";
 
+// Frame payload shape over the bridge (see mpv.rs's encode_frame): unlike
+// Tauri's old Channel<Response>, which could ship this as a raw binary
+// buffer through wry's ipc:// protocol, WebView2's PostWebMessageAsJson only
+// carries JSON — the pixel bytes are base64-encoded. Known regression, see
+// the matching comment in mpv.rs.
+export interface FramePayload {
+  width: number;
+  height: number;
+  data: string;
+}
+
 interface TileChannels {
-  frames: Channel<ArrayBuffer>;
+  frames: Channel<FramePayload>;
   events: Channel<MpvEventMsg>;
-  onFrame: (buf: ArrayBuffer) => void;
+  onFrame: (frame: FramePayload) => void;
 }
 
 const RECONNECT_BASE_DELAY_MS = 3000;
 const RECONNECT_MAX_DELAY_MS = 30000;
 const LOADING_TIMEOUT_MS = 15000;
-
-let storePromise: Promise<Store> | null = null;
-function getStore(): Promise<Store> {
-  if (!storePromise) storePromise = load("layout.json", { autoSave: true });
-  return storePromise;
-}
 
 export function useTiles() {
   const tiles = reactive<TileState[]>([]);
@@ -57,15 +61,13 @@ export function useTiles() {
   }
 
   async function persist() {
-    const store = await getStore();
-    await store.set(
-      "tiles",
-      tiles.map((t) => ({ id: t.id, platform: t.platform, channel: t.channel }))
-    );
+    await invoke("save_layout", {
+      tiles: tiles.map((t) => ({ id: t.id, platform: t.platform, channel: t.channel })),
+    });
   }
 
   /** Registers the canvas paint callback for a tile; called by Tile.vue on mount. */
-  function setFrameHandler(id: string, cb: (buf: ArrayBuffer) => void) {
+  function setFrameHandler(id: string, cb: (frame: FramePayload) => void) {
     const ch = channels.get(id);
     if (ch) ch.onFrame = cb;
   }
@@ -78,12 +80,12 @@ export function useTiles() {
     if (!tile) return;
     const { platform, channel } = tile;
 
-    const frames = new Channel<ArrayBuffer>();
+    const frames = new Channel<FramePayload>();
     const events = new Channel<MpvEventMsg>();
     const entry: TileChannels = { frames, events, onFrame: () => {} };
     channels.set(tileId, entry);
 
-    frames.onmessage = (buf) => entry.onFrame(buf);
+    frames.onmessage = (frame) => entry.onFrame(frame);
     events.onmessage = (msg) => handleEvent(tileId, msg);
 
     tile.status = "loading";
@@ -234,10 +236,8 @@ export function useTiles() {
   }
 
   async function restore() {
-    const store = await getStore();
-    const saved = (await store.get<{ id: string; platform: Platform; channel: string }[]>(
-      "tiles"
-    )) ?? [];
+    const saved =
+      (await invoke<{ id: string; platform: Platform; channel: string }[]>("load_layout")) ?? [];
     for (const s of saved) {
       const tile: TileState = { ...s, muted: true, status: "loading" };
       tiles.push(tile);

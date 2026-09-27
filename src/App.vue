@@ -1,7 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onMounted, onBeforeUnmount, watch } from "vue";
-import { invoke } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { nextTick, onMounted, watch } from "vue";
 import TileGrid from "./components/TileGrid.vue";
 import AddStreamBar from "./components/AddStreamBar.vue";
 import { useTiles } from "./useTiles";
@@ -28,32 +26,20 @@ const {
 // native overlay window) have very different plumbing under the hood.
 // Not yet persisted across restarts like the SW tiles are (restore() only
 // covers useTiles' own store) — a follow-up once this has had more mileage.
+// useGpuTiles subscribes to window position/size changes itself (see
+// onWindowChange in bridge.ts/useGpuTiles.ts) — there's no Tauri
+// getCurrentWindow() to do that through anymore now that the main window is
+// a manually-hosted WebView2 (see host.rs), so the host pushes changes
+// directly instead of the frontend polling an app-window API for them.
 const gpu = useGpuTiles();
-let unlistenMove: (() => void) | undefined;
-let unlistenResize: (() => void) | undefined;
 
 function handleAdd(platform: Platform, channel: string, useGpu: boolean) {
   if (useGpu) gpu.addStream(platform, channel);
   else addStream(platform, channel);
 }
 
-// Option B milestone 1 (see compositor_poc.rs) — manual trigger only, not
-// part of the real tile grid yet. Opens a *separate* window hosting this
-// same page via a DirectComposition-composited WebView2, with a solid
-// color square layered on top of it in the same visual tree, proving a
-// future mpv-fed visual could sit above real DOM content — the thing
-// Option A's opaque top-level overlay window could never do.
-function launchCompositionPoc() {
-  invoke("spawn_composition_poc", { url: window.location.href });
-}
-
-onMounted(async () => {
+onMounted(() => {
   restore();
-  // Keeps every GPU overlay window positioned over its DOM placeholder as
-  // the main window moves/resizes.
-  const appWindow = getCurrentWindow();
-  unlistenMove = await appWindow.onMoved(() => gpu.syncAllBounds());
-  unlistenResize = await appWindow.onResized(() => gpu.syncAllBounds());
 });
 
 // Adding/removing *any* tile (SW or GPU) reflows the shared CSS grid, which
@@ -67,17 +53,11 @@ watch(
     gpu.syncAllBounds();
   }
 );
-
-onBeforeUnmount(() => {
-  unlistenMove?.();
-  unlistenResize?.();
-});
 </script>
 
 <template>
   <main class="app">
     <AddStreamBar @add="handleAdd" />
-    <button class="poc-button" @click="launchCompositionPoc">Option B PoC (DirectComposition)</button>
     <div class="grid-area">
       <div v-if="tiles.length === 0 && gpu.tiles.length === 0" class="empty-hint">
         Add a Twitch channel above to start watching.
@@ -135,15 +115,4 @@ body {
   color: #888;
 }
 
-.poc-button {
-  margin: 4px 8px;
-  padding: 4px 10px;
-  align-self: flex-start;
-  background: #333;
-  color: #ccc;
-  border: 1px dashed #666;
-  border-radius: 4px;
-  cursor: pointer;
-  font-size: 0.8em;
-}
 </style>

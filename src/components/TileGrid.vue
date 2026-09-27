@@ -3,6 +3,7 @@ import { computed } from "vue";
 import Tile from "./Tile.vue";
 import GpuTile from "./GpuTile.vue";
 import type { TileState } from "../types";
+import type { FramePayload } from "../useTiles";
 
 // gpuTiles (Option A — see useGpuTiles.ts) share the same grid as the
 // default SW-render tiles so total tile count (both kinds combined)
@@ -16,7 +17,7 @@ const emit = defineEmits<{
   toggleMute: [id: string];
   resize: [id: string, width: number, height: number];
   frameConsumed: [id: string];
-  registerFrameHandler: [id: string, cb: (buf: ArrayBuffer) => void];
+  registerFrameHandler: [id: string, cb: (frame: FramePayload) => void];
   dragReorder: [fromId: string, toId: string];
   gpuRemove: [id: string];
   gpuToggleMute: [id: string];

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, ref } from "vue";
 import type { TileState } from "../types";
+import type { FramePayload } from "../useTiles";
 
 const props = defineProps<{ tile: TileState }>();
 const emit = defineEmits<{
@@ -10,7 +11,7 @@ const emit = defineEmits<{
   toggleMute: [id: string];
   resize: [id: string, width: number, height: number];
   frameConsumed: [id: string];
-  registerFrameHandler: [id: string, cb: (buf: ArrayBuffer) => void];
+  registerFrameHandler: [id: string, cb: (frame: FramePayload) => void];
   dragReorder: [fromId: string, toId: string];
 }>();
 
@@ -22,11 +23,16 @@ let resizeObserver: ResizeObserver | null = null;
 // (pure-Rust, no system libjpeg-turbo available) made playback worse, not
 // better, on top of an already CPU-constrained decode pipeline. Back to raw
 // RGBA; see the matching revert note in mpv.rs's encode_frame.
-function paintFrame(buf: ArrayBuffer) {
-  const view = new DataView(buf);
-  const width = view.getUint32(0, true);
-  const height = view.getUint32(4, true);
-  const pixels = new Uint8ClampedArray(buf, 12, width * height * 4);
+//
+// Base64 decode is new with the Option B IPC bridge (bridge.ts/host.rs):
+// WebView2's PostWebMessageAsJson can only carry JSON, not a raw binary
+// buffer like Tauri's old Channel<Response> did — known CPU cost regression,
+// see the matching note in mpv.rs's encode_frame.
+function paintFrame(frame: FramePayload) {
+  const { width, height, data } = frame;
+  const binary = atob(data);
+  const pixels = new Uint8ClampedArray(binary.length);
+  for (let i = 0; i < binary.length; i++) pixels[i] = binary.charCodeAt(i);
 
   const canvas = canvasRef.value;
   if (!canvas || !ctx) return;

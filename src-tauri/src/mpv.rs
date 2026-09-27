@@ -15,7 +15,8 @@ use std::thread;
 use std::time::Duration;
 
 use libloading::Library;
-use tauri::ipc::{Channel, Response};
+
+use crate::bridge::Bridge;
 
 // ─── mpv C API constants ────────────────────────────────────────────────────
 
@@ -175,14 +176,20 @@ fn get_libmpv(dll_path: &PathBuf) -> Result<Arc<LibMpv>, String> {
 // already CPU-constrained pipeline (vd-lavc-threads=2 × N concurrent tiles).
 // Back to raw RGBA; revisit with a SIMD encoder (turbojpeg) if cmake is
 // ever available, or by only encoding for tiles above some size threshold.
-/// Wire format: [u32 width LE][u32 height LE][u32 stride LE][rgba bytes...]
-fn encode_frame(width: u32, height: u32, stride: u32, pixels: &[u8]) -> Vec<u8> {
-    let mut buf = Vec::with_capacity(12 + pixels.len());
-    buf.extend_from_slice(&width.to_le_bytes());
-    buf.extend_from_slice(&height.to_le_bytes());
-    buf.extend_from_slice(&stride.to_le_bytes());
-    buf.extend_from_slice(pixels);
-    buf
+//
+// Base64 wrapping is new with the Option B IPC bridge (bridge.rs): unlike
+// Tauri's Channel<Response>, which could ship a raw binary payload straight
+// through wry's ipc:// protocol, WebView2's PostWebMessageAsJson only
+// carries JSON — there is no equivalent raw-bytes path available to this
+// window. Known regression vs. the old transport, revisit if it shows up as
+// a bottleneck (e.g. a WebView2 custom scheme handler serving raw bytes).
+fn encode_frame(width: u32, height: u32, pixels: &[u8]) -> serde_json::Value {
+    use base64::Engine;
+    serde_json::json!({
+        "width": width,
+        "height": height,
+        "data": base64::engine::general_purpose::STANDARD.encode(pixels),
+    })
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -208,8 +215,6 @@ pub struct MpvInstance {
     running: Arc<AtomicBool>,
     size: Arc<Mutex<(u32, u32)>>,
     frame_pending: Arc<AtomicBool>,
-    #[allow(dead_code)]
-    events: Channel<MpvEventMsg>,
     dll_path: PathBuf,
 }
 
@@ -222,8 +227,9 @@ unsafe impl Sync for MpvInstance {}
 impl MpvInstance {
     pub fn spawn(
         dll_path: PathBuf,
-        frames: Channel<Response>,
-        events: Channel<MpvEventMsg>,
+        bridge: Bridge,
+        frames_channel: u32,
+        events_channel: u32,
     ) -> Result<Self, String> {
         let handle: Arc<Mutex<RawHandle>> = Arc::new(Mutex::new(RawHandle(std::ptr::null_mut())));
         let running = Arc::new(AtomicBool::new(true));
@@ -234,8 +240,7 @@ impl MpvInstance {
         let running_for_thread = running.clone();
         let size_for_thread = size.clone();
         let frame_pending_for_thread = frame_pending.clone();
-        let frames_for_thread = frames.clone();
-        let events_for_thread = events.clone();
+        let bridge_for_thread = bridge.clone();
 
         let (init_tx, init_rx) = std::sync::mpsc::channel::<Result<(), String>>();
         let dll_path_for_instance = dll_path.clone();
@@ -366,7 +371,10 @@ impl MpvInstance {
                     match ev.event_id {
                         MPV_EVENT_FILE_LOADED => {
                             file_opened = true;
-                            let _ = events_for_thread.send(MpvEventMsg::FileLoaded);
+                            bridge_for_thread.send_event(
+                                events_channel,
+                                serde_json::to_value(MpvEventMsg::FileLoaded).unwrap(),
+                            );
                         }
                         MPV_EVENT_END_FILE => {
                             // mpv fires END_FILE for far more than "the stream
@@ -385,7 +393,10 @@ impl MpvInstance {
                                 Some(unsafe { (*(ev.data as *const MpvEventEndFile)).reason })
                             };
                             if reason == Some(MPV_END_FILE_REASON_ERROR) {
-                                let _ = events_for_thread.send(MpvEventMsg::FileEnded);
+                                bridge_for_thread.send_event(
+                                    events_channel,
+                                    serde_json::to_value(MpvEventMsg::FileEnded).unwrap(),
+                                );
                             }
                         }
                         MPV_EVENT_PROPERTY_CHANGE => {
@@ -402,18 +413,27 @@ impl MpvInstance {
                             match (name.as_ref(), prop.format) {
                                 ("time-pos", MPV_FORMAT_DOUBLE) => {
                                     let v = unsafe { *(prop.data as *const c_double) };
-                                    let _ = events_for_thread
-                                        .send(MpvEventMsg::TimeUpdate { seconds: v });
+                                    bridge_for_thread.send_event(
+                                        events_channel,
+                                        serde_json::to_value(MpvEventMsg::TimeUpdate { seconds: v })
+                                            .unwrap(),
+                                    );
                                 }
                                 ("duration", MPV_FORMAT_DOUBLE) => {
                                     let v = unsafe { *(prop.data as *const c_double) };
-                                    let _ = events_for_thread
-                                        .send(MpvEventMsg::DurationChange { seconds: v });
+                                    bridge_for_thread.send_event(
+                                        events_channel,
+                                        serde_json::to_value(MpvEventMsg::DurationChange { seconds: v })
+                                            .unwrap(),
+                                    );
                                 }
                                 ("pause", MPV_FORMAT_FLAG) => {
                                     let v = unsafe { *(prop.data as *const c_int) };
-                                    let _ = events_for_thread
-                                        .send(MpvEventMsg::PauseChange { paused: v != 0 });
+                                    bridge_for_thread.send_event(
+                                        events_channel,
+                                        serde_json::to_value(MpvEventMsg::PauseChange { paused: v != 0 })
+                                            .unwrap(),
+                                    );
                                 }
                                 _ => {}
                             }
@@ -476,8 +496,8 @@ impl MpvInstance {
                         if rc == 0 {
                             unsafe { (api.render_context_report_swap)(render_ctx) };
                             frame_pending_for_thread.store(true, Ordering::Relaxed);
-                            let payload = encode_frame(cur_w, cur_h, cur_w * 4, &pixel_buf);
-                            let _ = frames_for_thread.send(Response::new(payload));
+                            let payload = encode_frame(cur_w, cur_h, &pixel_buf);
+                            bridge_for_thread.send_event(frames_channel, payload);
                         }
                     }
                 }
@@ -500,7 +520,6 @@ impl MpvInstance {
             running,
             size,
             frame_pending,
-            events,
             dll_path: dll_path_for_instance,
         })
     }
