@@ -1,5 +1,6 @@
 mod bridge;
 mod commands;
+mod gpu_video;
 mod host;
 mod mpv;
 mod mpv_gpu;

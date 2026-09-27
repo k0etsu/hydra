@@ -62,6 +62,33 @@ unsafe impl Sync for MainHwnd {}
 
 static MAIN_HWND: std::sync::OnceLock<MainHwnd> = std::sync::OnceLock::new();
 
+// gpu_video.rs needs to create/reposition/remove DirectComposition visuals
+// in the *same* tree as the webview's own visual — but DirectComposition
+// objects aren't documented as safe to call from just any thread, and the
+// gpu_video worker thread doing the actual mpv/GL/D3D11 rendering is not
+// this one. Rather than gamble on undocumented thread-safety, route every
+// tree mutation through this queue and only ever touch dcomp_device/
+// root_visual from the thread that created them (this one, in run()'s loop)
+// — the same reasoning as the outbound webview bridge queue below, just for
+// DirectComposition instead of WebView2.
+//
+// The third argument is webview_visual, passed so callers can position new
+// visuals relative to it explicitly (IDCompositionVisual::AddVisual with
+// insertAbove=true and referenceVisual=None was empirically found NOT to
+// reliably place a visual at the top of z-order in this binding — passing
+// None silently misbehaves; only an explicit reference visual worked in
+// testing). Always add new content visuals above webview_visual explicitly.
+type DCompTask = Box<dyn FnOnce(&IDCompositionDevice, &IDCompositionVisual, &IDCompositionVisual) + Send>;
+static DCOMP_TASK_TX: std::sync::OnceLock<mpsc::Sender<DCompTask>> = std::sync::OnceLock::new();
+
+pub fn submit_dcomp_task(
+    task: impl FnOnce(&IDCompositionDevice, &IDCompositionVisual, &IDCompositionVisual) + Send + 'static,
+) {
+    if let Some(tx) = DCOMP_TASK_TX.get() {
+        let _ = tx.send(Box::new(task));
+    }
+}
+
 /// Reports the *client area's* screen-space origin and size — not the outer
 /// window rect (which would include the title bar and borders, throwing off
 /// the GPU overlay math in useGpuTiles.ts by that many pixels, since the
@@ -323,6 +350,7 @@ fn lookup_command(cmd: &str) -> Option<CommandFn> {
         "set_gpu_bounds" => commands::set_gpu_bounds,
         "set_gpu_mute" => commands::set_gpu_mute,
         "get_window_info" => get_window_info,
+        "spawn_gpu_video_test" => commands::spawn_gpu_video_test,
         _ => return None,
     })
 }
@@ -394,6 +422,9 @@ pub fn run(navigate_url: String, state: Arc<AppState>) -> windows::core::Result<
     let root_visual = unsafe { dcomp_device.CreateVisual()? };
     unsafe { target.SetRoot(&root_visual)? };
 
+    let (dcomp_tx, dcomp_rx) = mpsc::channel::<DCompTask>();
+    let _ = DCOMP_TASK_TX.set(dcomp_tx);
+
     let env = create_environment().map_err(poc_err_to_windows)?;
     let composition_controller = create_composition_controller(&env, hwnd).map_err(poc_err_to_windows)?;
 
@@ -444,6 +475,9 @@ pub fn run(navigate_url: String, state: Arc<AppState>) -> windows::core::Result<
             unsafe {
                 let _ = webview.PostWebMessageAsJson(&HSTRING::from(json));
             }
+        }
+        while let Ok(task) = dcomp_rx.try_recv() {
+            task(&dcomp_device, &root_visual, &webview_visual);
         }
         std::thread::sleep(std::time::Duration::from_millis(4));
     }

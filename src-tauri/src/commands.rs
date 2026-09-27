@@ -43,6 +43,10 @@ struct GpuTile {
 pub struct AppState {
     tiles: Mutex<HashMap<String, Tile>>,
     gpu_tiles: Mutex<HashMap<String, GpuTile>>,
+    // gpu_video.rs milestone 1 proof — a single slot, not yet a real tile
+    // type. Held here only so the instance isn't dropped (which quits it)
+    // the moment spawn_gpu_video_test() returns.
+    gpu_video_test: Mutex<Option<crate::gpu_video::GpuVideoInstance>>,
 }
 
 impl AppState {
@@ -350,5 +354,34 @@ pub fn set_gpu_mute(state: &AppState, _bridge: &Bridge, args: Value) -> Result<V
         .ok_or_else(|| format!("no such gpu tile: {}", a.tile_id))?;
     tile.instance
         .set_property_string("mute", if a.muted { "yes" } else { "no" });
+    Ok(Value::Null)
+}
+
+// ─── gpu_video.rs milestone 1: GPU-rendered video as a DirectComposition
+// visual in the *same* tree as the page, not a separate window (Option A).
+// Standalone proof only — fixed position/size, not yet tied to a real tile
+// or its DOM element. See gpu_video.rs for the mechanism.
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SpawnGpuVideoTestArgs {
+    platform: String,
+    channel: String,
+}
+
+pub fn spawn_gpu_video_test(state: &AppState, bridge: &Bridge, args: Value) -> Result<Value, String> {
+    let a: SpawnGpuVideoTestArgs = arg(&args)?;
+    let dll = dll_path()?;
+
+    // A fixed, arbitrary rect for the proof — real tile bounds come later.
+    let (x, y, w, h) = (340, 260, 480, 270);
+    let events_channel: u32 = 999_001; // out of range of any real per-tile Channel id
+
+    let instance = crate::gpu_video::GpuVideoInstance::spawn(dll, bridge.clone(), events_channel, x, y, w, h)?;
+    let url = streamlink::resolve_stream_url(&a.platform, &a.channel)?;
+    instance.load_url(&url)?;
+    instance.set_property_string("mute", "no");
+
+    *state.gpu_video_test.lock().unwrap() = Some(instance);
     Ok(Value::Null)
 }

@@ -47,6 +47,13 @@ windows = { version = "=0.61.3", features = [
     "Win32_Graphics_Dxgi_Common",
     "Win32_System_Com",
     "Win32_UI_HiDpi",
+    # gpu_video.rs (option-b-gpu-video-visual): classic WGL, used only to
+    # create a throwaway GL context so mpv can render via its OpenGL render
+    # API into a texture shared into our D3D11/DirectComposition world via
+    # WGL_NV_DX_interop2 — see that file for why (mpv's public render API
+    # has no direct D3D11 target; OpenGL does, and NV_DX_interop2 is the
+    # near-universal bridge back to D3D11 on Windows).
+    "Win32_Graphics_OpenGL",
 ] }
 # The safe(r) callback wrappers for WebView2's async COM creation calls
 # (CreateCoreWebView2Environment*, CreateCoreWebView2CompositionController)
