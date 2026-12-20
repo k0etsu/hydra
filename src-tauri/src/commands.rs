@@ -117,7 +117,7 @@ fn dll_path() -> Result<PathBuf, String> {
     Err("could not locate libmpv-2.dll (checked dev resources/ and exe-relative resources/)".into())
 }
 
-fn data_dir() -> Result<PathBuf, String> {
+pub(crate) fn data_dir() -> Result<PathBuf, String> {
     let appdata = std::env::var("APPDATA").map_err(|_| "APPDATA not set".to_string())?;
     let dir = PathBuf::from(appdata).join("hydra");
     // Carry the saved layout over from before the app was renamed.
@@ -133,7 +133,7 @@ fn data_dir() -> Result<PathBuf, String> {
 /// file can run at once; plain fs::write let them interleave into a
 /// corrupt file. Writes are serialized, and each goes to a temp file that's
 /// renamed over the target, so a reader never sees a half-written file.
-fn write_data_file(path: &PathBuf, contents: &str) -> Result<(), String> {
+pub(crate) fn write_data_file(path: &PathBuf, contents: &str) -> Result<(), String> {
     static WRITE_LOCK: Mutex<()> = Mutex::new(());
     let _guard = WRITE_LOCK.lock().unwrap();
     let tmp = path.with_extension("json.tmp");

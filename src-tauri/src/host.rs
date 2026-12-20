@@ -41,6 +41,7 @@ use windows::{
             WNDCLASSEXW, WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW, GetWindowLongPtrW, SetWindowLongPtrW,
             GetWindowPlacement, SetWindowPlacement, SetWindowPos, WINDOWPLACEMENT, GWL_STYLE, HWND_TOP,
             SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
+            SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED, SW_SHOWNORMAL, WM_CLOSE, WPF_RESTORETOMAXIMIZED,
         },
     },
 };
@@ -218,6 +219,7 @@ fn broadcast_window_info(hwnd: HWND) {
 
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
+        WM_CLOSE => save_window_state(hwnd),
         WM_DESTROY => {
             unsafe { PostQuitMessage(0) };
             return LRESULT(0);
@@ -284,6 +286,77 @@ fn app_icon(hinstance: HINSTANCE, cx: SYSTEM_METRICS_INDEX, cy: SYSTEM_METRICS_I
     }
 }
 
+/// The window's size, position and maximized state, kept across launches in
+/// %APPDATA%\hydra\window.json. The rect is GetWindowPlacement's
+/// rcNormalPosition (the un-maximized rect, in workspace coordinates), which
+/// is what SetWindowPlacement takes back.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct WindowState {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+    maximized: bool,
+}
+
+fn window_state_path() -> std::result::Result<std::path::PathBuf, String> {
+    Ok(commands::data_dir()?.join("window.json"))
+}
+
+fn save_window_state(hwnd: HWND) {
+    // Closed while fullscreen: keep what fullscreen replaced, or the next
+    // launch would open as a borderless window over the whole monitor.
+    let placement = match PRE_FULLSCREEN.lock().unwrap().as_ref() {
+        Some((_, placement)) => *placement,
+        None => {
+            let mut p = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+            if unsafe { GetWindowPlacement(hwnd, &mut p) }.is_err() {
+                return;
+            }
+            p
+        }
+    };
+    let r = placement.rcNormalPosition;
+    // A minimized window reports SW_SHOWMINIMIZED; WPF_RESTORETOMAXIMIZED
+    // says whether it was maximized before that.
+    let maximized = placement.showCmd == SW_SHOWMAXIMIZED.0 as u32
+        || (placement.showCmd == SW_SHOWMINIMIZED.0 as u32 && placement.flags.contains(WPF_RESTORETOMAXIMIZED));
+    let state = WindowState { left: r.left, top: r.top, right: r.right, bottom: r.bottom, maximized };
+    let result = window_state_path().and_then(|path| {
+        let json = serde_json::to_string_pretty(&state).map_err(|e| e.to_string())?;
+        commands::write_data_file(&path, &json)
+    });
+    if let Err(e) = result {
+        eprintln!("[host] couldn't save window state: {e}");
+    }
+}
+
+fn load_window_state() -> Option<WindowState> {
+    let raw = std::fs::read_to_string(window_state_path().ok()?).ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
+/// Shows the window where it was last closed (or at the default size and
+/// position the first time). SetWindowPlacement moves a window that would
+/// end up entirely off-screen, e.g. after its monitor was unplugged.
+fn show_window(hwnd: HWND) {
+    unsafe {
+        let Some(state) = load_window_state() else {
+            let _ = ShowWindow(hwnd, SW_SHOW);
+            return;
+        };
+        let placement = WINDOWPLACEMENT {
+            length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+            showCmd: if state.maximized { SW_SHOWMAXIMIZED.0 as u32 } else { SW_SHOWNORMAL.0 as u32 },
+            rcNormalPosition: RECT { left: state.left, top: state.top, right: state.right, bottom: state.bottom },
+            ..Default::default()
+        };
+        if SetWindowPlacement(hwnd, &placement).is_err() {
+            let _ = ShowWindow(hwnd, SW_SHOW);
+        }
+    }
+}
+
 fn create_window() -> windows::core::Result<HWND> {
     unsafe {
         let hinstance = GetModuleHandleW(PCWSTR::null())?;
@@ -322,7 +395,7 @@ fn create_window() -> windows::core::Result<HWND> {
             Some(hinstance.into()),
             None,
         )?;
-        let _ = ShowWindow(hwnd, SW_SHOW);
+        show_window(hwnd);
         Ok(hwnd)
     }
 }
