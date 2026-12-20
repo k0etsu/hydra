@@ -153,7 +153,17 @@ const rows = computed(() => Math.max(1, Math.ceil(props.tiles.length / cols.valu
 }
 
 .drop-target {
-  outline: 3px dashed #fff;
-  outline-offset: -3px;
+  outline: 2px solid #fff;
+  outline-offset: -2px;
+}
+
+/* White wash over the whole drop-target tile, above its video, status
+   overlay and control bar (both tile roots are position: relative). */
+.drop-target::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgba(255, 255, 255, 0.2);
+  pointer-events: none;
 }
 </style>
