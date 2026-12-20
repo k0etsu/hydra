@@ -45,6 +45,7 @@ use windows::{
             GetWindowPlacement, GetWindowRect, SetWindowPlacement, SetWindowPos, WINDOWPLACEMENT, GWL_STYLE, HWND_TOP,
             SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
             SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED, SW_SHOWNORMAL, WM_CLOSE, WPF_RESTORETOMAXIMIZED,
+            HCURSOR, HTCLIENT, IDC_ARROW, LoadCursorW, SetCursor, WM_SETCURSOR,
         },
     },
 };
@@ -301,6 +302,18 @@ fn forward_mouse_input(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) {
     });
 }
 
+/// The cursor WebView2 wants for what's under the pointer. A
+/// composition-hosted WebView2 has no window of its own to set it on.
+fn page_cursor() -> Option<HCURSOR> {
+    HOST.with(|host| {
+        let host = host.borrow();
+        let (composition_controller, _) = host.as_ref()?;
+        let mut cursor = HCURSOR::default();
+        unsafe { composition_controller.Cursor(&mut cursor) }.ok()?;
+        (!cursor.is_invalid()).then_some(cursor)
+    })
+}
+
 thread_local! {
     static WINDOW_BRIDGE: RefCell<Option<Bridge>> = const { RefCell::new(None) };
 }
@@ -354,6 +367,15 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 }
             });
             broadcast_window_info(hwnd);
+        }
+        // The page's cursor (arrow, pointer over buttons, ...). Without this
+        // the pointer kept whatever shape it last had, e.g. the resize
+        // arrows from crossing the window border.
+        WM_SETCURSOR if (lparam.0 & 0xFFFF) as u32 == HTCLIENT => {
+            if let Some(cursor) = page_cursor() {
+                unsafe { SetCursor(Some(cursor)) };
+                return LRESULT(1);
+            }
         }
         WM_MOUSELEAVE => {
             TRACKING_LEAVE.with(|t| t.set(false));
@@ -483,6 +505,7 @@ fn create_window() -> windows::core::Result<HWND> {
             // Shows through wherever the transparent page (see below) and
             // no video visual cover the client area — matches the page's
             // old body background.
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
             hbrBackground: windows::Win32::Graphics::Gdi::CreateSolidBrush(windows::Win32::Foundation::COLORREF(0x00111111)),
             hInstance: hinstance.into(),
             lpszClassName: PCWSTR(class_name.as_ptr()),
@@ -750,6 +773,21 @@ pub fn run(ui: Ui, state: Arc<AppState>) -> windows::core::Result<()> {
     HOST.with(|host| {
         *host.borrow_mut() = Some((composition_controller.clone(), controller.clone()));
     });
+    // The page changed cursor (e.g. moved onto a button): apply it now, not
+    // on the next mouse move. Only fires for mouse input forwarded to the
+    // page, so the pointer is over the client area.
+    let mut cursor_token = 0i64;
+    unsafe {
+        composition_controller.add_CursorChanged(
+            &CursorChangedEventHandler::create(Box::new(|_sender, _args| {
+                if let Some(cursor) = page_cursor() {
+                    SetCursor(Some(cursor));
+                }
+                Ok(())
+            })),
+            &mut cursor_token,
+        )?;
+    }
 
     // Transparent page background, so video visuals placed *below* the
     // webview visual (gpu_video.rs) show through wherever the DOM doesn't
