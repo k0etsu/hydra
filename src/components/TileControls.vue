@@ -173,9 +173,8 @@ button:disabled:hover {
   background: #fff;
 }
 
-/* Still adjustable while muted, just shown dimmed. */
-.volume.muted .fill,
-.volume.muted .knob {
+/* Still adjustable while muted: only the bar dims, the knob stays solid. */
+.volume.muted .fill {
   opacity: 0.4;
 }
 
