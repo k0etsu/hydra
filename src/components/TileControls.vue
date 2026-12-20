@@ -48,7 +48,6 @@ function onSliderMove(e: PointerEvent) {
     <div
       ref="sliderRef"
       class="volume"
-      :class="{ muted }"
       :title="`Volume ${volume}%${muted ? ' (muted)' : ''}`"
       data-no-drag
       @pointerdown="onSliderDown"
@@ -161,6 +160,7 @@ button:disabled:hover {
 .fill {
   height: 100%;
   background: #fff;
+  opacity: 0.4;
 }
 
 .knob {
@@ -171,11 +171,6 @@ button:disabled:hover {
   margin: -5px 0 0 -5px;
   border-radius: 50%;
   background: #fff;
-}
-
-/* Still adjustable while muted: only the bar dims, the knob stays solid. */
-.volume.muted .fill {
-  opacity: 0.4;
 }
 
 button.on {
