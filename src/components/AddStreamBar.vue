@@ -97,7 +97,7 @@ function submit() {
   position: relative;
   display: flex;
   align-items: center;
-  height: 40px;
+  height: 32px;
   flex: none;
   background: #1a1a1a;
   border-bottom: 1px solid #333;
@@ -120,8 +120,8 @@ function submit() {
 
 .menu {
   box-sizing: border-box;
-  height: 28px;
-  width: 34px;
+  height: 24px;
+  width: 30px;
   padding: 0;
   border-radius: 4px;
   background: #222;
@@ -150,26 +150,32 @@ function submit() {
   box-sizing: border-box;
   flex: 1;
   min-width: 0;
-  height: 28px;
-  padding: 4px 36px 4px 8px;
+  height: 24px;
+  padding: 2px 30px 2px 8px;
   border-radius: 4px;
   border: 1px solid #444;
   background: #222;
   color: #eee;
 }
 
+/* Chromium's default focus ring draws near-black here, hiding the border. */
+.entry input:focus {
+  outline: none;
+  border-color: #6a5cff;
+}
+
 .entry .add {
   position: absolute;
   right: 2px;
   top: 2px;
-  width: 24px;
-  height: 24px;
+  width: 20px;
+  height: 20px;
   padding: 0;
   border-radius: 3px;
   border: none;
   background: #6a5cff;
   color: #fff;
-  font-size: 16px;
+  font-size: 14px;
   line-height: 1;
   cursor: pointer;
 }
