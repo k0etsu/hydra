@@ -198,11 +198,15 @@ pub fn set_fullscreen(_state: &AppState, _bridge: &Bridge, args: serde_json::Val
             *saved = Some(PreFullscreen { style, placement, rect });
         } else if !a.on {
             if let Some(pre) = saved.take() {
-                SetWindowLongPtrW(hwnd, GWL_STYLE, pre.style);
                 // Restores the maximized state, and Windows' memory of the
                 // pre-snap rect (so dragging a snapped window off its snap
                 // still returns it to its earlier size).
+                // Placement before style: restoring the title bar while the
+                // window still covered the monitor let Windows move it to the
+                // top-left corner a moment later, after a title-bar drag
+                // (apparently treating it as snapped).
                 let _ = SetWindowPlacement(hwnd, &pre.placement);
+                SetWindowLongPtrW(hwnd, GWL_STYLE, pre.style);
                 if is_maximized(&pre.placement) {
                     SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED)
                         .map_err(|e| e.to_string())?;
