@@ -27,7 +27,7 @@ use windows::{
             DirectComposition::{DCompositionCreateDevice, IDCompositionDevice, IDCompositionVisual},
             Dxgi::IDXGIDevice,
             Gdi::{
-                ClientToScreen, GetMonitorInfoW, MonitorFromRect, MonitorFromWindow, MONITORINFO,
+                ClientToScreen, ScreenToClient, GetMonitorInfoW, MonitorFromRect, MonitorFromWindow, MONITORINFO,
                 MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL,
             },
         },
@@ -280,17 +280,21 @@ fn track_mouse_leave(hwnd: HWND) {
     }
 }
 
-fn forward_mouse_input(msg: u32, wparam: WPARAM, lparam: LPARAM) {
+fn forward_mouse_input(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) {
     HOST.with(|host| {
         let host = host.borrow();
         let Some((composition_controller, _)) = host.as_ref() else { return };
         let kind = COREWEBVIEW2_MOUSE_EVENT_KIND(msg as i32);
         let virtual_keys = COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS((wparam.0 & 0xFFFF) as i32);
         let mouse_data = if msg == WM_MOUSEWHEEL { (wparam.0 >> 16) as u32 } else { 0 };
-        let point = POINT {
+        let mut point = POINT {
             x: (lparam.0 & 0xFFFF) as i16 as i32,
             y: ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
         };
+        // Wheel messages carry screen coordinates, the others client ones.
+        if msg == WM_MOUSEWHEEL {
+            unsafe { let _ = ScreenToClient(hwnd, &mut point); }
+        }
         unsafe {
             let _ = composition_controller.SendMouseInput(kind, virtual_keys, mouse_data, point);
         }
@@ -353,14 +357,14 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         }
         WM_MOUSELEAVE => {
             TRACKING_LEAVE.with(|t| t.set(false));
-            forward_mouse_input(msg, WPARAM(0), LPARAM(0));
+            forward_mouse_input(hwnd, msg, WPARAM(0), LPARAM(0));
         }
         WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP
         | WM_MBUTTONDOWN | WM_MBUTTONUP | WM_MOUSEWHEEL => {
             if msg == WM_MOUSEMOVE {
                 track_mouse_leave(hwnd);
             }
-            forward_mouse_input(msg, wparam, lparam);
+            forward_mouse_input(hwnd, msg, wparam, lparam);
         }
         _ => {}
     }
