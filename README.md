@@ -40,13 +40,19 @@ npm start
 `npm start` runs the Vite dev server (port 1420, with hot reload) and `cargo run`
 together. Debug builds load the UI from the dev server.
 
-Type a channel name or paste a link in the bar at the top and press **Add stream**:
+Type into the bar at the top and press **Add stream**. What you type decides the
+platform:
 
-- A Twitch or YouTube link picks its platform automatically.
-- A YouTube **channel** (`@handle`, or a link to the channel) plays whatever it's
-  currently streaming. While it isn't live the tile says so and checks again every
-  minute, then starts by itself once a stream begins.
-- Any other bare name is a channel on the platform selected in the dropdown.
+| Input | Plays |
+|---|---|
+| `name` | that Twitch channel |
+| `@handle` | whatever that YouTube channel is currently streaming |
+| a Twitch link | that Twitch channel |
+| a YouTube channel link (`/@handle`, `/channel/…`) | same as `@handle` |
+| a YouTube video link (`watch?v=…`, `youtu.be/…`) | that video |
+
+A channel that isn't live shows "offline · checking every minute" and starts by itself
+once a stream begins.
 
 ### Building the executable
 

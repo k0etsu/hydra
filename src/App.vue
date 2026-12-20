@@ -47,7 +47,7 @@ watch(
     <AddStreamBar @add="addStream" />
     <div class="grid-area">
       <div v-if="tiles.length === 0" class="empty-hint">
-        Add a Twitch channel above to start watching.
+        Add a Twitch name, @YouTube handle, or link above to start watching.
       </div>
       <TileGrid
         v-else

@@ -6,14 +6,13 @@ const emit = defineEmits<{
   add: [platform: Platform, channel: string];
 }>();
 
-const platform = ref<Platform>("twitch");
 const channel = ref("");
 
-/** A pasted link decides the platform itself: Twitch links become the
- * channel name, YouTube video links are kept whole (mpv resolves them via
- * yt-dlp, see streamlink.rs), and YouTube channel links become that
- * channel's /live page. A bare "@handle" is always YouTube (Twitch names
- * can't contain "@"). Anything else is a name for the selected platform. */
+/** The input alone decides the platform: "@handle" is a YouTube channel,
+ * a bare name is a Twitch channel, and links speak for themselves —
+ * Twitch links become the channel name, YouTube video links are kept whole
+ * (mpv resolves them via yt-dlp, see streamlink.rs), and YouTube channel
+ * links become that channel's /live page. */
 function parse(input: string): [Platform, string] {
   if (input.startsWith("@")) return ["youtube", input];
   try {
@@ -32,7 +31,7 @@ function parse(input: string): [Platform, string] {
   } catch {
     // not a URL
   }
-  return [platform.value, input];
+  return ["twitch", input];
 }
 
 function submit() {
@@ -45,11 +44,7 @@ function submit() {
 
 <template>
   <form class="add-bar" @submit.prevent="submit">
-    <select v-model="platform">
-      <option value="twitch">Twitch</option>
-      <option value="youtube">YouTube</option>
-    </select>
-    <input v-model="channel" placeholder="channel name or URL" />
+    <input v-model="channel" placeholder="Twitch name, @YouTube handle, or link" />
     <button type="submit">Add stream</button>
   </form>
 </template>
@@ -63,8 +58,7 @@ function submit() {
   border-bottom: 1px solid #333;
 }
 
-.add-bar input,
-.add-bar select {
+.add-bar input {
   padding: 4px 8px;
   border-radius: 4px;
   border: 1px solid #444;
@@ -75,7 +69,6 @@ function submit() {
 .add-bar input {
   flex: 1;
 }
-
 
 .add-bar button {
   padding: 4px 12px;
