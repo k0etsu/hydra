@@ -155,12 +155,24 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                     unsafe {
                         let _ = GetClientRect(hwnd, &mut rect);
                         let _ = controller.SetBounds(rect);
+                        let _ = controller.NotifyParentWindowPositionChanged();
                     }
                 }
             });
             broadcast_window_info(hwnd);
         }
-        WM_MOVE => broadcast_window_info(hwnd),
+        WM_MOVE => {
+            // A composition-hosted WebView2 has no HWND of its own, so it
+            // can't see where it is on screen unless told — without this,
+            // native popups (<select> lists) open relative to the screen's
+            // top-left corner instead of the window.
+            HOST.with(|host| {
+                if let Some((_, controller)) = host.borrow().as_ref() {
+                    unsafe { let _ = controller.NotifyParentWindowPositionChanged(); }
+                }
+            });
+            broadcast_window_info(hwnd);
+        }
         WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP
         | WM_MBUTTONDOWN | WM_MBUTTONUP | WM_MOUSEWHEEL => {
             forward_mouse_input(msg, wparam, lparam);
@@ -430,6 +442,8 @@ pub fn run(ui: Ui, state: Arc<AppState>) -> windows::core::Result<()> {
         let _ = GetClientRect(hwnd, &mut client_rect);
         controller.SetBounds(client_rect)?;
         controller.SetIsVisible(true)?;
+        // See WM_MOVE: the window may already have moved before this point.
+        controller.NotifyParentWindowPositionChanged()?;
     }
     HOST.with(|host| {
         *host.borrow_mut() = Some((composition_controller.clone(), controller.clone()));
