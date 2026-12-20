@@ -324,11 +324,7 @@ fn lookup_command(cmd: &str) -> Option<CommandFn> {
         "set_volume" => commands::set_volume,
         "set_focus" => commands::set_focus,
         "toggle_pause" => commands::toggle_pause,
-        "add_gpu_stream" => commands::add_gpu_stream,
-        "remove_gpu_stream" => commands::remove_gpu_stream,
         "set_gpu_bounds" => commands::set_gpu_bounds,
-        "set_gpu_mute" => commands::set_gpu_mute,
-        "reload_gpu_stream" => commands::reload_gpu_stream,
         _ => return None,
     })
 }

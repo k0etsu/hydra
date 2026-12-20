@@ -459,6 +459,12 @@ impl GpuVideoInstance {
         }
     }
 
+    pub fn command_string(&self, cmd: &str) {
+        if let Ok(api) = get_libmpv(&self.dll_path) {
+            self.with_handle(|h| unsafe { (api.command_string)(h, cstr(cmd).as_ptr()) });
+        }
+    }
+
     /// Client-area physical pixels — the same space as the root visual,
     /// since the composition target covers exactly the main window's client
     /// area. The move is applied on the host thread right away; the resize

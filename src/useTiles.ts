@@ -1,5 +1,5 @@
 import { reactive, shallowReactive } from "vue";
-import { invoke, Channel } from "./bridge";
+import { invoke, Channel, onWindowChange } from "./bridge";
 import type { MpvEventMsg, Platform, TileState } from "./types";
 
 // Frame payload shape over the bridge (see mpv.rs's encode_frame): unlike
@@ -36,6 +36,19 @@ export function useTiles() {
   // otherwise retry every few seconds forever, repeatedly adding a fresh
   // streamlink+mpv load on top of whatever else is already playing.
   const retryCounts = new Map<string, number>();
+  // GPU tiles: DOM elements whose rect each tile's composition visual is
+  // placed over (registered by GpuTile.vue). At most one set_gpu_bounds
+  // call per tile is in flight: the host runs every IPC call on its own
+  // thread, so overlapping calls could land out of order and leave a stale
+  // rect. Requests arriving meanwhile mark the tile dirty instead, and the
+  // latest rect is sent once the in-flight call returns.
+  const gpuElements = new Map<string, HTMLElement>();
+  const boundsInFlight = new Set<string>();
+  const boundsDirty = new Set<string>();
+
+  // Window resizes and DPI changes (pushed by host.rs) can move GPU tiles
+  // without resizing them, which GpuTile.vue's ResizeObserver won't see.
+  onWindowChange(() => syncAllBounds());
 
   function clearLoadingTimeout(id: string) {
     const t = loadingTimeouts.get(id);
@@ -94,7 +107,16 @@ export function useTiles() {
       // Only confirms mpv's loadfile command was *issued* — actual playback
       // is confirmed by the FileLoaded event in handleEvent(), so status
       // stays "loading" (with its overlay) until a frame is truly coming.
-      await invoke("add_stream", { tileId, platform, channel, frames, events });
+      const { renderer } = await invoke<{ renderer: "gpu" | "sw" }>("add_stream", {
+        tileId,
+        platform,
+        channel,
+        frames,
+        events,
+      });
+      const t = findTile(tileId);
+      if (t) t.renderer = renderer;
+      if (renderer === "gpu") void syncBounds(tileId);
       clearLoadingTimeout(tileId);
       loadingTimeouts.set(
         tileId,
@@ -153,6 +175,8 @@ export function useTiles() {
     if (idx === -1) return;
     tiles.splice(idx, 1);
     channels.delete(id);
+    gpuElements.delete(id);
+    boundsDirty.delete(id);
     clearLoadingTimeout(id);
     retryCounts.delete(id);
     await persist();
@@ -241,6 +265,52 @@ export function useTiles() {
     }
   }
 
+  function registerGpuElement(id: string, el: HTMLElement) {
+    gpuElements.set(id, el);
+    void syncBounds(id);
+  }
+
+  function unregisterGpuElement(id: string) {
+    gpuElements.delete(id);
+    boundsDirty.delete(id);
+  }
+
+  /** Converts a GPU tile's DOM rect to client-area physical pixels and
+   * moves/resizes its video visual to match. */
+  async function syncBounds(id: string) {
+    if (boundsInFlight.has(id)) {
+      boundsDirty.add(id);
+      return;
+    }
+    const el = gpuElements.get(id);
+    // Not yet known to be a GPU tile on the Rust side — startPlayback()
+    // syncs once add_stream says so.
+    if (!el || findTile(id)?.renderer !== "gpu") return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) return;
+
+    const scale = window.devicePixelRatio;
+    const x = Math.round(rect.left * scale);
+    const y = Math.round(rect.top * scale);
+    const width = Math.round(rect.right * scale) - x;
+    const height = Math.round(rect.bottom * scale) - y;
+
+    boundsInFlight.add(id);
+    try {
+      await invoke("set_gpu_bounds", { tileId: id, x, y, width, height });
+    } catch (e) {
+      console.error("set_gpu_bounds failed", id, e);
+    } finally {
+      boundsInFlight.delete(id);
+    }
+    if (boundsDirty.delete(id)) void syncBounds(id);
+  }
+
+  /** Call whenever any tile might have moved, to reposition every GPU tile. */
+  function syncAllBounds() {
+    for (const id of gpuElements.keys()) void syncBounds(id);
+  }
+
   async function restore() {
     const saved =
       (await invoke<{ id: string; platform: Platform; channel: string }[]>("load_layout")) ?? [];
@@ -262,6 +332,10 @@ export function useTiles() {
     resizeTile,
     frameConsumed,
     setFrameHandler,
+    registerGpuElement,
+    unregisterGpuElement,
+    syncBounds,
+    syncAllBounds,
     restore,
   };
 }

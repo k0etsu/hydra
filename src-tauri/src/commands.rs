@@ -27,16 +27,46 @@ pub fn debug_log(_state: &AppState, _bridge: &Bridge, args: Value) -> Result<Val
     Ok(Value::Null)
 }
 
-struct Tile {
-    instance: MpvInstance,
-    platform: String,
-    channel: String,
+/// GPU (gpu_video.rs) is the default renderer; SW (mpv.rs, frames over IPC
+/// to a canvas) is the fallback when the GPU pipeline can't initialize —
+/// e.g. a driver without WGL_NV_DX_interop2.
+enum Player {
+    Gpu(GpuVideoInstance),
+    Sw(MpvInstance),
 }
 
-/// GPU tiles — see gpu_video.rs. Kept in a separate map from the SW-render
-/// `tiles` above so the two rendering paths stay independent.
-struct GpuTile {
-    instance: GpuVideoInstance,
+impl Player {
+    fn load_url(&self, url: &str) -> Result<(), String> {
+        match self {
+            Player::Gpu(p) => p.load_url(url),
+            Player::Sw(p) => p.load_url(url),
+        }
+    }
+
+    fn set_property_string(&self, name: &str, value: &str) {
+        match self {
+            Player::Gpu(p) => p.set_property_string(name, value),
+            Player::Sw(p) => p.set_property_string(name, value),
+        }
+    }
+
+    fn cycle_pause(&self) {
+        match self {
+            Player::Gpu(p) => p.command_string("cycle pause"),
+            Player::Sw(p) => p.command(&["cycle".into(), "pause".into()]),
+        }
+    }
+
+    fn quit(&self) {
+        match self {
+            Player::Gpu(p) => p.quit(),
+            Player::Sw(p) => p.quit(),
+        }
+    }
+}
+
+struct Tile {
+    player: Player,
     platform: String,
     channel: String,
 }
@@ -44,7 +74,6 @@ struct GpuTile {
 #[derive(Default)]
 pub struct AppState {
     tiles: Mutex<HashMap<String, Tile>>,
-    gpu_tiles: Mutex<HashMap<String, GpuTile>>,
 }
 
 impl AppState {
@@ -131,10 +160,7 @@ pub fn load_layout(_state: &AppState, _bridge: &Bridge, _args: Value) -> Result<
 /// tile left to remove them from.
 pub fn reset_streams(state: &AppState, _bridge: &Bridge, _args: Value) -> Result<Value, String> {
     for (_, tile) in state.tiles.lock().unwrap().drain() {
-        tile.instance.quit();
-    }
-    for (_, tile) in state.gpu_tiles.lock().unwrap().drain() {
-        tile.instance.quit();
+        tile.player.quit();
     }
     Ok(Value::Null)
 }
@@ -149,27 +175,49 @@ struct AddStreamArgs {
     events: u32,
 }
 
+/// Tries the GPU renderer first and falls back to SW if it can't start.
+/// HYDRA_FORCE_SW=1 skips the GPU attempt (to exercise the fallback, or as
+/// an escape hatch if the GPU path misbehaves without failing outright).
+fn spawn_player(bridge: &Bridge, frames: u32, events: u32) -> Result<Player, String> {
+    let dll = dll_path()?;
+    if std::env::var("HYDRA_FORCE_SW").as_deref() != Ok("1") {
+        match GpuVideoInstance::spawn(dll.clone(), bridge.clone(), events) {
+            Ok(p) => return Ok(Player::Gpu(p)),
+            Err(e) => eprintln!("[commands] GPU renderer unavailable, falling back to SW: {e}"),
+        }
+    }
+    Ok(Player::Sw(MpvInstance::spawn(dll, bridge.clone(), frames, events)?))
+}
+
+/// Returns `{ "renderer": "gpu" | "sw" }` so the frontend knows which tile
+/// component to show.
 pub fn add_stream(state: &AppState, bridge: &Bridge, args: Value) -> Result<Value, String> {
     let a: AddStreamArgs = arg(&args)?;
-    let dll = dll_path()?;
-    let instance = MpvInstance::spawn(dll, bridge.clone(), a.frames, a.events)?;
-
-    let url = streamlink::resolve_stream_url(&a.platform, &a.channel)?;
-    instance.load_url(&url)?;
-    instance.set_property_string("mute", "yes");
+    let player = spawn_player(bridge, a.frames, a.events)?;
+    let renderer = match player {
+        Player::Gpu(_) => "gpu",
+        Player::Sw(_) => "sw",
+    };
     // New tiles always start muted (see useTiles.ts) — skip decoding audio
     // for them too, same reasoning as set_mute/set_focus below.
-    instance.set_property_string("aid", "no");
+    player.set_property_string("mute", "yes");
+    player.set_property_string("aid", "no");
 
+    // Registered before the slow streamlink resolve so set_gpu_bounds /
+    // resize_tile calls fired as soon as the tile mounts land instead of
+    // failing with "no such tile" until resolution finishes.
     state.tiles.lock().unwrap().insert(
-        a.tile_id,
-        Tile {
-            instance,
-            platform: a.platform,
-            channel: a.channel,
-        },
+        a.tile_id.clone(),
+        Tile { player, platform: a.platform.clone(), channel: a.channel.clone() },
     );
-    Ok(Value::Null)
+
+    let url = streamlink::resolve_stream_url(&a.platform, &a.channel)?;
+    let guard = state.tiles.lock().unwrap();
+    // Removed while streamlink was resolving — nothing left to load into.
+    if let Some(tile) = guard.get(&a.tile_id) {
+        tile.player.load_url(&url)?;
+    }
+    Ok(serde_json::json!({ "renderer": renderer }))
 }
 
 #[derive(Deserialize)]
@@ -181,7 +229,7 @@ struct TileIdArgs {
 pub fn remove_stream(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
     let a: TileIdArgs = arg(&args)?;
     if let Some(tile) = state.tiles.lock().unwrap().remove(&a.tile_id) {
-        tile.instance.quit();
+        tile.player.quit();
     }
     Ok(Value::Null)
 }
@@ -192,7 +240,7 @@ pub fn remove_stream(state: &AppState, _bridge: &Bridge, args: Value) -> Result<
 pub fn reload_stream(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
     let a: TileIdArgs = arg(&args)?;
     // Don't hold the tiles lock across the slow streamlink subprocess call —
-    // frame_consumed() needs this same lock on every rendered frame, for
+    // frame_consumed() needs this same lock on every rendered SW frame, for
     // every tile, so holding it here stalls every other tile's render loop
     // (visible as all other videos freezing) for as long as resolution takes.
     let (platform, channel) = {
@@ -207,7 +255,7 @@ pub fn reload_stream(state: &AppState, _bridge: &Bridge, args: Value) -> Result<
     let tile = guard
         .get(&a.tile_id)
         .ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
-    tile.instance.load_url(&url)?;
+    tile.player.load_url(&url)?;
     Ok(Value::Null)
 }
 
@@ -219,23 +267,52 @@ struct ResizeTileArgs {
     height: u32,
 }
 
+/// SW tiles only — GPU tiles are sized through set_gpu_bounds.
 pub fn resize_tile(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
     let a: ResizeTileArgs = arg(&args)?;
     let guard = state.tiles.lock().unwrap();
     let tile = guard
         .get(&a.tile_id)
         .ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
-    tile.instance.set_size(a.width, a.height);
+    if let Player::Sw(p) = &tile.player {
+        p.set_size(a.width, a.height);
+    }
     Ok(Value::Null)
 }
 
 pub fn frame_consumed(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
     let a: TileIdArgs = arg(&args)?;
     let guard = state.tiles.lock().unwrap();
-    if let Some(tile) = guard.get(&a.tile_id) {
-        tile.instance.frame_consumed();
+    if let Some(Tile { player: Player::Sw(p), .. }) = guard.get(&a.tile_id) {
+        p.frame_consumed();
     }
     Ok(Value::Null)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetGpuBoundsArgs {
+    tile_id: String,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+}
+
+/// x/y/width/height are physical pixels relative to the main window's
+/// client area — the frontend scales the tile element's DOM rect by
+/// devicePixelRatio (see syncBounds in useTiles.ts).
+pub fn set_gpu_bounds(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
+    let a: SetGpuBoundsArgs = arg(&args)?;
+    let guard = state.tiles.lock().unwrap();
+    match guard.get(&a.tile_id) {
+        Some(Tile { player: Player::Gpu(p), .. }) => {
+            p.set_bounds(a.x, a.y, a.width, a.height);
+            Ok(Value::Null)
+        }
+        Some(_) => Err(format!("not a gpu tile: {}", a.tile_id)),
+        None => Err(format!("no such tile: {}", a.tile_id)),
+    }
 }
 
 #[derive(Deserialize)]
@@ -251,13 +328,13 @@ pub fn set_mute(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value
     let tile = guard
         .get(&a.tile_id)
         .ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
-    tile.instance
+    tile.player
         .set_property_string("mute", if a.muted { "yes" } else { "no" });
     // Muting alone silences output but mpv still decodes the audio track.
     // With several concurrent tiles and only one ever actually audible,
     // that's wasted decode CPU competing with the video decode that
     // actually matters — drop the audio track entirely while muted.
-    tile.instance
+    tile.player
         .set_property_string("aid", if a.muted { "no" } else { "auto" });
     Ok(Value::Null)
 }
@@ -276,7 +353,7 @@ pub fn set_volume(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Val
         .get(&a.tile_id)
         .ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
     let pct = (a.level.clamp(0.0, 1.0) * 100.0).round() as i64;
-    tile.instance.set_property_string("volume", &pct.to_string());
+    tile.player.set_property_string("volume", &pct.to_string());
     Ok(Value::Null)
 }
 
@@ -285,11 +362,11 @@ pub fn set_focus(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Valu
     let guard = state.tiles.lock().unwrap();
     for (id, tile) in guard.iter() {
         let is_focused = *id == a.tile_id;
-        tile.instance
+        tile.player
             .set_property_string("mute", if is_focused { "no" } else { "yes" });
         // See set_mute: skip decoding audio entirely for every tile that
         // isn't the one actually being listened to.
-        tile.instance
+        tile.player
             .set_property_string("aid", if is_focused { "auto" } else { "no" });
     }
     Ok(Value::Null)
@@ -301,105 +378,6 @@ pub fn toggle_pause(state: &AppState, _bridge: &Bridge, args: Value) -> Result<V
     let tile = guard
         .get(&a.tile_id)
         .ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
-    tile.instance.command(&["cycle".into(), "pause".into()]);
-    Ok(Value::Null)
-}
-
-// ─── GPU tiles: mpv rendered on the GPU into a DirectComposition visual in
-// the same tree as the page (see gpu_video.rs), instead of the SW-render
-// frame pipeline above.
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AddGpuStreamArgs {
-    tile_id: String,
-    platform: String,
-    channel: String,
-    events: u32,
-}
-
-pub fn add_gpu_stream(state: &AppState, bridge: &Bridge, args: Value) -> Result<Value, String> {
-    let a: AddGpuStreamArgs = arg(&args)?;
-    let dll = dll_path()?;
-    let instance = GpuVideoInstance::spawn(dll, bridge.clone(), a.events)?;
-    instance.set_property_string("mute", "yes");
-    instance.set_property_string("aid", "no");
-
-    // Registered before the slow streamlink resolve so the frontend's
-    // set_gpu_bounds calls (fired as soon as the tile mounts) land instead
-    // of failing with "no such gpu tile" until resolution finishes.
-    state.gpu_tiles.lock().unwrap().insert(
-        a.tile_id.clone(),
-        GpuTile { instance, platform: a.platform.clone(), channel: a.channel.clone() },
-    );
-
-    let url = streamlink::resolve_stream_url(&a.platform, &a.channel)?;
-    let guard = state.gpu_tiles.lock().unwrap();
-    // Removed while streamlink was resolving — nothing left to load into.
-    let Some(tile) = guard.get(&a.tile_id) else { return Ok(Value::Null) };
-    tile.instance.load_url(&url)?;
-    Ok(Value::Null)
-}
-
-pub fn remove_gpu_stream(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
-    let a: TileIdArgs = arg(&args)?;
-    if let Some(tile) = state.gpu_tiles.lock().unwrap().remove(&a.tile_id) {
-        tile.instance.quit();
-    }
-    Ok(Value::Null)
-}
-
-/// Same shape as reload_stream: don't hold the lock across streamlink.
-pub fn reload_gpu_stream(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
-    let a: TileIdArgs = arg(&args)?;
-    let (platform, channel) = {
-        let guard = state.gpu_tiles.lock().unwrap();
-        let tile = guard
-            .get(&a.tile_id)
-            .ok_or_else(|| format!("no such gpu tile: {}", a.tile_id))?;
-        (tile.platform.clone(), tile.channel.clone())
-    };
-    let url = streamlink::resolve_stream_url(&platform, &channel)?;
-    let guard = state.gpu_tiles.lock().unwrap();
-    let tile = guard
-        .get(&a.tile_id)
-        .ok_or_else(|| format!("no such gpu tile: {}", a.tile_id))?;
-    tile.instance.load_url(&url)?;
-    Ok(Value::Null)
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SetGpuBoundsArgs {
-    tile_id: String,
-    x: i32,
-    y: i32,
-    width: i32,
-    height: i32,
-}
-
-/// x/y/width/height are physical pixels relative to the main window's
-/// client area — the frontend scales the tile element's DOM rect by
-/// devicePixelRatio (see syncBounds in useGpuTiles.ts).
-pub fn set_gpu_bounds(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
-    let a: SetGpuBoundsArgs = arg(&args)?;
-    let guard = state.gpu_tiles.lock().unwrap();
-    let tile = guard
-        .get(&a.tile_id)
-        .ok_or_else(|| format!("no such gpu tile: {}", a.tile_id))?;
-    tile.instance.set_bounds(a.x, a.y, a.width, a.height);
-    Ok(Value::Null)
-}
-
-pub fn set_gpu_mute(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
-    let a: SetMuteArgs = arg(&args)?;
-    let guard = state.gpu_tiles.lock().unwrap();
-    let tile = guard
-        .get(&a.tile_id)
-        .ok_or_else(|| format!("no such gpu tile: {}", a.tile_id))?;
-    tile.instance
-        .set_property_string("mute", if a.muted { "yes" } else { "no" });
-    tile.instance
-        .set_property_string("aid", if a.muted { "no" } else { "auto" });
+    tile.player.cycle_pause();
     Ok(Value::Null)
 }

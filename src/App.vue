@@ -4,8 +4,6 @@ import { invoke } from "./bridge";
 import TileGrid from "./components/TileGrid.vue";
 import AddStreamBar from "./components/AddStreamBar.vue";
 import { useTiles } from "./useTiles";
-import { useGpuTiles } from "./useGpuTiles";
-import type { Platform } from "./types";
 
 const {
   tiles,
@@ -18,26 +16,12 @@ const {
   resizeTile,
   frameConsumed,
   setFrameHandler,
+  registerGpuElement,
+  unregisterGpuElement,
+  syncBounds,
+  syncAllBounds,
   restore,
 } = useTiles();
-
-// GPU tiles — see useGpuTiles.ts / gpu_video.rs. They share the same
-// TileGrid as the default SW-render tiles (see TileGrid.vue) but are driven
-// by a separate composable, since the two rendering paths (canvas paint vs.
-// a DirectComposition video visual) have very different plumbing.
-// Not yet persisted across restarts like the SW tiles are (restore() only
-// covers useTiles' own store) — a follow-up once this has had more mileage.
-// useGpuTiles subscribes to window position/size changes itself (see
-// onWindowChange in bridge.ts/useGpuTiles.ts) — there's no Tauri
-// getCurrentWindow() to do that through anymore now that the main window is
-// a manually-hosted WebView2 (see host.rs), so the host pushes changes
-// directly instead of the frontend polling an app-window API for them.
-const gpu = useGpuTiles();
-
-function handleAdd(platform: Platform, channel: string, useGpu: boolean) {
-  if (useGpu) gpu.addStream(platform, channel);
-  else addStream(platform, channel);
-}
 
 onMounted(async () => {
   // Drop anything a previous page load left running before restoring —
@@ -46,30 +30,28 @@ onMounted(async () => {
   restore();
 });
 
-// Adding/removing *any* tile (SW or GPU) reflows the shared CSS grid, which
-// can shift a GPU tile's on-screen position without changing its size — the
-// one case its own ResizeObserver (see GpuTile.vue) won't catch. Re-sync
-// after the DOM has actually reflowed to the new tile count.
+// Adding, removing or reordering tiles reflows the CSS grid, which can move
+// a GPU tile without resizing it — the one case its own ResizeObserver (see
+// GpuTile.vue) won't catch. Re-sync after the DOM has actually reflowed.
 watch(
-  () => tiles.length + gpu.tiles.length,
+  () => tiles.map((t) => `${t.id}:${t.renderer}`).join(),
   async () => {
     await nextTick();
-    gpu.syncAllBounds();
+    syncAllBounds();
   }
 );
 </script>
 
 <template>
   <main class="app">
-    <AddStreamBar @add="handleAdd" />
+    <AddStreamBar @add="addStream" />
     <div class="grid-area">
-      <div v-if="tiles.length === 0 && gpu.tiles.length === 0" class="empty-hint">
+      <div v-if="tiles.length === 0" class="empty-hint">
         Add a Twitch channel above to start watching.
       </div>
       <TileGrid
         v-else
         :tiles="tiles"
-        :gpu-tiles="gpu.tiles"
         @remove="removeStream"
         @reload="reload"
         @focus="focus"
@@ -78,12 +60,9 @@ watch(
         @frame-consumed="frameConsumed"
         @register-frame-handler="setFrameHandler"
         @drag-reorder="reorder"
-        @gpu-remove="gpu.removeStream"
-        @gpu-reload="gpu.reload"
-        @gpu-toggle-mute="gpu.toggleMute"
-        @gpu-register="gpu.registerElement"
-        @gpu-unregister="gpu.unregisterElement"
-        @gpu-resize="gpu.syncBounds"
+        @gpu-register="registerGpuElement"
+        @gpu-unregister="unregisterGpuElement"
+        @gpu-resize="syncBounds"
       />
     </div>
   </main>

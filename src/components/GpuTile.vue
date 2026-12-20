@@ -6,7 +6,9 @@ const props = defineProps<{ tile: TileState }>();
 const emit = defineEmits<{
   remove: [id: string];
   reload: [id: string];
+  focus: [id: string];
   toggleMute: [id: string];
+  dragReorder: [fromId: string, toId: string];
   register: [id: string, el: HTMLElement];
   unregister: [id: string];
   resize: [id: string];
@@ -32,10 +34,29 @@ onBeforeUnmount(() => {
   resizeObserver?.disconnect();
   emit("unregister", props.tile.id);
 });
+
+function onDragStart(e: DragEvent) {
+  e.dataTransfer?.setData("text/tile-id", props.tile.id);
+  e.dataTransfer!.effectAllowed = "move";
+}
+
+function onDrop(e: DragEvent) {
+  e.preventDefault();
+  const fromId = e.dataTransfer?.getData("text/tile-id");
+  if (fromId && fromId !== props.tile.id) emit("dragReorder", fromId, props.tile.id);
+}
 </script>
 
 <template>
-  <div class="gpu-tile">
+  <div
+    class="gpu-tile"
+    :class="{ focused: !tile.muted }"
+    draggable="true"
+    @dragstart="onDragStart"
+    @dragover.prevent
+    @drop="onDrop"
+    @click="emit('focus', tile.id)"
+  >
     <!--
       Intentionally blank: the actual video is a composition visual kept
       positioned exactly over this element's rect — not anything in the
@@ -44,12 +65,13 @@ onBeforeUnmount(() => {
     -->
     <div ref="videoAreaRef" class="gpu-video-area">
       <div v-if="tile.status !== 'playing'" class="gpu-tile-overlay">
-        <span v-if="tile.status === 'loading'">Loading {{ tile.channel }}… (GPU)</span>
+        <span v-if="tile.status === 'loading'">Loading {{ tile.channel }}…</span>
+        <span v-else-if="tile.status === 'reconnecting'">Reconnecting…</span>
         <span v-else-if="tile.status === 'error'">{{ tile.errorMessage ?? "Error" }}</span>
       </div>
     </div>
-    <div class="gpu-tile-bar">
-      <span class="gpu-tile-label">{{ tile.channel }} (GPU)</span>
+    <div class="gpu-tile-bar" @click.stop>
+      <span class="gpu-tile-label">{{ tile.channel }}</span>
       <button title="Mute/unmute" @click="emit('toggleMute', tile.id)">
         {{ tile.muted ? "🔇" : "🔊" }}
       </button>
@@ -63,12 +85,16 @@ onBeforeUnmount(() => {
 .gpu-tile {
   display: flex;
   flex-direction: column;
-  background: transparent;
-  border: 2px dashed #6a5cff;
+  background: #000;
+  border: 2px solid transparent;
   border-radius: 4px;
   overflow: hidden;
   min-width: 0;
   min-height: 0;
+}
+
+.gpu-tile.focused {
+  border-color: #6a5cff;
 }
 
 .gpu-video-area {

@@ -5,6 +5,10 @@ export interface TileState {
   platform: Platform;
   channel: string;
   muted: boolean;
+  // Which renderer the backend actually started (see add_stream in
+  // commands.rs): GPU by default, SW if the GPU pipeline couldn't start.
+  // Unknown until add_stream returns.
+  renderer?: "gpu" | "sw";
   status: "loading" | "playing" | "reconnecting" | "error";
   errorMessage?: string;
 }
