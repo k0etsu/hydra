@@ -1,6 +1,6 @@
 import { reactive, shallowReactive } from "vue";
 import { invoke, Channel, onWindowChange } from "./bridge";
-import type { MpvEventMsg, Platform, TileState } from "./types";
+import { tileLabel, type MpvEventMsg, type Platform, type TileState } from "./types";
 
 // Frame payload shape over the bridge (see mpv.rs's encode_frame): unlike
 // Tauri's old Channel<Response>, which could ship this as a raw binary
@@ -68,13 +68,13 @@ export function useTiles() {
 
   /** The channel isn't live: say so, and quietly check again periodically
    * so the tile starts playing by itself once the stream goes live. */
-  function markOffline(id: string, e: Error) {
+  function markOffline(id: string) {
     const tile = findTile(id);
     if (!tile) return;
     clearLoadingTimeout(id);
     retryCounts.delete(id);
     tile.status = "offline";
-    tile.errorMessage = e.message.slice("offline: ".length);
+    tile.errorMessage = `${tileLabel(tile)} is offline`;
     scheduleRetry(id, OFFLINE_RECHECK_MS);
   }
   // GPU tiles: DOM elements whose rect each tile's composition visual is
@@ -168,7 +168,7 @@ export function useTiles() {
       );
     } catch (e) {
       if (isOffline(e)) {
-        markOffline(tileId, e as Error);
+        markOffline(tileId);
         return;
       }
       console.error("add_stream failed for", tileId, e);
@@ -267,7 +267,7 @@ export function useTiles() {
         }, LOADING_TIMEOUT_MS)
       );
     } catch (e) {
-      if (isOffline(e)) markOffline(id, e as Error);
+      if (isOffline(e)) markOffline(id);
       else scheduleReconnect(id);
     }
   }

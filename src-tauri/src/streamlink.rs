@@ -45,6 +45,9 @@ pub fn resolve_stream(platform: &str, channel: &str) -> Result<Resolved, String>
     // return. mpv's built-in ytdl hook handles both: given the page URL it
     // runs yt-dlp (must be on PATH) and merges the tracks itself.
     if platform == "youtube" {
+        if url.trim_end_matches('/').ends_with("/live") {
+            return resolve_youtube_live(&url, channel);
+        }
         return Ok(Resolved { url, author: None, title: None });
     }
 
@@ -93,5 +96,41 @@ pub fn resolve_stream(platform: &str, channel: &str) -> Result<Resolved, String>
         url: resolved,
         author: str_field(&json["metadata"]["author"]),
         title: str_field(&json["metadata"]["title"]),
+    })
+}
+
+/// A channel's /live page: ask yt-dlp which video is live right now, so an
+/// offline channel is reported as offline (and rechecked) instead of mpv
+/// failing to open it and the tile reconnecting forever. mpv still gets a
+/// plain watch URL and resolves the media itself.
+fn resolve_youtube_live(url: &str, channel: &str) -> Result<Resolved, String> {
+    let mut cmd = Command::new("yt-dlp");
+    cmd.args(["--no-update", "--no-warnings", "--encoding", "utf-8"])
+        .args(["--print", "%(id)s\t%(uploader)s\t%(title)s"])
+        .arg(url);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let output = cmd
+        .output()
+        .map_err(|e| format!("failed to run yt-dlp (is it installed / on PATH?): {e}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let msg = stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
+        if msg.contains("not currently live") {
+            return Err(format!("{OFFLINE_PREFIX}{channel} is offline"));
+        }
+        return Err(format!("yt-dlp couldn't resolve {channel}: {msg}"));
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut fields = stdout.trim().splitn(3, '\t').map(|f| f.trim().to_string());
+    let id = fields.next().filter(|f| !f.is_empty()).ok_or_else(|| format!("yt-dlp returned no video for {channel}"))?;
+    let non_empty = |f: Option<String>| f.filter(|f| !f.is_empty() && f != "NA");
+    Ok(Resolved {
+        url: format!("https://www.youtube.com/watch?v={id}"),
+        author: non_empty(fields.next()),
+        title: non_empty(fields.next()),
     })
 }

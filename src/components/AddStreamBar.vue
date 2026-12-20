@@ -10,9 +10,12 @@ const platform = ref<Platform>("twitch");
 const channel = ref("");
 
 /** A pasted link decides the platform itself: Twitch links become the
- * channel name, YouTube links are kept whole (mpv resolves them via yt-dlp,
- * see streamlink.rs). Anything else is a name for the selected platform. */
+ * channel name, YouTube video links are kept whole (mpv resolves them via
+ * yt-dlp, see streamlink.rs), and YouTube channel links become that
+ * channel's /live page. A bare "@handle" is always YouTube (Twitch names
+ * can't contain "@"). Anything else is a name for the selected platform. */
 function parse(input: string): [Platform, string] {
+  if (input.startsWith("@")) return ["youtube", input];
   try {
     const url = new URL(/^https?:\/\//.test(input) ? input : `https://${input}`);
     const host = url.hostname.replace(/^(www|m)\./, "");
@@ -20,7 +23,12 @@ function parse(input: string): [Platform, string] {
       const name = url.pathname.split("/")[1];
       if (name) return ["twitch", name];
     }
-    if (host === "youtube.com" || host === "youtu.be") return ["youtube", url.href];
+    if (host === "youtube.com") {
+      const channelPath = url.pathname.match(/^\/(@[^/]+|channel\/[^/]+|c\/[^/]+|user\/[^/]+)/)?.[1];
+      if (channelPath) return ["youtube", `https://www.youtube.com/${channelPath}/live`];
+      return ["youtube", url.href];
+    }
+    if (host === "youtu.be") return ["youtube", url.href];
   } catch {
     // not a URL
   }
