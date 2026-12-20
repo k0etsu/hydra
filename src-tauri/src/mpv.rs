@@ -296,6 +296,11 @@ impl MpvInstance {
                 ("osd-level", "0"),
                 ("input-default-bindings", "no"),
                 ("input-vo-keyboard", "no"),
+                // Media keys (play/pause/next) and the Windows media overlay must
+                // never control Hydra. Older mpv builds without these options just
+                // reject them.
+                ("input-media-keys", "no"),
+                ("media-controls", "no"),
                 // "-copy" hwdec variants decode on the GPU then copy the
                 // frame back to system memory, which the sw render API
                 // needs — cuts CPU decode load a lot with several

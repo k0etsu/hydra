@@ -708,6 +708,11 @@ impl Worker {
             ("osd-level", "0"),
             ("input-default-bindings", "no"),
             ("input-vo-keyboard", "no"),
+            // Media keys (play/pause/next) and the Windows media overlay must
+            // never control Hydra. Older mpv builds without these options just
+            // reject them.
+            ("input-media-keys", "no"),
+            ("media-controls", "no"),
             ("hwdec", "auto"),
             ("vo", "libmpv"),
             // Only matters when hwdec can't handle a stream and mpv falls
