@@ -704,11 +704,20 @@ impl Worker {
             ("input-vo-keyboard", "no"),
             ("hwdec", "auto"),
             ("vo", "libmpv"),
+            // Only matters when hwdec can't handle a stream and mpv falls
+            // back to CPU decode — same N-concurrent-decodes reasoning as
+            // mpv.rs.
+            ("vd-lavc-threads", "2"),
             ("framedrop", "vo"),
             ("cache", "yes"),
             ("demuxer-max-bytes", "128MiB"),
             ("demuxer-max-back-bytes", "64MiB"),
             ("cache-pause", "no"),
+            // Some CDN edges stall mid-stream with no error; mpv has no
+            // default timeout for that. Give up after 10s of no progress so
+            // FileEnded fires and useTiles' reconnect logic retries — same
+            // as mpv.rs.
+            ("network-timeout", "10"),
         ];
         for (k, v) in opts {
             unsafe { (api.set_option_string)(mpv, cstr(k).as_ptr(), cstr(v).as_ptr()) };
