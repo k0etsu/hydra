@@ -26,7 +26,10 @@ use windows::{
             Direct3D11::{D3D11CreateDevice, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION},
             DirectComposition::{DCompositionCreateDevice, IDCompositionDevice, IDCompositionVisual},
             Dxgi::IDXGIDevice,
-            Gdi::{ClientToScreen, GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST},
+            Gdi::{
+                ClientToScreen, GetMonitorInfoW, MonitorFromRect, MonitorFromWindow, MONITORINFO,
+                MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL,
+            },
         },
         UI::HiDpi::GetDpiForWindow,
         UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT},
@@ -39,7 +42,7 @@ use windows::{
             WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE,
             WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WM_WINDOWPOSCHANGED,
             WNDCLASSEXW, WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW, GetWindowLongPtrW, SetWindowLongPtrW,
-            GetWindowPlacement, SetWindowPlacement, SetWindowPos, WINDOWPLACEMENT, GWL_STYLE, HWND_TOP,
+            GetWindowPlacement, GetWindowRect, SetWindowPlacement, SetWindowPos, WINDOWPLACEMENT, GWL_STYLE, HWND_TOP,
             SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
             SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED, SW_SHOWNORMAL, WM_CLOSE, WPF_RESTORETOMAXIMIZED,
         },
@@ -90,7 +93,23 @@ static MAIN_HWND: std::sync::OnceLock<isize> = std::sync::OnceLock::new();
 
 // What fullscreen replaced, restored on exit: the window style (borders,
 // title bar) and its exact placement, including maximized state.
-static PRE_FULLSCREEN: std::sync::Mutex<Option<(isize, WINDOWPLACEMENT)>> = std::sync::Mutex::new(None);
+// `rect` is the actual window rect, separate from the placement: a snapped
+// window (Win+arrow, dragged to an edge) isn't a placement state —
+// GetWindowPlacement reports its pre-snap rect — so restoring only the
+// placement moved a snapped window back to where it was before snapping.
+struct PreFullscreen {
+    style: isize,
+    placement: WINDOWPLACEMENT,
+    rect: RECT,
+}
+static PRE_FULLSCREEN: std::sync::Mutex<Option<PreFullscreen>> = std::sync::Mutex::new(None);
+
+fn is_maximized(placement: &WINDOWPLACEMENT) -> bool {
+    // A minimized window reports SW_SHOWMINIMIZED; WPF_RESTORETOMAXIMIZED
+    // says whether it was maximized before that.
+    placement.showCmd == SW_SHOWMAXIMIZED.0 as u32
+        || (placement.showCmd == SW_SHOWMINIMIZED.0 as u32 && placement.flags.contains(WPF_RESTORETOMAXIMIZED))
+}
 
 #[derive(serde::Deserialize)]
 struct SetFullscreenArgs {
@@ -107,6 +126,8 @@ pub fn set_fullscreen(_state: &AppState, _bridge: &Bridge, args: serde_json::Val
         if a.on && saved.is_none() {
             let mut placement = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
             GetWindowPlacement(hwnd, &mut placement).map_err(|e| e.to_string())?;
+            let mut rect = RECT::default();
+            GetWindowRect(hwnd, &mut rect).map_err(|e| e.to_string())?;
             let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
             let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
             let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
@@ -117,13 +138,23 @@ pub fn set_fullscreen(_state: &AppState, _bridge: &Bridge, args: serde_json::Val
             let r = info.rcMonitor;
             SetWindowPos(hwnd, Some(HWND_TOP), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOOWNERZORDER | SWP_FRAMECHANGED)
                 .map_err(|e| e.to_string())?;
-            *saved = Some((style, placement));
+            *saved = Some(PreFullscreen { style, placement, rect });
         } else if !a.on {
-            if let Some((style, placement)) = saved.take() {
-                SetWindowLongPtrW(hwnd, GWL_STYLE, style);
-                let _ = SetWindowPlacement(hwnd, &placement);
-                SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED)
-                    .map_err(|e| e.to_string())?;
+            if let Some(pre) = saved.take() {
+                SetWindowLongPtrW(hwnd, GWL_STYLE, pre.style);
+                // Restores the maximized state, and Windows' memory of the
+                // pre-snap rect (so dragging a snapped window off its snap
+                // still returns it to its earlier size).
+                let _ = SetWindowPlacement(hwnd, &pre.placement);
+                if is_maximized(&pre.placement) {
+                    SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED)
+                        .map_err(|e| e.to_string())?;
+                } else {
+                    // Then exactly where it was, snapped or not.
+                    let r = pre.rect;
+                    SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED)
+                        .map_err(|e| e.to_string())?;
+                }
             }
         }
     }
@@ -297,6 +328,10 @@ struct WindowState {
     right: i32,
     bottom: i32,
     maximized: bool,
+    /// The actual window rect in screen coordinates, when not maximized —
+    /// differs from the placement rect while snapped (see PreFullscreen).
+    #[serde(default)]
+    actual: Option<[i32; 4]>,
 }
 
 fn window_state_path() -> std::result::Result<std::path::PathBuf, String> {
@@ -306,22 +341,24 @@ fn window_state_path() -> std::result::Result<std::path::PathBuf, String> {
 fn save_window_state(hwnd: HWND) {
     // Closed while fullscreen: keep what fullscreen replaced, or the next
     // launch would open as a borderless window over the whole monitor.
-    let placement = match PRE_FULLSCREEN.lock().unwrap().as_ref() {
-        Some((_, placement)) => *placement,
+    let (placement, rect) = match PRE_FULLSCREEN.lock().unwrap().as_ref() {
+        Some(pre) => (pre.placement, pre.rect),
         None => {
             let mut p = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
-            if unsafe { GetWindowPlacement(hwnd, &mut p) }.is_err() {
+            let mut rect = RECT::default();
+            if unsafe { GetWindowPlacement(hwnd, &mut p).and(GetWindowRect(hwnd, &mut rect)) }.is_err() {
                 return;
             }
-            p
+            (p, rect)
         }
     };
     let r = placement.rcNormalPosition;
-    // A minimized window reports SW_SHOWMINIMIZED; WPF_RESTORETOMAXIMIZED
-    // says whether it was maximized before that.
-    let maximized = placement.showCmd == SW_SHOWMAXIMIZED.0 as u32
-        || (placement.showCmd == SW_SHOWMINIMIZED.0 as u32 && placement.flags.contains(WPF_RESTORETOMAXIMIZED));
-    let state = WindowState { left: r.left, top: r.top, right: r.right, bottom: r.bottom, maximized };
+    let maximized = is_maximized(&placement);
+    // A minimized window's GetWindowRect is the off-screen minimized
+    // position; its placement rect is the right one to come back to.
+    let minimized = placement.showCmd == SW_SHOWMINIMIZED.0 as u32;
+    let actual = (!maximized && !minimized).then_some([rect.left, rect.top, rect.right, rect.bottom]);
+    let state = WindowState { left: r.left, top: r.top, right: r.right, bottom: r.bottom, maximized, actual };
     let result = window_state_path().and_then(|path| {
         let json = serde_json::to_string_pretty(&state).map_err(|e| e.to_string())?;
         commands::write_data_file(&path, &json)
@@ -353,6 +390,15 @@ fn show_window(hwnd: HWND) {
         };
         if SetWindowPlacement(hwnd, &placement).is_err() {
             let _ = ShowWindow(hwnd, SW_SHOW);
+            return;
+        }
+        // Closed while snapped: back to the snapped rect, if it's still on
+        // a connected monitor.
+        if let (false, Some([l, t, r, b])) = (state.maximized, state.actual) {
+            let rect = RECT { left: l, top: t, right: r, bottom: b };
+            if !MonitorFromRect(&rect, MONITOR_DEFAULTTONULL).is_invalid() {
+                let _ = SetWindowPos(hwnd, None, l, t, r - l, b - t, SWP_NOZORDER | SWP_NOOWNERZORDER);
+            }
         }
     }
 }
