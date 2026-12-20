@@ -627,6 +627,8 @@ fn lookup_command(cmd: &str) -> Option<CommandFn> {
         "save_layout" => commands::save_layout,
         "load_layout" => commands::load_layout,
         "reset_streams" => commands::reset_streams,
+        "load_volumes" => commands::load_volumes,
+        "save_volumes" => commands::save_volumes,
         "load_favorites" => commands::load_favorites,
         "save_favorites" => commands::save_favorites,
         "check_live" => commands::check_live,

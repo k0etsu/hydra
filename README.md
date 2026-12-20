@@ -13,6 +13,9 @@ Windows only. A personal project.
   decoding entirely.
 - Per-tile mute, reload and remove; each tile shows the channel name and current stream
   title.
+- Per-tile volume: drag the slider in the tile's hover bar, or scroll over the tile (5%
+  per notch). Remembered per channel, so re-adding a channel brings its volume back.
+  Media keys (play/pause/next) never control Hydra.
 - Favorites: ♡ on a tile saves its channel (a YouTube video link saves the channel
   behind it). ☰ opens the favorites panel, which shows who's live (checked on open and
   every 2 minutes while open); click one to open it, or focus it if it's already open.
@@ -140,8 +143,9 @@ background shows.
 | `src/useTiles.ts` | Tile state, playback lifecycle, reconnect, GPU tile bounds tracking |
 | `src/components/` | Add-stream bar, tile grid, `Tile.vue` (SW), `GpuTile.vue` (GPU) |
 
-The saved layout lives at `%APPDATA%\hydra\layout.json` and favorites at
-`%APPDATA%\hydra\favorites.json`, and the WebView2 profile at
+The saved layout lives at `%APPDATA%\hydra\layout.json`, favorites at
+`%APPDATA%\hydra\favorites.json`, volumes at `%APPDATA%\hydra\volumes.json`, and the
+WebView2 profile at
 `%TEMP%\hydra-webview2`.
 
 ## Limitations

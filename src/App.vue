@@ -18,6 +18,7 @@ const {
   selectedId,
   deselectAll,
   toggleMute,
+  setVolume,
   resizeTile,
   frameConsumed,
   setFrameHandler,
@@ -174,6 +175,7 @@ watch(
         @reload="reload"
         @focus="focus"
         @toggle-mute="toggleMute"
+        @volume="setVolume"
         @resize="resizeTile"
         @frame-consumed="frameConsumed"
         @register-frame-handler="setFrameHandler"

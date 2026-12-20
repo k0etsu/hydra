@@ -13,6 +13,7 @@ const emit = defineEmits<{
   focus: [id: string];
   toggleMute: [id: string];
   toggleFavorite: [id: string];
+  volume: [id: string, level: number];
   resize: [id: string, width: number, height: number];
   frameConsumed: [id: string];
   registerFrameHandler: [id: string, cb: (frame: FramePayload) => void];
@@ -83,6 +84,12 @@ onBeforeUnmount(() => {
   resizeObserver?.disconnect();
 });
 
+
+// Scrolling over the tile: 5% per notch, up is louder.
+function onWheel(e: WheelEvent) {
+  if (e.deltaY === 0) return;
+  emit("volume", props.tile.id, props.tile.volume + (e.deltaY < 0 ? 5 : -5));
+}
 </script>
 
 <template>
@@ -90,6 +97,7 @@ onBeforeUnmount(() => {
     class="tile"
     :class="{ focused: selected }"
     @click="emit('focus', tile.id)"
+    @wheel.prevent="onWheel"
   >
     <canvas ref="canvasRef" class="tile-canvas"></canvas>
 
@@ -108,6 +116,8 @@ onBeforeUnmount(() => {
       <TileControls
         :favorite="favorite"
         :muted="tile.muted"
+        :volume="tile.volume"
+        @volume="(level) => emit('volume', tile.id, level)"
         @favorite="emit('toggleFavorite', tile.id)"
         @mute="emit('toggleMute', tile.id)"
         @reload="emit('reload', tile.id)"

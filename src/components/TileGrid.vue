@@ -20,6 +20,7 @@ const emit = defineEmits<{
   focus: [id: string];
   toggleMute: [id: string];
   toggleFavorite: [id: string];
+  volume: [id: string, level: number];
   resize: [id: string, width: number, height: number];
   frameConsumed: [id: string];
   registerFrameHandler: [id: string, cb: (frame: FramePayload) => void];
@@ -46,7 +47,7 @@ function tileIdAt(x: number, y: number): string | null {
 }
 
 function onPointerDown(e: PointerEvent) {
-  if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
+  if (e.button !== 0 || (e.target as HTMLElement).closest("button, [data-no-drag]")) return;
   const id = (e.target as HTMLElement).closest<HTMLElement>("[data-tile-id]")?.dataset.tileId;
   if (id) pressed = { id, x: e.clientX, y: e.clientY, pointerId: e.pointerId };
 }
@@ -125,6 +126,7 @@ const rows = computed(() => Math.max(1, Math.ceil(visibleCount.value / cols.valu
         @focus="(id) => emit('focus', id)"
         @toggle-mute="(id) => emit('toggleMute', id)"
         @toggle-favorite="(id) => emit('toggleFavorite', id)"
+        @volume="(id, level) => emit('volume', id, level)"
         @resize="(id, w, h) => emit('resize', id, w, h)"
         @frame-consumed="(id) => emit('frameConsumed', id)"
         @register-frame-handler="(id, cb) => emit('registerFrameHandler', id, cb)"
@@ -146,6 +148,7 @@ const rows = computed(() => Math.max(1, Math.ceil(visibleCount.value / cols.valu
         @focus="(id) => emit('focus', id)"
         @toggle-mute="(id) => emit('toggleMute', id)"
         @toggle-favorite="(id) => emit('toggleFavorite', id)"
+        @volume="(id, level) => emit('volume', id, level)"
         @register="(id, el) => emit('gpuRegister', id, el)"
         @unregister="(id) => emit('gpuUnregister', id)"
         @resize="(id) => emit('gpuResize', id)"

@@ -224,6 +224,30 @@ pub fn load_favorites(_state: &AppState, _bridge: &Bridge, _args: Value) -> Resu
     }
 }
 
+/// Per-channel volume (0-100), keyed by the frontend (see useTiles.ts).
+type Volumes = std::collections::BTreeMap<String, u8>;
+
+#[derive(Deserialize)]
+struct SaveVolumesArgs {
+    volumes: Volumes,
+}
+
+pub fn save_volumes(_state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
+    let a: SaveVolumesArgs = arg(&args)?;
+    let json = serde_json::to_string_pretty(&a.volumes).map_err(|e| e.to_string())?;
+    write_data_file(&data_dir()?.join("volumes.json"), &json)?;
+    Ok(Value::Null)
+}
+
+pub fn load_volumes(_state: &AppState, _bridge: &Bridge, _args: Value) -> Result<Value, String> {
+    let path = data_dir()?.join("volumes.json");
+    let volumes: Volumes = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    serde_json::to_value(volumes).map_err(|e| e.to_string())
+}
+
 #[derive(Deserialize)]
 struct CheckLiveArgs {
     platform: String,

@@ -1,21 +1,72 @@
 <script setup lang="ts">
+import { ref } from "vue";
 // The buttons in a tile's hover bar, shared by Tile.vue and GpuTile.vue.
 // Every button is the same fixed square and every icon is an SVG drawn at
 // a fixed share of it, so they line up regardless of glyph/emoji metrics.
 
 // favorite: null while the tile's channel isn't known yet (see favoriteFor
 // in useFavorites.ts).
-defineProps<{ favorite: boolean | null; muted: boolean }>();
+defineProps<{ favorite: boolean | null; muted: boolean; volume: number }>();
 const emit = defineEmits<{
   favorite: [];
   mute: [];
   reload: [];
   remove: [];
+  volume: [level: number];
 }>();
+
+// A plain div rather than <input type="range">: a range input keeps keyboard
+// focus after a click, so arrow keys would change the volume and the M/F
+// shortcuts would stop working. Volume changes only by click/drag here or by
+// the wheel over the tile (Tile.vue, GpuTile.vue).
+const sliderRef = ref<HTMLElement | null>(null);
+const sliding = ref(false);
+
+function levelAt(e: PointerEvent): number {
+  const rect = sliderRef.value!.getBoundingClientRect();
+  return Math.round(Math.min(Math.max((e.clientX - rect.left) / rect.width, 0), 1) * 100);
+}
+
+function onSliderDown(e: PointerEvent) {
+  if (e.button !== 0) return;
+  sliding.value = true;
+  sliderRef.value!.setPointerCapture(e.pointerId);
+  emit("volume", levelAt(e));
+}
+
+function onSliderMove(e: PointerEvent) {
+  if (sliding.value) emit("volume", levelAt(e));
+}
 </script>
 
 <template>
   <div class="controls">
+    <div
+      ref="sliderRef"
+      class="volume"
+      :class="{ muted }"
+      :title="`Volume ${volume}%${muted ? ' (muted)' : ''}`"
+      data-no-drag
+      @pointerdown="onSliderDown"
+      @pointermove="onSliderMove"
+      @pointerup="sliding = false"
+      @pointercancel="sliding = false"
+    >
+      <div class="track"><div class="fill" :style="{ width: `${volume}%` }"></div></div>
+      <div class="knob" :style="{ left: `${volume}%` }"></div>
+    </div>
+    <button :title="muted ? 'Unmute' : 'Mute'" @click="emit('mute')">
+      <svg viewBox="0 0 24 24" fill="none">
+        <path d="M3.5 9h4l5-4v14l-5-4h-4z" fill="currentColor" />
+        <template v-if="muted">
+          <path d="M15.5 8.5l6 7M21.5 8.5l-6 7" />
+        </template>
+        <template v-else>
+          <path v-if="volume > 0" d="M16 9a4.5 4.5 0 0 1 0 6" />
+          <path v-if="volume >= 50" d="M18.5 6.5a8 8 0 0 1 0 11" />
+        </template>
+      </svg>
+    </button>
     <button
       :class="{ on: favorite }"
       :disabled="favorite === null"
@@ -26,18 +77,6 @@ const emit = defineEmits<{
         <path
           d="M12 20.5s-7.6-4.6-9.5-9.4C1.2 7.8 3.3 4.5 6.7 4.5c2.1 0 3.7 1.2 5.3 3.2 1.6-2 3.2-3.2 5.3-3.2 3.4 0 5.5 3.3 4.2 6.6-1.9 4.8-9.5 9.4-9.5 9.4z"
         />
-      </svg>
-    </button>
-    <button :title="muted ? 'Unmute' : 'Mute'" @click="emit('mute')">
-      <svg viewBox="0 0 24 24" fill="none">
-        <path d="M3.5 9h4l5-4v14l-5-4h-4z" fill="currentColor" />
-        <template v-if="muted">
-          <path d="M15.5 8.5l6 7M21.5 8.5l-6 7" />
-        </template>
-        <template v-else>
-          <path d="M16 9a4.5 4.5 0 0 1 0 6" />
-          <path d="M18.5 6.5a8 8 0 0 1 0 11" />
-        </template>
       </svg>
     </button>
     <button title="Reload stream" @click="emit('reload')">
@@ -57,12 +96,15 @@ const emit = defineEmits<{
 <style scoped>
 .controls {
   --size: 28px;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   display: flex;
+  align-items: center;
   gap: 4px;
 }
 
 button {
+  flex: none;
   width: var(--size);
   height: var(--size);
   padding: 0;
@@ -87,6 +129,50 @@ button:disabled {
 
 button:disabled:hover {
   background: rgba(255, 255, 255, 0.1);
+}
+
+.volume {
+  position: relative;
+  /* Shrinks (after the channel name) on narrow tiles. */
+  flex: 0 1 auto;
+  width: 72px;
+  min-width: 36px;
+  height: var(--size);
+  cursor: pointer;
+  touch-action: none;
+}
+
+.track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 4px;
+  margin-top: -2px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.25);
+  overflow: hidden;
+}
+
+.fill {
+  height: 100%;
+  background: #fff;
+}
+
+.knob {
+  position: absolute;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border-radius: 50%;
+  background: #fff;
+}
+
+/* Still adjustable while muted, just shown dimmed. */
+.volume.muted .fill,
+.volume.muted .knob {
+  opacity: 0.4;
 }
 
 button.on {

@@ -23,6 +23,14 @@ const RECONNECT_BASE_DELAY_MS = 3000;
 const RECONNECT_MAX_DELAY_MS = 30000;
 const LOADING_TIMEOUT_MS = 15000;
 const OFFLINE_RECHECK_MS = 60000;
+const DEFAULT_VOLUME = 100;
+
+/** volumes.json key: the same channel typed again (or opened from
+ * favorites) gets its volume back. Names and handles ignore case; links
+ * are kept as typed (YouTube video ids are case-sensitive). */
+function volumeKey(platform: Platform, channel: string): string {
+  return `${platform}:${channel.startsWith("http") ? channel : channel.toLowerCase()}`;
+}
 
 // Matches streamlink::OFFLINE_PREFIX on the Rust side.
 function isOffline(e: unknown): boolean {
@@ -120,6 +128,43 @@ export function useTiles() {
     return tiles.find((t) => t.id === id);
   }
 
+  // Loaded once, before the first tile starts (see restore/addStream).
+  let volumes: Promise<Map<string, number>> | null = null;
+  function loadVolumes(): Promise<Map<string, number>> {
+    volumes ??= invoke<Record<string, number>>("load_volumes")
+      .then((v) => new Map(Object.entries(v ?? {})))
+      .catch((e) => {
+        console.error("load_volumes failed", e);
+        return new Map<string, number>();
+      });
+    return volumes;
+  }
+  const persistVolumes = serializedSave(async () =>
+    invoke("save_volumes", { volumes: Object.fromEntries(await loadVolumes()) })
+  );
+
+  async function newTile(id: string, platform: Platform, channel: string): Promise<TileState> {
+    const volume = (await loadVolumes()).get(volumeKey(platform, channel)) ?? DEFAULT_VOLUME;
+    return { id, platform, channel, muted: true, volume, status: "loading" };
+  }
+
+  async function setVolume(id: string, level: number) {
+    const tile = findTile(id);
+    if (!tile) return;
+    const volume = Math.round(Math.min(Math.max(level, 0), 100));
+    if (volume === tile.volume) return;
+    tile.volume = volume;
+    const saved = await loadVolumes();
+    if (volume === DEFAULT_VOLUME) saved.delete(volumeKey(tile.platform, tile.channel));
+    else saved.set(volumeKey(tile.platform, tile.channel), volume);
+    void persistVolumes();
+    try {
+      await invoke("set_volume", { tileId: id, level: volume / 100 });
+    } catch (e) {
+      console.error("set_volume failed", e);
+    }
+  }
+
   const persist = serializedSave(() =>
     invoke("save_layout", {
       tiles: tiles.map((t) => ({ id: t.id, platform: t.platform, channel: t.channel })),
@@ -163,6 +208,7 @@ export function useTiles() {
       });
       const t = findTile(tileId);
       if (t) t.renderer = renderer;
+      if (t && t.volume !== DEFAULT_VOLUME) void applyVolume(t);
       if (renderer === "gpu") void syncBounds(tileId);
       clearLoadingTimeout(tileId);
       loadingTimeouts.set(
@@ -174,6 +220,8 @@ export function useTiles() {
       );
     } catch (e) {
       if (isOffline(e)) {
+        const t = findTile(tileId);
+        if (t && t.volume !== DEFAULT_VOLUME) void applyVolume(t);
         markOffline(tileId);
         return;
       }
@@ -183,6 +231,14 @@ export function useTiles() {
         t.status = "error";
         t.errorMessage = String(e);
       }
+    }
+  }
+
+  async function applyVolume(tile: TileState) {
+    try {
+      await invoke("set_volume", { tileId: tile.id, level: tile.volume / 100 });
+    } catch (e) {
+      console.error("set_volume failed", e);
     }
   }
 
@@ -213,8 +269,7 @@ export function useTiles() {
 
   async function addStream(platform: Platform, channel: string) {
     const id = crypto.randomUUID();
-    const tile: TileState = { id, platform, channel, muted: true, status: "loading" };
-    tiles.push(tile);
+    tiles.push(await newTile(id, platform, channel));
     // Deliberately not awaited: restore() goes tiles.push() -> startPlayback()
     // with no gap, and only that path has been reliably rendering video on a
     // cold WebView2 profile — addStream() used to await this IPC round trip
@@ -405,9 +460,8 @@ export function useTiles() {
     const saved =
       (await invoke<{ id: string; platform: Platform; channel: string }[]>("load_layout")) ?? [];
     for (const s of saved) {
-      const tile: TileState = { ...s, muted: true, status: "loading" };
-      tiles.push(tile);
-      await startPlayback(tile.id);
+      tiles.push(await newTile(s.id, s.platform, s.channel));
+      await startPlayback(s.id);
     }
   }
 
@@ -421,6 +475,7 @@ export function useTiles() {
     selectedId,
     deselectAll,
     toggleMute,
+    setVolume,
     resizeTile,
     frameConsumed,
     setFrameHandler,
