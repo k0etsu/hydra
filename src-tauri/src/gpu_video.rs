@@ -1,15 +1,15 @@
 //! GPU-rendered video composited as a DirectComposition visual in the *same*
 //! visual tree as the WebView2 page (host.rs) — genuinely "in the DOM" the
 //! way a canvas element is (clipped, z-ordered, positioned like any other
-//! visual), unlike Option A's separate top-level overlay window
-//! (mpv_gpu.rs/overlay.rs), and without the SW-render-to-canvas pipeline's
+//! visual), unlike the abandoned "Option A" (a separate top-level overlay
+//! window per tile), and without the SW-render-to-canvas pipeline's
 //! per-frame base64/JSON cost (mpv.rs) that scales badly with tile size.
 //!
 //! Why OpenGL: mpv's public render API (client/render.h) has two embedding
 //! targets — MPV_RENDER_API_TYPE_SW (a plain CPU pixel buffer, what mpv.rs
 //! uses) and MPV_RENDER_API_TYPE_OPENGL (hardware decode *and* render, into
 //! a caller-supplied FBO/texture). There is no public D3D11 render-API
-//! target: mpv's own D3D11 path (vo=gpu, what mpv_gpu.rs uses via wid=hwnd)
+//! target: mpv's own D3D11 path (vo=gpu with wid=hwnd, what Option A used)
 //! always owns and presents its own swap chain directly to a window it's
 //! given — exactly the "needs its own window" constraint this module exists
 //! to avoid.
@@ -24,7 +24,7 @@
 //! window's own thread via host::submit_dcomp_task — see the comment there.
 //! Everything else here (the GL context, mpv, the D3D11 interop texture,
 //! the composition swap chain, Present()) lives on this module's own
-//! dedicated worker thread per instance, same shape as mpv_gpu.rs.
+//! dedicated worker thread per instance.
 
 use std::ffi::{c_void, CStr, CString};
 use std::os::raw::{c_char, c_int};

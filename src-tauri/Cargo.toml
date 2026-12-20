@@ -23,10 +23,6 @@ libloading = "0.8"
 # JSON strings — WebView2's PostWebMessageAsJson has no raw-bytes path like
 # Tauri's old Channel<Response> did. See the note in mpv.rs's encode_frame.
 base64 = "0.22"
-# Option A (see mpv_gpu.rs / overlay.rs): native borderless windows that host
-# a hardware-GPU-rendered mpv surface, positioned to track each tile's
-# on-screen rect. Avoids the SW-render pixel-over-IPC pipeline entirely.
-#
 # Option B (see host.rs): the app's real main window is a manually-hosted
 # WebView2, using ICoreWebView2CompositionController instead of wry's
 # default windowed controller, so mpv's video can eventually be composited

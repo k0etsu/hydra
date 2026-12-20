@@ -3,7 +3,7 @@
 //! default windowed `ICoreWebView2Controller`, so a future mpv-fed
 //! DirectComposition visual can be composited in the *same* visual tree as
 //! the page — arbitrary z-order with real DOM content, not a separate
-//! top-level window (Option A's overlay.rs) fighting for stacking order.
+//! top-level window (the abandoned "Option A") fighting for stacking order.
 //!
 //! Grew out of compositor_poc.rs's three proven milestones (composition
 //! hosting, input forwarding, a custom IPC bridge) — see that file's
@@ -50,18 +50,6 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-// See mpv_gpu.rs/overlay.rs's OverlayHandle for the same reasoning: raw HWND
-// wrapped so it can be read from any thread (get_window_info runs on
-// whatever thread dispatches that command) — GetWindowRect/GetDpiForWindow
-// are documented as safe to call cross-thread; only the message pump has a
-// same-thread requirement.
-#[derive(Clone, Copy)]
-struct MainHwnd(isize);
-unsafe impl Send for MainHwnd {}
-unsafe impl Sync for MainHwnd {}
-
-static MAIN_HWND: std::sync::OnceLock<MainHwnd> = std::sync::OnceLock::new();
-
 // gpu_video.rs needs to create/reposition/remove DirectComposition visuals
 // in the *same* tree as the webview's own visual — but DirectComposition
 // objects aren't documented as safe to call from just any thread, and the
@@ -90,11 +78,9 @@ pub fn submit_dcomp_task(
 }
 
 /// Reports the *client area's* screen-space origin and size — not the outer
-/// window rect (which would include the title bar and borders, throwing off
-/// the GPU overlay math in useGpuTiles.ts by that many pixels, since the
-/// WebView2 content — and this info — needs to agree on the same origin
-/// the DOM's own getBoundingClientRect() uses). Matches the semantics
-/// Tauri's old `window.innerPosition()`/`innerSize()` had.
+/// window rect, which includes the title bar and borders. Matches the
+/// semantics Tauri's old `window.innerPosition()`/`innerSize()` had.
+/// useGpuTiles.ts only uses these pushes as a "something moved" signal.
 fn window_info_json(hwnd: HWND) -> serde_json::Value {
     let mut origin = POINT::default();
     unsafe { let _ = ClientToScreen(hwnd, &mut origin); }
@@ -108,14 +94,6 @@ fn window_info_json(hwnd: HWND) -> serde_json::Value {
         "height": client.bottom - client.top,
         "scale": dpi as f64 / 96.0,
     })
-}
-
-/// Command dispatched from anywhere (get_window_info has no natural owner
-/// among the per-tile state) — reads live geometry from the one window this
-/// process creates.
-pub fn get_window_info(_state: &AppState, _bridge: &Bridge, _args: serde_json::Value) -> std::result::Result<serde_json::Value, String> {
-    let hwnd = MAIN_HWND.get().ok_or("main window not created yet".to_string())?;
-    Ok(window_info_json(HWND(hwnd.0 as *mut _)))
 }
 
 // See compositor_poc.rs's original comment: WebView2's composition mode
@@ -351,7 +329,6 @@ fn lookup_command(cmd: &str) -> Option<CommandFn> {
         "set_gpu_bounds" => commands::set_gpu_bounds,
         "set_gpu_mute" => commands::set_gpu_mute,
         "reload_gpu_stream" => commands::reload_gpu_stream,
-        "get_window_info" => get_window_info,
         _ => return None,
     })
 }
@@ -415,7 +392,6 @@ fn setup_ipc_bridge(webview: &ICoreWebView2, state: Arc<AppState>, bridge: Bridg
 
 pub fn run(navigate_url: String, state: Arc<AppState>) -> windows::core::Result<()> {
     let hwnd = create_window()?;
-    let _ = MAIN_HWND.set(MainHwnd(hwnd.0 as isize));
 
     let dxgi_device = create_d3d11_dxgi_device()?;
     let dcomp_device: IDCompositionDevice = unsafe { DCompositionCreateDevice(&dxgi_device)? };
