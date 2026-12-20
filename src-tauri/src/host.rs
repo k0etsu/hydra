@@ -44,7 +44,7 @@ use windows::{
 use crate::bridge::{Bridge, WINDOW_CHANNEL_ID};
 use crate::commands::{self, AppState};
 
-const CLASS_NAME: &str = "StreamMultiviewMainWindow";
+const CLASS_NAME: &str = "HydraMainWindow";
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -183,7 +183,7 @@ fn create_window() -> windows::core::Result<HWND> {
         };
         RegisterClassExW(&wc);
 
-        let title = wide("stream-multiview");
+        let title = wide("hydra");
         let hwnd = CreateWindowExW(
             WS_EX_APPWINDOW,
             PCWSTR(class_name.as_ptr()),
@@ -224,7 +224,7 @@ fn create_d3d11_dxgi_device() -> windows::core::Result<IDXGIDevice> {
 fn create_environment() -> webview2_com::Result<ICoreWebView2Environment> {
     let (tx, rx) = mpsc::channel();
     let mut user_data_dir = std::env::temp_dir();
-    user_data_dir.push("stream-multiview-webview2");
+    user_data_dir.push("hydra-webview2");
     let user_data_dir = HSTRING::from(user_data_dir.to_string_lossy().to_string());
 
     let options = CoreWebView2EnvironmentOptions::default();

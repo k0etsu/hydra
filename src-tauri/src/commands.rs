@@ -76,7 +76,12 @@ fn dll_path() -> Result<PathBuf, String> {
 
 fn layout_path() -> Result<PathBuf, String> {
     let appdata = std::env::var("APPDATA").map_err(|_| "APPDATA not set".to_string())?;
-    let dir = PathBuf::from(appdata).join("stream-multiview");
+    let dir = PathBuf::from(appdata).join("hydra");
+    // Carry the saved layout over from before the app was renamed.
+    let old_dir = dir.with_file_name("stream-multiview");
+    if !dir.exists() && old_dir.exists() {
+        let _ = std::fs::rename(&old_dir, &dir);
+    }
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     Ok(dir.join("layout.json"))
 }

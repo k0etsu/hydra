@@ -249,7 +249,7 @@ unsafe fn gl_proc(opengl32: HMODULE, name: &str) -> *mut c_void {
     }
 }
 
-const GL_CLASS_NAME: &str = "StreamMultiviewGlDummyWindow";
+const GL_CLASS_NAME: &str = "HydraGlDummyWindow";
 
 fn gl_class_name_wide() -> Vec<u16> {
     GL_CLASS_NAME.encode_utf16().chain(std::iter::once(0)).collect()
