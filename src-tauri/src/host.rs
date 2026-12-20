@@ -221,7 +221,7 @@ fn create_window() -> windows::core::Result<HWND> {
         };
         RegisterClassExW(&wc);
 
-        let title = wide("hydra");
+        let title = wide("Hydra");
         let hwnd = CreateWindowExW(
             WS_EX_APPWINDOW,
             PCWSTR(class_name.as_ptr()),

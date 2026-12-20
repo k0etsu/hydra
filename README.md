@@ -1,4 +1,4 @@
-# hydra
+# Hydra
 
 Watch several live streams (Twitch, YouTube) at once in one window, laid out in an
 auto-sizing grid. Each stream is decoded by its own [mpv](https://mpv.io/) instance and
