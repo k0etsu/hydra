@@ -57,6 +57,17 @@ platform:
 A channel that isn't live shows "offline · checking every minute" and starts by itself
 once a stream begins.
 
+### Keyboard shortcuts
+
+Click a tile to select it (outlined, and the only one with sound). Shortcuts are ignored
+while typing in the input bar.
+
+| Key | Action |
+|---|---|
+| `M` | Mute/unmute the selected tile (it stays selected) |
+| `F` | Fullscreen the selected tile (fills the monitor, nothing else shown); `F` again to exit |
+| `Esc` | Exit fullscreen; otherwise close the favorites panel; otherwise deselect and mute everything |
+
 ### Building the executable
 
 ```sh

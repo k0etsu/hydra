@@ -15,6 +15,8 @@ const {
   reload,
   reorder,
   focus,
+  selectedId,
+  deselectAll,
   toggleMute,
   resizeTile,
   frameConsumed,
@@ -71,6 +73,56 @@ function toggleFavorite(id: string) {
   if (tile) favs.toggle(tile);
 }
 
+// F: the selected tile fills the screen (borderless window over the whole
+// monitor, nothing else shown); F or Esc restores.
+const fullscreenId = ref<string | null>(null);
+
+function setFullscreen(id: string | null) {
+  fullscreenId.value = id;
+  if (id) favoritesOpen.value = false;
+  void invoke("set_fullscreen", { on: id !== null }).catch((e) => console.error("set_fullscreen failed", e));
+}
+
+// Removing the fullscreen tile (or a page reload's restore) leaves nothing
+// to show; drop back to the grid.
+watch(
+  () => fullscreenId.value !== null && !tiles.some((t) => t.id === fullscreenId.value),
+  (gone) => gone && setFullscreen(null)
+);
+
+/** M: mute/unmute the selected tile. F: fullscreen it. Esc: leave
+ * fullscreen, else close the favorites panel, else deselect and mute all.
+ * Ignored while typing in a text field (Esc there just leaves the field). */
+function onKeydown(e: KeyboardEvent) {
+  if (e.ctrlKey || e.altKey || e.metaKey) return;
+  const target = e.target as HTMLElement;
+  if (target.closest("input, textarea, select") || target.isContentEditable) {
+    if (e.key === "Escape") target.blur();
+    return;
+  }
+  const selected = selectedId.value;
+  switch (e.key.toLowerCase()) {
+    case "m":
+      if (selected) void toggleMute(selected);
+      break;
+    case "f":
+      if (fullscreenId.value) setFullscreen(null);
+      else if (selected) setFullscreen(selected);
+      break;
+    case "escape":
+      if (fullscreenId.value) setFullscreen(null);
+      else if (favoritesOpen.value) favoritesOpen.value = false;
+      else void deselectAll();
+      break;
+    default:
+      return;
+  }
+  e.preventDefault();
+}
+
+onMounted(() => window.addEventListener("keydown", onKeydown));
+onUnmounted(() => window.removeEventListener("keydown", onKeydown));
+
 onMounted(async () => {
   // Drop anything a previous page load left running before restoring —
   // see reset_streams in commands.rs.
@@ -82,7 +134,7 @@ onMounted(async () => {
 // a GPU tile without resizing it — the one case its own ResizeObserver (see
 // GpuTile.vue) won't catch. Re-sync after the DOM has actually reflowed.
 watch(
-  () => tiles.map((t) => `${t.id}:${t.renderer}`).join(),
+  () => `${tiles.map((t) => `${t.id}:${t.renderer}`).join()}|${fullscreenId.value}`,
   async () => {
     await nextTick();
     syncAllBounds();
@@ -93,6 +145,7 @@ watch(
 <template>
   <main class="app">
     <AddStreamBar
+      v-show="!fullscreenId"
       :favorites-open="favoritesOpen"
       @add="addStream"
       @toggle-favorites="favoritesOpen = !favoritesOpen"
@@ -113,6 +166,8 @@ watch(
       <TileGrid
         v-else
         :tiles="tiles"
+        :selected-id="selectedId"
+        :fullscreen-id="fullscreenId"
         :is-favorite="favs.isFavorite"
         @toggle-favorite="toggleFavorite"
         @remove="removeStream"

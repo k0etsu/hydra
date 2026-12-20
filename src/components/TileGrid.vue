@@ -10,6 +10,9 @@ import type { FramePayload } from "../useTiles";
 const props = defineProps<{
   tiles: TileState[];
   isFavorite: (tile: TileState) => boolean | null;
+  selectedId: string | null;
+  // When set, only this tile shows, filling the grid (F in App.vue).
+  fullscreenId: string | null;
 }>();
 const emit = defineEmits<{
   remove: [id: string];
@@ -83,15 +86,16 @@ function onPointerUpCapture() {
 }
 
 // Near-square auto layout, same default behavior as Holodex multiview.
-const cols = computed(() => Math.max(1, Math.ceil(Math.sqrt(props.tiles.length))));
-const rows = computed(() => Math.max(1, Math.ceil(props.tiles.length / cols.value)));
+const visibleCount = computed(() => (props.fullscreenId ? 1 : props.tiles.length));
+const cols = computed(() => Math.max(1, Math.ceil(Math.sqrt(visibleCount.value))));
+const rows = computed(() => Math.max(1, Math.ceil(visibleCount.value / cols.value)));
 </script>
 
 <template>
   <div
     ref="gridRef"
     class="tile-grid"
-    :class="{ dragging: dragId }"
+    :class="{ dragging: dragId, fullscreen: fullscreenId }"
     @pointerdown="onPointerDown"
     @pointermove="onPointerMove"
     @pointerup.capture="onPointerUpCapture"
@@ -109,7 +113,13 @@ const rows = computed(() => Math.max(1, Math.ceil(props.tiles.length / cols.valu
         :tile="tile"
         :favorite="isFavorite(tile)"
         :data-tile-id="tile.id"
-        :class="{ 'drag-source': dragId === tile.id, 'drop-target': dropTargetId === tile.id }"
+        :class="{
+          'drag-source': dragId === tile.id,
+          'drop-target': dropTargetId === tile.id,
+          'fs-main': fullscreenId === tile.id,
+          'fs-hidden': fullscreenId !== null && fullscreenId !== tile.id,
+        }"
+        :selected="selectedId === tile.id"
         @remove="(id) => emit('remove', id)"
         @reload="(id) => emit('reload', id)"
         @focus="(id) => emit('focus', id)"
@@ -124,7 +134,13 @@ const rows = computed(() => Math.max(1, Math.ceil(props.tiles.length / cols.valu
         :tile="tile"
         :favorite="isFavorite(tile)"
         :data-tile-id="tile.id"
-        :class="{ 'drag-source': dragId === tile.id, 'drop-target': dropTargetId === tile.id }"
+        :class="{
+          'drag-source': dragId === tile.id,
+          'drop-target': dropTargetId === tile.id,
+          'fs-main': fullscreenId === tile.id,
+          'fs-hidden': fullscreenId !== null && fullscreenId !== tile.id,
+        }"
+        :selected="selectedId === tile.id"
         @remove="(id) => emit('remove', id)"
         @reload="(id) => emit('reload', id)"
         @focus="(id) => emit('focus', id)"
@@ -146,6 +162,21 @@ const rows = computed(() => Math.max(1, Math.ceil(props.tiles.length / cols.valu
   height: 100%;
   padding: 4px;
   box-sizing: border-box;
+}
+
+.tile-grid.fullscreen {
+  gap: 0;
+  padding: 0;
+}
+
+.fs-hidden {
+  display: none;
+}
+
+/* Edge to edge: no selection border or rounded corners. */
+.tile-grid.fullscreen > .fs-main {
+  border-color: transparent !important;
+  border-radius: 0;
 }
 
 .tile-grid.dragging {

@@ -26,7 +26,7 @@ use windows::{
             Direct3D11::{D3D11CreateDevice, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION},
             DirectComposition::{DCompositionCreateDevice, IDCompositionDevice, IDCompositionVisual},
             Dxgi::IDXGIDevice,
-            Gdi::ClientToScreen,
+            Gdi::{ClientToScreen, GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST},
         },
         UI::HiDpi::GetDpiForWindow,
         System::LibraryLoader::GetModuleHandleW,
@@ -37,7 +37,9 @@ use windows::{
             TranslateMessage, CS_HREDRAW, CS_VREDRAW, MSG, PM_REMOVE, SW_SHOW, WM_DESTROY,
             WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE,
             WM_MOUSEWHEEL, WM_MOVE, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WM_SIZE,
-            WNDCLASSEXW, WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW,
+            WNDCLASSEXW, WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW, GetWindowLongPtrW, SetWindowLongPtrW,
+            GetWindowPlacement, SetWindowPlacement, SetWindowPos, WINDOWPLACEMENT, GWL_STYLE, HWND_TOP,
+            SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
         },
     },
 };
@@ -77,6 +79,53 @@ pub fn submit_dcomp_task(
     if let Some(tx) = DCOMP_TASK_TX.get() {
         let _ = tx.send(Box::new(task));
     }
+}
+
+// The main window, for commands that run on IPC dispatch threads. Win32
+// window functions (Get/SetWindowLongPtr, SetWindowPos, placement) are fine
+// to call cross-thread; they marshal to the window's own thread as needed.
+static MAIN_HWND: std::sync::OnceLock<isize> = std::sync::OnceLock::new();
+
+// What fullscreen replaced, restored on exit: the window style (borders,
+// title bar) and its exact placement, including maximized state.
+static PRE_FULLSCREEN: std::sync::Mutex<Option<(isize, WINDOWPLACEMENT)>> = std::sync::Mutex::new(None);
+
+#[derive(serde::Deserialize)]
+struct SetFullscreenArgs {
+    on: bool,
+}
+
+/// Borderless window covering the whole monitor it's on, or back to how it
+/// was. The page decides what fills it (a single tile, see App.vue).
+pub fn set_fullscreen(_state: &AppState, _bridge: &Bridge, args: serde_json::Value) -> std::result::Result<serde_json::Value, String> {
+    let a: SetFullscreenArgs = serde_json::from_value(args).map_err(|e| format!("bad arguments: {e}"))?;
+    let hwnd = HWND(*MAIN_HWND.get().ok_or("main window not created yet")? as *mut _);
+    let mut saved = PRE_FULLSCREEN.lock().unwrap();
+    unsafe {
+        if a.on && saved.is_none() {
+            let mut placement = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+            GetWindowPlacement(hwnd, &mut placement).map_err(|e| e.to_string())?;
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+            let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+            if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+                return Err("GetMonitorInfoW failed".into());
+            }
+            SetWindowLongPtrW(hwnd, GWL_STYLE, style & !(WS_OVERLAPPEDWINDOW.0 as isize));
+            let r = info.rcMonitor;
+            SetWindowPos(hwnd, Some(HWND_TOP), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOOWNERZORDER | SWP_FRAMECHANGED)
+                .map_err(|e| e.to_string())?;
+            *saved = Some((style, placement));
+        } else if !a.on {
+            if let Some((style, placement)) = saved.take() {
+                SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+                let _ = SetWindowPlacement(hwnd, &placement);
+                SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED)
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    Ok(serde_json::Value::Null)
 }
 
 /// Reports the *client area's* screen-space origin and size — not the outer
@@ -366,6 +415,7 @@ fn lookup_command(cmd: &str) -> Option<CommandFn> {
         "set_focus" => commands::set_focus,
         "toggle_pause" => commands::toggle_pause,
         "set_gpu_bounds" => commands::set_gpu_bounds,
+        "set_fullscreen" => set_fullscreen,
         _ => return None,
     })
 }
@@ -440,6 +490,7 @@ const UI_HOST: &str = "hydra.example";
 
 pub fn run(ui: Ui, state: Arc<AppState>) -> windows::core::Result<()> {
     let hwnd = create_window()?;
+    let _ = MAIN_HWND.set(hwnd.0 as isize);
 
     let dxgi_device = create_d3d11_dxgi_device()?;
     let dcomp_device: IDCompositionDevice = unsafe { DCompositionCreateDevice(&dxgi_device)? };

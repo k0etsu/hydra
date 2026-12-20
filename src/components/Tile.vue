@@ -6,7 +6,7 @@ import type { FramePayload } from "../useTiles";
 
 // favorite: null while the tile's channel isn't known yet (a YouTube video
 // link, until mpv reports its channel) — see favoriteFor in useFavorites.ts.
-const props = defineProps<{ tile: TileState; favorite: boolean | null }>();
+const props = defineProps<{ tile: TileState; favorite: boolean | null; selected: boolean }>();
 const emit = defineEmits<{
   remove: [id: string];
   reload: [id: string];
@@ -88,7 +88,7 @@ onBeforeUnmount(() => {
 <template>
   <div
     class="tile"
-    :class="{ focused: !tile.muted }"
+    :class="{ focused: selected }"
     @click="emit('focus', tile.id)"
   >
     <canvas ref="canvasRef" class="tile-canvas"></canvas>

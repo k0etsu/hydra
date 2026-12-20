@@ -1,4 +1,4 @@
-import { reactive, shallowReactive } from "vue";
+import { reactive, ref, shallowReactive } from "vue";
 import { invoke, Channel, onWindowChange, serializedSave } from "./bridge";
 import { tileLabel, type MpvEventMsg, type Platform, type TileState } from "./types";
 
@@ -84,6 +84,12 @@ export function useTiles() {
   // rect. Requests arriving meanwhile mark the tile dirty instead, and the
   // latest rect is sent once the in-flight call returns.
   const gpuElements = new Map<string, HTMLElement>();
+  // Last size sent per GPU tile, reused when the tile is hidden (see
+  // syncBounds) so hiding and showing it doesn't resize its video.
+  const lastGpuSize = new Map<string, { width: number; height: number }>();
+  // The outlined tile: the one last clicked. Separate from audio, so muting
+  // it (M) keeps it selected and it can be unmuted again.
+  const selectedId = ref<string | null>(null);
   const boundsInFlight = new Set<string>();
   const boundsDirty = new Set<string>();
 
@@ -225,7 +231,9 @@ export function useTiles() {
     tiles.splice(idx, 1);
     channels.delete(id);
     gpuElements.delete(id);
+    lastGpuSize.delete(id);
     boundsDirty.delete(id);
+    if (selectedId.value === id) selectedId.value = null;
     clearLoadingTimeout(id);
     clearRetryTimer(id);
     retryCounts.delete(id);
@@ -282,13 +290,21 @@ export function useTiles() {
     void persist();
   }
 
+  /** Selects a tile and plays only its audio. */
   async function focus(id: string) {
+    selectedId.value = id;
     for (const t of tiles) t.muted = t.id !== id;
     try {
       await invoke("set_focus", { tileId: id });
     } catch (e) {
       console.error("set_focus failed", e);
     }
+  }
+
+  /** Esc: nothing selected, nothing audible. */
+  async function deselectAll() {
+    selectedId.value = null;
+    await Promise.all(tiles.filter((t) => !t.muted).map((t) => toggleMute(t.id)));
   }
 
   async function toggleMute(id: string) {
@@ -350,13 +366,24 @@ export function useTiles() {
     // syncs once add_stream says so.
     if (!el || findTile(id)?.renderer !== "gpu") return;
     const rect = el.getBoundingClientRect();
-    if (rect.width < 1 || rect.height < 1) return;
-
-    const scale = window.devicePixelRatio;
-    const x = Math.round(rect.left * scale);
-    const y = Math.round(rect.top * scale);
-    const width = Math.round(rect.right * scale) - x;
-    const height = Math.round(rect.bottom * scale) - y;
+    let x: number, y: number, width: number, height: number;
+    if (rect.width < 1 || rect.height < 1) {
+      // Hidden (e.g. another tile is fullscreen). The video is a native
+      // layer, not part of the DOM, so it wouldn't hide with the element —
+      // park it far off-screen at its last size instead.
+      const last = lastGpuSize.get(id);
+      if (!last) return;
+      ({ width, height } = last);
+      x = -100_000;
+      y = -100_000;
+    } else {
+      const scale = window.devicePixelRatio;
+      x = Math.round(rect.left * scale);
+      y = Math.round(rect.top * scale);
+      width = Math.round(rect.right * scale) - x;
+      height = Math.round(rect.bottom * scale) - y;
+      lastGpuSize.set(id, { width, height });
+    }
 
     boundsInFlight.add(id);
     try {
@@ -391,6 +418,8 @@ export function useTiles() {
     reload,
     reorder,
     focus,
+    selectedId,
+    deselectAll,
     toggleMute,
     resizeTile,
     frameConsumed,
