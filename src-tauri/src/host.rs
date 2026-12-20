@@ -29,6 +29,7 @@ use windows::{
             Gdi::{ClientToScreen, GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST},
         },
         UI::HiDpi::GetDpiForWindow,
+        UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT},
         System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::{
             CreateWindowExW, DefWindowProcW, GetSystemMetrics, LoadImageW, HICON, IMAGE_ICON,
@@ -156,6 +157,36 @@ thread_local! {
         const { RefCell::new(None) };
 }
 
+// WebView2 only learns the mouse has left if told — otherwise the page
+// keeps :hover on whatever was last under the cursor (e.g. a tile's
+// control overlay stays up). Windows only reports WM_MOUSELEAVE after
+// TrackMouseEvent asks for it, and that request is one-shot, so it's
+// re-armed on the first move after each leave. Defined here rather than
+// enabling the Win32_UI_Controls feature for one constant; it has the same
+// value as COREWEBVIEW2_MOUSE_EVENT_KIND_LEAVE, so it forwards as-is.
+const WM_MOUSELEAVE: u32 = 0x02A3;
+
+thread_local! {
+    static TRACKING_LEAVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn track_mouse_leave(hwnd: HWND) {
+    if TRACKING_LEAVE.with(|t| t.replace(true)) {
+        return;
+    }
+    let mut tme = TRACKMOUSEEVENT {
+        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+        dwFlags: TME_LEAVE,
+        hwndTrack: hwnd,
+        dwHoverTime: 0,
+    };
+    unsafe {
+        if TrackMouseEvent(&mut tme).is_err() {
+            TRACKING_LEAVE.with(|t| t.set(false));
+        }
+    }
+}
+
 fn forward_mouse_input(msg: u32, wparam: WPARAM, lparam: LPARAM) {
     HOST.with(|host| {
         let host = host.borrow();
@@ -222,8 +253,15 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             });
             broadcast_window_info(hwnd);
         }
+        WM_MOUSELEAVE => {
+            TRACKING_LEAVE.with(|t| t.set(false));
+            forward_mouse_input(msg, WPARAM(0), LPARAM(0));
+        }
         WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP
         | WM_MBUTTONDOWN | WM_MBUTTONUP | WM_MOUSEWHEEL => {
+            if msg == WM_MOUSEMOVE {
+                track_mouse_leave(hwnd);
+            }
             forward_mouse_input(msg, wparam, lparam);
         }
         _ => {}
