@@ -1,5 +1,6 @@
-//! Resolves a channel/platform pair to a direct playable media URL via the
-//! `streamlink` CLI, so mpv never has to deal with Twitch's page/iframe/ads.
+//! Resolves a channel/platform pair to something mpv can play: for Twitch, a
+//! direct media URL via the `streamlink` CLI, so mpv never has to deal with
+//! Twitch's page/iframe/ads; for YouTube, the page URL itself (see below).
 
 use std::process::Command;
 
@@ -12,7 +13,8 @@ pub fn channel_url(platform: &str, channel: &str) -> Result<String, String> {
         "youtube" => Ok(if channel.starts_with("http") {
             channel.to_string()
         } else {
-            format!("https://youtube.com/{channel}/live")
+            let handle = channel.trim_start_matches('@');
+            format!("https://www.youtube.com/@{handle}/live")
         }),
         other => Err(format!("unsupported platform: {other}")),
     }
@@ -26,6 +28,15 @@ pub const OFFLINE_PREFIX: &str = "offline: ";
 /// Runs `streamlink --stream-url <url> best` and returns the resolved URL.
 pub fn resolve_stream_url(platform: &str, channel: &str) -> Result<String, String> {
     let url = channel_url(platform, channel)?;
+
+    // streamlink's YouTube plugin breaks whenever YouTube changes things
+    // (6.10 reports every live stream as "VOD"), and current YouTube live
+    // streams only offer separate video/audio HLS tracks — no single URL to
+    // return. mpv's built-in ytdl hook handles both: given the page URL it
+    // runs yt-dlp (must be on PATH) and merges the tracks itself.
+    if platform == "youtube" {
+        return Ok(url);
+    }
 
     let mut cmd = Command::new("streamlink");
     cmd.arg("--stream-url").arg(&url).arg("best");

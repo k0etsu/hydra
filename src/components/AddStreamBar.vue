@@ -9,10 +9,28 @@ const emit = defineEmits<{
 const platform = ref<Platform>("twitch");
 const channel = ref("");
 
+/** A pasted link decides the platform itself: Twitch links become the
+ * channel name, YouTube links are kept whole (mpv resolves them via yt-dlp,
+ * see streamlink.rs). Anything else is a name for the selected platform. */
+function parse(input: string): [Platform, string] {
+  try {
+    const url = new URL(/^https?:\/\//.test(input) ? input : `https://${input}`);
+    const host = url.hostname.replace(/^(www|m)\./, "");
+    if (host === "twitch.tv") {
+      const name = url.pathname.split("/")[1];
+      if (name) return ["twitch", name];
+    }
+    if (host === "youtube.com" || host === "youtu.be") return ["youtube", url.href];
+  } catch {
+    // not a URL
+  }
+  return [platform.value, input];
+}
+
 function submit() {
-  const name = channel.value.trim().replace(/^https?:\/\/(www\.)?(twitch\.tv|youtube\.com)\//, "");
-  if (!name) return;
-  emit("add", platform.value, name);
+  const input = channel.value.trim();
+  if (!input) return;
+  emit("add", ...parse(input));
   channel.value = "";
 }
 </script>

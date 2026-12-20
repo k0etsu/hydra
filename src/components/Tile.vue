@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, ref } from "vue";
-import type { TileState } from "../types";
+import { tileLabel, type TileState } from "../types";
 import type { FramePayload } from "../useTiles";
 
 const props = defineProps<{ tile: TileState }>();
@@ -105,14 +105,14 @@ function onDrop(e: DragEvent) {
     <canvas ref="canvasRef" class="tile-canvas"></canvas>
 
     <div v-if="tile.status !== 'playing'" class="tile-overlay">
-      <span v-if="tile.status === 'loading'">Loading {{ tile.channel }}…</span>
+      <span v-if="tile.status === 'loading'">Loading {{ tileLabel(tile) }}…</span>
       <span v-else-if="tile.status === 'reconnecting'">Reconnecting…</span>
       <span v-else-if="tile.status === 'offline'">{{ tile.errorMessage }} · checking every minute</span>
       <span v-else-if="tile.status === 'error'">{{ tile.errorMessage ?? "Error" }}</span>
     </div>
 
     <div class="tile-bar" @click.stop>
-      <span class="tile-label">{{ tile.channel }}</span>
+      <span class="tile-label">{{ tileLabel(tile) }}</span>
       <button title="Mute/unmute" @click="emit('toggleMute', tile.id)">
         {{ tile.muted ? "🔇" : "🔊" }}
       </button>

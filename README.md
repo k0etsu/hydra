@@ -21,8 +21,11 @@ Windows only. A personal project.
 - Windows 10/11 with the [WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/)
   (preinstalled on current Windows).
 - [Rust](https://rustup.rs/) and [Node.js](https://nodejs.org/) (v24 used in development).
-- [streamlink](https://streamlink.github.io/) on `PATH`. It resolves channel names to
+- [streamlink](https://streamlink.github.io/) on `PATH`. It resolves Twitch channels to
   playable stream URLs.
+- [yt-dlp](https://github.com/yt-dlp/yt-dlp) on `PATH`, for YouTube. YouTube links go to
+  mpv as-is and its built-in ytdl hook resolves them (streamlink's YouTube support is
+  unreliable, and current YouTube live streams only offer separate video and audio tracks).
 - `libmpv-2.dll`, which isn't in git (~120 MB). Put it at `src-tauri/resources/libmpv-2.dll`,
   taken from a [Windows libmpv build](https://sourceforge.net/projects/mpv-player-windows/files/libmpv/).
 
@@ -36,7 +39,9 @@ npm start
 `npm start` runs the Vite dev server (port 1420, with hot reload) and `cargo run`
 together. Debug builds load the UI from the dev server.
 
-Type a channel name or URL in the bar at the top and press **Add stream**.
+Type a channel name or paste a link in the bar at the top and press **Add stream**. A
+pasted Twitch or YouTube link picks its platform automatically; a bare name uses the
+dropdown (`@handle` for a YouTube channel's current live stream).
 
 ### Building the executable
 
@@ -53,7 +58,7 @@ release/hydra/
 └── resources/libmpv-2.dll
 ```
 
-Copy the whole folder anywhere and run `hydra.exe`; streamlink still has to be on `PATH`.
+Copy the whole folder anywhere and run `hydra.exe`; streamlink and yt-dlp still have to be on `PATH`.
 Release builds serve `ui/` to the page as `https://hydra.example/` through WebView2's
 virtual host mapping, so no dev server is needed.
 
