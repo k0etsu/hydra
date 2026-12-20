@@ -77,7 +77,7 @@ type MpvSetOptionString =
     unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char) -> c_int;
 type MpvSetPropertyString =
     unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char) -> c_int;
-type MpvObserveProperty =
+pub type MpvObserveProperty =
     unsafe extern "C" fn(*mut c_void, u64, *const c_char, c_int) -> c_int;
 type MpvWaitEvent = unsafe extern "C" fn(*mut c_void, c_double) -> *mut MpvEvent;
 type MpvCommandString = unsafe extern "C" fn(*mut c_void, *const c_char) -> c_int;
@@ -200,6 +200,9 @@ pub enum MpvEventMsg {
     TimeUpdate { seconds: f64 },
     DurationChange { seconds: f64 },
     PauseChange { paused: bool },
+    /// Played to the end. With keep-open, mpv just holds the last frame
+    /// when a live stream finishes (no END_FILE), so this is the only sign.
+    Ended,
     /// Channel name and stream title, from streamlink (Twitch, see
     /// commands.rs) or mpv's ytdl hook (YouTube, see ytdl_metadata).
     /// channel_url: YouTube only — lets a tile opened from a video link be
@@ -357,6 +360,7 @@ impl MpvInstance {
                 (api.observe_property)(mpv, 1, cstr("time-pos").as_ptr(), MPV_FORMAT_DOUBLE);
                 (api.observe_property)(mpv, 2, cstr("duration").as_ptr(), MPV_FORMAT_DOUBLE);
                 (api.observe_property)(mpv, 3, cstr("pause").as_ptr(), MPV_FORMAT_FLAG);
+                (api.observe_property)(mpv, 4, cstr("eof-reached").as_ptr(), MPV_FORMAT_FLAG);
             }
 
             let api_type = cstr("sw");
@@ -462,6 +466,14 @@ impl MpvInstance {
                                         serde_json::to_value(MpvEventMsg::DurationChange { seconds: v })
                                             .unwrap(),
                                     );
+                                }
+                                ("eof-reached", MPV_FORMAT_FLAG) => {
+                                    if unsafe { *(prop.data as *const c_int) } != 0 {
+                                        bridge_for_thread.send_event(
+                                            events_channel,
+                                            serde_json::to_value(MpvEventMsg::Ended).unwrap(),
+                                        );
+                                    }
                                 }
                                 ("pause", MPV_FORMAT_FLAG) => {
                                     let v = unsafe { *(prop.data as *const c_int) };

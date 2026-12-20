@@ -101,10 +101,17 @@ function onWheel(e: WheelEvent) {
   >
     <canvas ref="canvasRef" class="tile-canvas"></canvas>
 
-    <div v-if="tile.status !== 'playing'" class="tile-overlay">
+    <div v-if="tile.status !== 'playing'" class="tile-overlay" :class="tile.status">
       <span v-if="tile.status === 'loading'">Loading {{ tileLabel(tile) }}…</span>
       <span v-else-if="tile.status === 'reconnecting'">Reconnecting…</span>
-      <span v-else-if="tile.status === 'offline'">{{ tile.errorMessage }} · checking every minute</span>
+      <template v-else-if="tile.status === 'offline'">
+        <span class="headline">{{ tile.errorMessage }}</span>
+        <span class="detail">Checking every minute</span>
+      </template>
+      <template v-else-if="tile.status === 'ended'">
+        <span class="headline">{{ tile.errorMessage }}</span>
+        <span class="detail">Reload to watch again</span>
+      </template>
       <span v-else-if="tile.status === 'error'">{{ tile.errorMessage ?? "Error" }}</span>
     </div>
 
@@ -154,12 +161,39 @@ function onWheel(e: WheelEvent) {
   position: absolute;
   inset: 0;
   display: flex;
+  flex-direction: column;
+  gap: 4px;
   align-items: center;
   justify-content: center;
+  text-align: center;
+  padding: 0 12px;
   color: #eee;
   background: rgba(0, 0, 0, 0.55);
   font-size: 0.9em;
   pointer-events: none;
+}
+
+/* Gone offline / ended: fade the frozen last frame well back. */
+.tile-overlay.offline,
+.tile-overlay.ended {
+  background: rgba(0, 0, 0, 0.75);
+  animation: fade-in 0.8s ease-out;
+}
+
+.headline {
+  font-size: 1.15em;
+  font-weight: 600;
+}
+
+.detail {
+  font-size: 0.85em;
+  opacity: 0.7;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
 }
 
 .tile-bar {

@@ -37,6 +37,12 @@ function isOffline(e: unknown): boolean {
   return e instanceof Error && e.message.startsWith("offline: ");
 }
 
+/** A single YouTube video, not a channel: nothing to recheck once it ends.
+ * Mirrors streamlink::check_live (channels resolve via their /live page). */
+function isVideoLink(tile: TileState): boolean {
+  return tile.platform === "youtube" && tile.channel.startsWith("http") && !/\/live\/?$/.test(tile.channel);
+}
+
 export function useTiles() {
   const tiles = reactive<TileState[]>([]);
   // Non-reactive: holds live Channel objects + per-tile frame callback, keyed by tile id.
@@ -255,6 +261,19 @@ export function useTiles() {
       if (msg.data.author) tile.author = msg.data.author;
       if (msg.data.title) tile.title = msg.data.title;
       if (msg.data.channel_url) tile.channelUrl = msg.data.channel_url;
+    } else if (msg.event === "Ended") {
+      // The stream finished; mpv is holding its last frame.
+      if (tile.status !== "playing") return;
+      if (isVideoLink(tile)) {
+        clearRetryTimer(id);
+        tile.status = "ended";
+        tile.errorMessage = `${tileLabel(tile)}: stream ended`;
+        return;
+      }
+      // Shown right away; the quiet reload confirms it (and rechecks every
+      // minute), or picks the stream back up if it was only a blip.
+      markOffline(id);
+      void reload(id, false);
     } else if (msg.event === "FileEnded") {
       // Fires both when a stream that was playing drops, AND when mpv fails
       // to start playback in the first place (bad/expired URL, network

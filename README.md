@@ -57,8 +57,10 @@ platform:
 | a YouTube channel link (`/@handle`, `/channel/…`) | same as `@handle` |
 | a YouTube video link (`watch?v=…`, `youtu.be/…`) | that video |
 
-A channel that isn't live shows "offline · checking every minute" and starts by itself
-once a stream begins.
+A channel that isn't live shows as offline (checked every minute) and starts by itself
+once a stream begins. When a stream ends, its tile fades out its last frame and goes
+offline the same way; a YouTube video link that plays to its end says so and waits for
+reload.
 
 ### Keyboard shortcuts
 

@@ -66,7 +66,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::bridge::Bridge;
 use crate::host;
-use crate::mpv::{ytdl_metadata, MpvEventMsg, MpvFree, MpvGetPropertyString};
+use crate::mpv::{ytdl_metadata, MpvEventMsg, MpvFree, MpvGetPropertyString, MpvObserveProperty};
 
 // ─── mpv OpenGL render API (client/render.h) — stable ABI, mirrors the
 // MPV_RENDER_PARAM_SW_* constants already hand-declared in mpv.rs ───────────
@@ -80,13 +80,22 @@ const MPV_RENDER_UPDATE_FRAME: u64 = 1;
 const MPV_EVENT_NONE: c_int = 0;
 const MPV_EVENT_END_FILE: c_int = 7;
 const MPV_EVENT_FILE_LOADED: c_int = 8;
+const MPV_EVENT_PROPERTY_CHANGE: c_int = 22;
 const MPV_END_FILE_REASON_ERROR: c_int = 4;
+const MPV_FORMAT_FLAG: c_int = 3;
 
 #[repr(C)]
 struct MpvEvent {
     event_id: c_int,
     error: c_int,
     reply_userdata: u64,
+    data: *mut c_void,
+}
+
+#[repr(C)]
+struct MpvEventProperty {
+    name: *const c_char,
+    format: c_int,
     data: *mut c_void,
 }
 
@@ -139,6 +148,7 @@ struct LibMpvGl {
     wait_event: MpvWaitEvent,
     command_string: MpvCommandString,
     get_property_string: MpvGetPropertyString,
+    observe_property: MpvObserveProperty,
     free: MpvFree,
     render_context_create: MpvRenderContextCreate,
     render_context_render: MpvRenderContextRender,
@@ -174,6 +184,7 @@ fn get_libmpv(dll_path: &PathBuf) -> Result<Arc<LibMpvGl>, String> {
         wait_event: sym!(b"mpv_wait_event\0"),
         command_string: sym!(b"mpv_command_string\0"),
         get_property_string: sym!(b"mpv_get_property_string\0"),
+        observe_property: sym!(b"mpv_observe_property\0"),
         free: sym!(b"mpv_free\0"),
         render_context_create: sym!(b"mpv_render_context_create\0"),
         render_context_render: sym!(b"mpv_render_context_render\0"),
@@ -738,6 +749,7 @@ impl Worker {
             unsafe { (api.terminate_destroy)(mpv) };
             return Err(format!("mpv_initialize failed: {init_err}"));
         }
+        unsafe { (api.observe_property)(mpv, 1, cstr("eof-reached").as_ptr(), MPV_FORMAT_FLAG) };
 
         let mut gl_init_params = MpvOpenGlInitParams {
             get_proc_address: mpv_get_proc_address,
@@ -791,6 +803,18 @@ impl Worker {
                         };
                         if reason == Some(MPV_END_FILE_REASON_ERROR) {
                             self.bridge.send_event(self.events_channel, serde_json::to_value(MpvEventMsg::FileEnded).unwrap());
+                        }
+                    }
+                    // See MpvEventMsg::Ended.
+                    MPV_EVENT_PROPERTY_CHANGE if !ev.data.is_null() => {
+                        let prop = unsafe { &*(ev.data as *const MpvEventProperty) };
+                        let name = unsafe { std::ffi::CStr::from_ptr(prop.name) };
+                        if name.to_bytes() == b"eof-reached"
+                            && prop.format == MPV_FORMAT_FLAG
+                            && !prop.data.is_null()
+                            && unsafe { *(prop.data as *const c_int) } != 0
+                        {
+                            self.bridge.send_event(self.events_channel, serde_json::to_value(MpvEventMsg::Ended).unwrap());
                         }
                     }
                     _ => {}

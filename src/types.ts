@@ -11,7 +11,9 @@ export interface TileState {
   // commands.rs): GPU by default, SW if the GPU pipeline couldn't start.
   // Unknown until add_stream returns.
   renderer?: "gpu" | "sw";
-  status: "loading" | "playing" | "reconnecting" | "offline" | "error";
+  // ended: a YouTube video link played to its end (a channel that stops
+  // streaming goes "offline" instead, and is rechecked).
+  status: "loading" | "playing" | "reconnecting" | "offline" | "ended" | "error";
   errorMessage?: string;
   // Channel display name and stream title, once known (MpvEventMsg Metadata).
   author?: string;
@@ -35,6 +37,7 @@ export type MpvEventMsg =
   | { event: "TimeUpdate"; data: { seconds: number } }
   | { event: "DurationChange"; data: { seconds: number } }
   | { event: "PauseChange"; data: { paused: boolean } }
+  | { event: "Ended" }
   | { event: "Metadata"; data: { author: string | null; title: string | null; channel_url: string | null } };
 
 /** Short display name: the channel's own name once known, otherwise what
