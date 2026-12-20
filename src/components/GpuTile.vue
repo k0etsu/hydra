@@ -8,7 +8,6 @@ const emit = defineEmits<{
   reload: [id: string];
   focus: [id: string];
   toggleMute: [id: string];
-  dragReorder: [fromId: string, toId: string];
   register: [id: string, el: HTMLElement];
   unregister: [id: string];
   resize: [id: string];
@@ -35,26 +34,12 @@ onBeforeUnmount(() => {
   emit("unregister", props.tile.id);
 });
 
-function onDragStart(e: DragEvent) {
-  e.dataTransfer?.setData("text/tile-id", props.tile.id);
-  e.dataTransfer!.effectAllowed = "move";
-}
-
-function onDrop(e: DragEvent) {
-  e.preventDefault();
-  const fromId = e.dataTransfer?.getData("text/tile-id");
-  if (fromId && fromId !== props.tile.id) emit("dragReorder", fromId, props.tile.id);
-}
 </script>
 
 <template>
   <div
     class="gpu-tile"
     :class="{ focused: !tile.muted }"
-    draggable="true"
-    @dragstart="onDragStart"
-    @dragover.prevent
-    @drop="onDrop"
     @click="emit('focus', tile.id)"
   >
     <!-- Transparent placeholder: reports the rect the video visual fills. -->
