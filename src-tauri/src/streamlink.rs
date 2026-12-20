@@ -119,7 +119,9 @@ fn resolve_youtube_live(url: &str, channel: &str) -> Result<Resolved, String> {
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let msg = stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
-        if msg.contains("not currently live") {
+        // Not live yet also counts as offline: once a stream ends, /live
+        // often points at the channel's next *scheduled* stream instead.
+        if ["not currently live", "will begin in", "Premieres in"].iter().any(|m| msg.contains(m)) {
             return Err(format!("{OFFLINE_PREFIX}{channel} is offline"));
         }
         return Err(format!("yt-dlp couldn't resolve {channel}: {msg}"));
