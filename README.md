@@ -1,7 +1,100 @@
-# Tauri + Vue + TypeScript
+# hydra
 
-This template should help get you started developing with Vue 3 and TypeScript in Vite. The template uses Vue 3 `<script setup>` SFCs, check out the [script setup docs](https://v3.vuejs.org/api/sfc-script-setup.html#sfc-script-setup) to learn more.
+Watch several live streams (Twitch, YouTube) at once in one window, laid out in an
+auto-sizing grid. Each stream is decoded by its own [mpv](https://mpv.io/) instance and
+composited straight into the UI on the GPU.
 
-## Recommended IDE Setup
+Windows only. A personal project.
 
-- [VS Code](https://code.visualstudio.com/) + [Vue - Official](https://marketplace.visualstudio.com/items?itemName=Vue.volar) + [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)
+## Features
+
+- Near-square auto grid; drag tiles to reorder.
+- Click a tile to focus it: it's the only one with audio, and muted tiles skip audio
+  decoding entirely.
+- Per-tile mute, reload and remove.
+- Automatic reconnect with exponential backoff (3s → 30s) when a stream drops, fails to
+  start, or stalls for 10s.
+- The layout is saved and restored on the next launch.
+
+## Requirements
+
+- Windows 10/11 with the [WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/)
+  (preinstalled on current Windows).
+- [Rust](https://rustup.rs/) and [Node.js](https://nodejs.org/) (v24 used in development).
+- [streamlink](https://streamlink.github.io/) on `PATH`. It resolves channel names to
+  playable stream URLs.
+- `libmpv-2.dll`, which isn't in git (~120 MB). Put it at `src-tauri/resources/libmpv-2.dll`,
+  taken from a [Windows libmpv build](https://sourceforge.net/projects/mpv-player-windows/files/libmpv/).
+
+## Running
+
+```sh
+npm install
+npm start
+```
+
+`npm start` runs the Vite dev server (port 1420) and `cargo run` together. The app loads
+its UI from the dev server, including in release builds (see [Limitations](#limitations)).
+
+Type a channel name or URL in the bar at the top and press **Add stream**.
+
+### Environment variables
+
+| Variable | Effect |
+|---|---|
+| `HYDRA_FORCE_SW=1` | Skip the GPU renderer and use software rendering for every tile. |
+| `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333` | Exposes the page to Chrome DevTools at `localhost:9333`. Handy for debugging. |
+
+## How it works
+
+The app isn't Tauri anymore, despite the `src-tauri/` folder name. It creates its own
+Win32 window and hosts WebView2 through a *composition controller*. That puts the page
+into a DirectComposition visual tree the app owns, so native video can be layered into
+the same tree as the page.
+
+```
+Vue UI (src/) ──postMessage──▶ host.rs ──▶ commands.rs ──▶ one player per tile
+      ▲                                                        │
+      └──────────── PostWebMessageAsJson (bridge.rs) ◀─────────┘
+```
+
+### Renderers
+
+Every tile tries the **GPU renderer** first and falls back to the **software renderer**
+by itself if the GPU one can't start.
+
+- **GPU** (`gpu_video.rs`, `GpuTile.vue`): mpv decodes on the GPU and renders through its
+  OpenGL API into a texture. That texture is shared with Direct3D 11 via
+  `WGL_NV_DX_interop2`, copied into a composition swap chain, and shown as a
+  DirectComposition visual positioned over the tile's DOM placeholder. Frames never
+  touch the CPU or the IPC bridge, so cost doesn't grow with tile size.
+- **Software** (`mpv.rs`, `Tile.vue`): mpv renders raw pixels on the CPU, which are sent
+  base64-encoded over IPC and painted onto a `<canvas>`. Slower, and it gets choppier as
+  tiles get bigger, but it works without the GPU interop extension.
+
+The video visual sits *above* the page, so anything the DOM draws inside a GPU tile's
+video area is covered. That's why GPU tiles keep their controls in a bar below the video.
+
+### Source map
+
+| Path | Role |
+|---|---|
+| `src-tauri/src/host.rs` | Main window, WebView2 composition hosting, input forwarding, IPC dispatch, DirectComposition task queue |
+| `src-tauri/src/bridge.rs`, `src/bridge.ts` | Custom IPC transport (replaces Tauri's `invoke`/`Channel`) |
+| `src-tauri/src/commands.rs` | IPC commands; the tile map and GPU → SW fallback |
+| `src-tauri/src/gpu_video.rs` | GPU renderer |
+| `src-tauri/src/mpv.rs` | Software renderer |
+| `src-tauri/src/streamlink.rs` | Channel → stream URL resolution |
+| `src/useTiles.ts` | Tile state, playback lifecycle, reconnect, GPU tile bounds tracking |
+| `src/components/` | Add-stream bar, tile grid, `Tile.vue` (SW), `GpuTile.vue` (GPU) |
+
+The saved layout lives at `%APPDATA%\hydra\layout.json`, and the WebView2 profile at
+`%TEMP%\hydra-webview2`.
+
+## Limitations
+
+- **Release builds still load the UI from `localhost:1420`**, so the Vite dev server has
+  to be running. Serving `dist/` from disk isn't wired up yet.
+- On GPU tiles, the "Loading…" / "Reconnecting…" text is hidden under the last video
+  frame.
+- No automated tests.
