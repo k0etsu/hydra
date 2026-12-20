@@ -52,6 +52,8 @@ impl Bridge {
     fn post(&self, value: serde_json::Value) {
         // Only fails if the host window's drain loop is gone (shutting
         // down) — nothing to do about a lost message at that point.
-        let _ = self.tx.send(value.to_string());
+        if self.tx.send(value.to_string()).is_ok() {
+            crate::host::wake();
+        }
     }
 }

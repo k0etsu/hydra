@@ -35,10 +35,10 @@ use windows::{
         UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT},
         System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::{
-            CreateWindowExW, DefWindowProcW, GetSystemMetrics, LoadImageW, HICON, IMAGE_ICON,
+            CreateWindowExW, DefWindowProcW, GetMessageW, PostMessageW, WM_APP, GetSystemMetrics, LoadImageW, HICON, IMAGE_ICON,
             LR_DEFAULTCOLOR, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SYSTEM_METRICS_INDEX, DestroyWindow, DispatchMessageW, GetClientRect,
-            PeekMessageW, PostQuitMessage, RegisterClassExW, ShowWindow,
-            TranslateMessage, CS_HREDRAW, CS_VREDRAW, MSG, PM_REMOVE, SW_SHOW, WM_DESTROY,
+            PostQuitMessage, RegisterClassExW, ShowWindow,
+            TranslateMessage, CS_HREDRAW, CS_VREDRAW, MSG, SW_SHOW, WM_DESTROY,
             WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE,
             WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WM_WINDOWPOSCHANGED,
             WNDCLASSEXW, WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW, GetWindowLongPtrW, SetWindowLongPtrW,
@@ -83,7 +83,64 @@ pub fn submit_dcomp_task(
 ) {
     if let Some(tx) = DCOMP_TASK_TX.get() {
         let _ = tx.send(Box::new(task));
+        wake();
     }
+}
+
+// Work queued for this thread from others (bridge replies/events, DComp
+// tasks) is drained when a WM_APP_DRAIN arrives, not by polling. While the
+// user drags a window edge or the title bar, Windows runs its own modal
+// move/size loop on this thread and our message loop doesn't run at all —
+// but that modal loop still dispatches posted messages, so the queues keep
+// draining and video tiles follow a resize live instead of all at once on
+// release. Posting also lets the main loop block in GetMessage instead of
+// waking every few milliseconds.
+const WM_APP_DRAIN: u32 = WM_APP + 1;
+// One drain message in flight at a time; cleared when a drain starts, so
+// anything queued after that posts a fresh one.
+static WAKE_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Asks the window thread to drain its queues. Callable from any thread.
+pub fn wake() {
+    if WAKE_PENDING.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return;
+    }
+    if let Some(&hwnd) = MAIN_HWND.get() {
+        unsafe {
+            let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_APP_DRAIN, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+struct DrainState {
+    webview: ICoreWebView2,
+    outbound_rx: mpsc::Receiver<String>,
+    dcomp_rx: mpsc::Receiver<DCompTask>,
+    dcomp_device: IDCompositionDevice,
+    root_visual: IDCompositionVisual,
+    webview_visual: IDCompositionVisual,
+}
+
+thread_local! {
+    static DRAIN: RefCell<Option<DrainState>> = const { RefCell::new(None) };
+}
+
+fn drain_queues() {
+    WAKE_PENDING.store(false, std::sync::atomic::Ordering::Release);
+    DRAIN.with(|d| {
+        let d = d.borrow();
+        let Some(d) = d.as_ref() else { return };
+        // Command replies and pushed events, posted from this thread — the
+        // only one allowed to touch this webview's COM interfaces.
+        while let Ok(json) = d.outbound_rx.try_recv() {
+            unsafe {
+                let _ = d.webview.PostWebMessageAsJson(&HSTRING::from(json));
+            }
+        }
+        while let Ok(task) = d.dcomp_rx.try_recv() {
+            task(&d.dcomp_device, &d.root_visual, &d.webview_visual);
+        }
+    });
 }
 
 // The main window, for commands that run on IPC dispatch threads. Win32
@@ -250,6 +307,10 @@ fn broadcast_window_info(hwnd: HWND) {
 
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
+        WM_APP_DRAIN => {
+            drain_queues();
+            return LRESULT(0);
+        }
         WM_CLOSE => save_window_state(hwnd),
         WM_DESTROY => {
             unsafe { PostQuitMessage(0) };
@@ -690,6 +751,18 @@ pub fn run(ui: Ui, state: Arc<AppState>) -> windows::core::Result<()> {
     }
     let webview = unsafe { controller.CoreWebView2()? };
     let (bridge, outbound_rx) = Bridge::new();
+    DRAIN.with(|d| {
+        *d.borrow_mut() = Some(DrainState {
+            webview: webview.clone(),
+            outbound_rx,
+            dcomp_rx,
+            dcomp_device: dcomp_device.clone(),
+            root_visual: root_visual.clone(),
+            webview_visual: webview_visual.clone(),
+        })
+    });
+    // Anything queued before the drain state existed.
+    wake();
     setup_ipc_bridge(&webview, state, bridge.clone()).map_err(poc_err_to_windows)?;
     WINDOW_BRIDGE.with(|b| *b.borrow_mut() = Some(bridge));
 
@@ -712,31 +785,15 @@ pub fn run(ui: Ui, state: Arc<AppState>) -> windows::core::Result<()> {
     eprintln!("[host] main window is live");
 
     let mut msg = MSG::default();
-    loop {
-        unsafe {
-            let has_msg = PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool();
-            if has_msg {
-                if msg.message == windows::Win32::UI::WindowsAndMessaging::WM_QUIT {
-                    break;
-                }
-                let _ = TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
+    unsafe {
+        // 0 = WM_QUIT, -1 = error.
+        while !matches!(GetMessageW(&mut msg, None, 0, 0).0, 0 | -1) {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
         }
-        // Drain every queued outbound message (command replies + pushed
-        // events) and post them from this thread — the only one allowed to
-        // touch this webview's COM interfaces.
-        while let Ok(json) = outbound_rx.try_recv() {
-            unsafe {
-                let _ = webview.PostWebMessageAsJson(&HSTRING::from(json));
-            }
-        }
-        while let Ok(task) = dcomp_rx.try_recv() {
-            task(&dcomp_device, &root_visual, &webview_visual);
-        }
-        std::thread::sleep(std::time::Duration::from_millis(4));
     }
 
+    DRAIN.with(|d| *d.borrow_mut() = None);
     HOST.with(|host| *host.borrow_mut() = None);
     WINDOW_BRIDGE.with(|b| *b.borrow_mut() = None);
     unsafe {
