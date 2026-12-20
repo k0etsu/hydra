@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use crate::bridge::Bridge;
 use crate::mpv::MpvInstance;
-use crate::mpv_gpu::MpvGpuInstance;
+use crate::gpu_video::GpuVideoInstance;
 use crate::streamlink;
 
 #[derive(Deserialize)]
@@ -33,20 +33,18 @@ struct Tile {
     channel: String,
 }
 
-/// Option A tiles — see mpv_gpu.rs/overlay.rs. Kept in a separate map from
-/// the SW-render `tiles` above so the two rendering paths stay independent.
+/// GPU tiles — see gpu_video.rs. Kept in a separate map from the SW-render
+/// `tiles` above so the two rendering paths stay independent.
 struct GpuTile {
-    instance: MpvGpuInstance,
+    instance: GpuVideoInstance,
+    platform: String,
+    channel: String,
 }
 
 #[derive(Default)]
 pub struct AppState {
     tiles: Mutex<HashMap<String, Tile>>,
     gpu_tiles: Mutex<HashMap<String, GpuTile>>,
-    // gpu_video.rs milestone 1 proof — a single slot, not yet a real tile
-    // type. Held here only so the instance isn't dropped (which quits it)
-    // the moment spawn_gpu_video_test() returns.
-    gpu_video_test: Mutex<Option<crate::gpu_video::GpuVideoInstance>>,
 }
 
 impl AppState {
@@ -287,7 +285,9 @@ pub fn toggle_pause(state: &AppState, _bridge: &Bridge, args: Value) -> Result<V
     Ok(Value::Null)
 }
 
-// ─── Option A: GPU-rendered overlay-window tiles ────────────────────────────
+// ─── GPU tiles: mpv rendered on the GPU into a DirectComposition visual in
+// the same tree as the page (see gpu_video.rs), instead of the SW-render
+// frame pipeline above.
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -301,17 +301,23 @@ struct AddGpuStreamArgs {
 pub fn add_gpu_stream(state: &AppState, bridge: &Bridge, args: Value) -> Result<Value, String> {
     let a: AddGpuStreamArgs = arg(&args)?;
     let dll = dll_path()?;
-    let instance = MpvGpuInstance::spawn(dll, bridge.clone(), a.events)?;
+    let instance = GpuVideoInstance::spawn(dll, bridge.clone(), a.events)?;
+    instance.set_property_string("mute", "yes");
+    instance.set_property_string("aid", "no");
+
+    // Registered before the slow streamlink resolve so the frontend's
+    // set_gpu_bounds calls (fired as soon as the tile mounts) land instead
+    // of failing with "no such gpu tile" until resolution finishes.
+    state.gpu_tiles.lock().unwrap().insert(
+        a.tile_id.clone(),
+        GpuTile { instance, platform: a.platform.clone(), channel: a.channel.clone() },
+    );
 
     let url = streamlink::resolve_stream_url(&a.platform, &a.channel)?;
-    instance.load_url(&url)?;
-    instance.set_property_string("mute", "yes");
-
-    state
-        .gpu_tiles
-        .lock()
-        .unwrap()
-        .insert(a.tile_id, GpuTile { instance });
+    let guard = state.gpu_tiles.lock().unwrap();
+    // Removed while streamlink was resolving — nothing left to load into.
+    let Some(tile) = guard.get(&a.tile_id) else { return Ok(Value::Null) };
+    tile.instance.load_url(&url)?;
     Ok(Value::Null)
 }
 
@@ -320,6 +326,25 @@ pub fn remove_gpu_stream(state: &AppState, _bridge: &Bridge, args: Value) -> Res
     if let Some(tile) = state.gpu_tiles.lock().unwrap().remove(&a.tile_id) {
         tile.instance.quit();
     }
+    Ok(Value::Null)
+}
+
+/// Same shape as reload_stream: don't hold the lock across streamlink.
+pub fn reload_gpu_stream(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
+    let a: TileIdArgs = arg(&args)?;
+    let (platform, channel) = {
+        let guard = state.gpu_tiles.lock().unwrap();
+        let tile = guard
+            .get(&a.tile_id)
+            .ok_or_else(|| format!("no such gpu tile: {}", a.tile_id))?;
+        (tile.platform.clone(), tile.channel.clone())
+    };
+    let url = streamlink::resolve_stream_url(&platform, &channel)?;
+    let guard = state.gpu_tiles.lock().unwrap();
+    let tile = guard
+        .get(&a.tile_id)
+        .ok_or_else(|| format!("no such gpu tile: {}", a.tile_id))?;
+    tile.instance.load_url(&url)?;
     Ok(Value::Null)
 }
 
@@ -333,9 +358,9 @@ struct SetGpuBoundsArgs {
     height: i32,
 }
 
-/// x/y/width/height are absolute screen coordinates in physical pixels —
-/// the frontend computes these from the tile element's DOM rect plus the
-/// main window's screen position (see syncBounds in useGpuTiles.ts).
+/// x/y/width/height are physical pixels relative to the main window's
+/// client area — the frontend scales the tile element's DOM rect by
+/// devicePixelRatio (see syncBounds in useGpuTiles.ts).
 pub fn set_gpu_bounds(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
     let a: SetGpuBoundsArgs = arg(&args)?;
     let guard = state.gpu_tiles.lock().unwrap();
@@ -354,34 +379,7 @@ pub fn set_gpu_mute(state: &AppState, _bridge: &Bridge, args: Value) -> Result<V
         .ok_or_else(|| format!("no such gpu tile: {}", a.tile_id))?;
     tile.instance
         .set_property_string("mute", if a.muted { "yes" } else { "no" });
-    Ok(Value::Null)
-}
-
-// ─── gpu_video.rs milestone 1: GPU-rendered video as a DirectComposition
-// visual in the *same* tree as the page, not a separate window (Option A).
-// Standalone proof only — fixed position/size, not yet tied to a real tile
-// or its DOM element. See gpu_video.rs for the mechanism.
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SpawnGpuVideoTestArgs {
-    platform: String,
-    channel: String,
-}
-
-pub fn spawn_gpu_video_test(state: &AppState, bridge: &Bridge, args: Value) -> Result<Value, String> {
-    let a: SpawnGpuVideoTestArgs = arg(&args)?;
-    let dll = dll_path()?;
-
-    // A fixed, arbitrary rect for the proof — real tile bounds come later.
-    let (x, y, w, h) = (340, 260, 480, 270);
-    let events_channel: u32 = 999_001; // out of range of any real per-tile Channel id
-
-    let instance = crate::gpu_video::GpuVideoInstance::spawn(dll, bridge.clone(), events_channel, x, y, w, h)?;
-    let url = streamlink::resolve_stream_url(&a.platform, &a.channel)?;
-    instance.load_url(&url)?;
-    instance.set_property_string("mute", "no");
-
-    *state.gpu_video_test.lock().unwrap() = Some(instance);
+    tile.instance
+        .set_property_string("aid", if a.muted { "no" } else { "auto" });
     Ok(Value::Null)
 }

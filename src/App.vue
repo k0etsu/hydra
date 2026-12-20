@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { nextTick, onMounted, watch } from "vue";
-import { invoke } from "./bridge";
 import TileGrid from "./components/TileGrid.vue";
 import AddStreamBar from "./components/AddStreamBar.vue";
 import { useTiles } from "./useTiles";
@@ -21,10 +20,10 @@ const {
   restore,
 } = useTiles();
 
-// Option A — see useGpuTiles.ts / mpv_gpu.rs. GPU tiles share the same
+// GPU tiles — see useGpuTiles.ts / gpu_video.rs. They share the same
 // TileGrid as the default SW-render tiles (see TileGrid.vue) but are driven
 // by a separate composable, since the two rendering paths (canvas paint vs.
-// native overlay window) have very different plumbing under the hood.
+// a DirectComposition video visual) have very different plumbing.
 // Not yet persisted across restarts like the SW tiles are (restore() only
 // covers useTiles' own store) — a follow-up once this has had more mileage.
 // useGpuTiles subscribes to window position/size changes itself (see
@@ -37,17 +36,6 @@ const gpu = useGpuTiles();
 function handleAdd(platform: Platform, channel: string, useGpu: boolean) {
   if (useGpu) gpu.addStream(platform, channel);
   else addStream(platform, channel);
-}
-
-// gpu_video.rs milestone 1 (option-b-gpu-video-visual branch) — manual
-// trigger only, not part of the real tile grid yet. Plays a fixed test
-// channel as a GPU-rendered DirectComposition visual, at a fixed rect, to
-// prove the OpenGL/NV_DX_interop2/composition-swapchain mechanism before
-// wiring it to a real tile's DOM position.
-function launchGpuVideoTest() {
-  invoke("spawn_gpu_video_test", { platform: "twitch", channel: "lofigirl" }).catch((e) =>
-    console.error("spawn_gpu_video_test failed", e)
-  );
 }
 
 onMounted(() => {
@@ -70,7 +58,6 @@ watch(
 <template>
   <main class="app">
     <AddStreamBar @add="handleAdd" />
-    <button class="poc-button" @click="launchGpuVideoTest">GPU Video Test (DirectComposition)</button>
     <div class="grid-area">
       <div v-if="tiles.length === 0 && gpu.tiles.length === 0" class="empty-hint">
         Add a Twitch channel above to start watching.
@@ -88,6 +75,7 @@ watch(
         @register-frame-handler="setFrameHandler"
         @drag-reorder="reorder"
         @gpu-remove="gpu.removeStream"
+        @gpu-reload="gpu.reload"
         @gpu-toggle-mute="gpu.toggleMute"
         @gpu-register="gpu.registerElement"
         @gpu-unregister="gpu.unregisterElement"
@@ -126,17 +114,5 @@ body {
   justify-content: center;
   height: 100%;
   color: #888;
-}
-
-.poc-button {
-  margin: 4px 8px;
-  padding: 4px 10px;
-  align-self: flex-start;
-  background: #333;
-  color: #ccc;
-  border: 1px dashed #666;
-  border-radius: 4px;
-  cursor: pointer;
-  font-size: 0.8em;
 }
 </style>

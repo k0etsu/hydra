@@ -349,8 +349,8 @@ fn lookup_command(cmd: &str) -> Option<CommandFn> {
         "remove_gpu_stream" => commands::remove_gpu_stream,
         "set_gpu_bounds" => commands::set_gpu_bounds,
         "set_gpu_mute" => commands::set_gpu_mute,
+        "reload_gpu_stream" => commands::reload_gpu_stream,
         "get_window_info" => get_window_info,
-        "spawn_gpu_video_test" => commands::spawn_gpu_video_test,
         _ => return None,
     })
 }

@@ -5,20 +5,19 @@ import type { TileState } from "../types";
 const props = defineProps<{ tile: TileState }>();
 const emit = defineEmits<{
   remove: [id: string];
+  reload: [id: string];
   toggleMute: [id: string];
   register: [id: string, el: HTMLElement];
   unregister: [id: string];
   resize: [id: string];
 }>();
 
-// The overlay window (see overlay.rs) is a real opaque top-level Win32
-// window, positioned to track videoAreaRef's on-screen rect. It always
-// paints on top of the DOM in that rect — WM_NCHITTEST click-through only
-// redirects *input*, not painting — so any control we want the user to see
-// must live outside that rect entirely, not "overlaid" on top of the video.
-// Hence the control bar is a normal flex sibling below the video area,
-// never covered by the native window, rather than absolutely positioned
-// over it.
+// The video is a DirectComposition visual (see gpu_video.rs) placed over
+// videoAreaRef's rect, inserted *above* the webview's own visual — so it
+// paints over any DOM content in that rect. Any control the user needs to
+// see must live outside the rect, not overlaid on it: hence the control bar
+// is a normal flex sibling below the video area. Input isn't affected —
+// the visual isn't hit-tested, clicks still reach the DOM underneath.
 const videoAreaRef = ref<HTMLElement | null>(null);
 let resizeObserver: ResizeObserver | null = null;
 
@@ -38,10 +37,10 @@ onBeforeUnmount(() => {
 <template>
   <div class="gpu-tile">
     <!--
-      Intentionally blank: the actual video is drawn by a native overlay
-      window kept positioned exactly over this element's on-screen rect —
-      not by anything in the DOM. This div only exists to occupy layout
-      space and report where that rect is.
+      Intentionally blank: the actual video is a composition visual kept
+      positioned exactly over this element's rect — not anything in the
+      DOM. This div only exists to occupy layout space and report where
+      that rect is.
     -->
     <div ref="videoAreaRef" class="gpu-video-area">
       <div v-if="tile.status !== 'playing'" class="gpu-tile-overlay">
@@ -54,6 +53,7 @@ onBeforeUnmount(() => {
       <button title="Mute/unmute" @click="emit('toggleMute', tile.id)">
         {{ tile.muted ? "🔇" : "🔊" }}
       </button>
+      <button title="Reload stream" @click="emit('reload', tile.id)">⟳</button>
       <button title="Remove tile" @click="emit('remove', tile.id)">✕</button>
     </div>
   </div>

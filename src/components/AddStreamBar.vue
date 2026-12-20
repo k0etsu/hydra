@@ -25,7 +25,7 @@ function submit() {
       <option value="youtube">YouTube</option>
     </select>
     <input v-model="channel" placeholder="channel name or URL" />
-    <label class="gpu-toggle" title="Option A: real GPU-hardware-decoded video via a native overlay window, instead of the default software-render pipeline">
+    <label class="gpu-toggle" title="GPU-decoded and rendered video, composited directly into the page, instead of the default software-render pipeline">
       <input type="checkbox" v-model="useGpu" />
       GPU (experimental)
     </label>

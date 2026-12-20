@@ -5,7 +5,7 @@ import GpuTile from "./GpuTile.vue";
 import type { TileState } from "../types";
 import type { FramePayload } from "../useTiles";
 
-// gpuTiles (Option A — see useGpuTiles.ts) share the same grid as the
+// gpuTiles (see useGpuTiles.ts) share the same grid as the
 // default SW-render tiles so total tile count (both kinds combined)
 // determines the auto layout, even though the two are driven by separate
 // composables under the hood.
@@ -20,6 +20,7 @@ const emit = defineEmits<{
   registerFrameHandler: [id: string, cb: (frame: FramePayload) => void];
   dragReorder: [fromId: string, toId: string];
   gpuRemove: [id: string];
+  gpuReload: [id: string];
   gpuToggleMute: [id: string];
   gpuRegister: [id: string, el: HTMLElement];
   gpuUnregister: [id: string];
@@ -58,6 +59,7 @@ const rows = computed(() => Math.max(1, Math.ceil(totalCount.value / cols.value)
       :key="tile.id"
       :tile="tile"
       @remove="(id) => emit('gpuRemove', id)"
+      @reload="(id) => emit('gpuReload', id)"
       @toggle-mute="(id) => emit('gpuToggleMute', id)"
       @register="(id, el) => emit('gpuRegister', id, el)"
       @unregister="(id) => emit('gpuUnregister', id)"

@@ -1,5 +1,5 @@
 import { reactive } from "vue";
-import { invoke, Channel, onWindowChange, type WindowInfo } from "./bridge";
+import { invoke, Channel, onWindowChange } from "./bridge";
 import type { MpvEventMsg, Platform, TileState } from "./types";
 
 // See the note on debug_log in commands.rs — devtools has been unreliable
@@ -11,35 +11,27 @@ function dlog(...args: unknown[]) {
   invoke("debug_log", { message: line }).catch(() => {});
 }
 
-// Option A prototype: each tile here is a native overlay window positioned
-// to track a DOM placeholder element's on-screen rect (see GpuTile.vue),
-// hosting a hardware-GPU-rendered mpv surface instead of the SW-render +
-// canvas pipeline in useTiles.ts. Deliberately kept separate from the main
-// tiles composable while this is being proven out.
+// GPU tiles: each one is a DirectComposition visual in the same tree as the
+// page (see gpu_video.rs), positioned to track a DOM placeholder element's
+// rect (see GpuTile.vue), instead of the SW-render + canvas pipeline in
+// useTiles.ts. Kept separate from the main tiles composable while this is
+// being proven out.
 export function useGpuTiles() {
   const tiles = reactive<TileState[]>([]);
-  // DOM elements whose bounding rect defines where each tile's native
-  // overlay window should be positioned — registered by GpuTile.vue.
+  // DOM elements whose bounding rect defines where each tile's video
+  // visual should be placed — registered by GpuTile.vue.
   const elements = new Map<string, HTMLElement>();
-  // Per-tile monotonic counter so that during a continuous drag-resize
-  // (many rapid window-info pushes, each triggering an async syncBounds
-  // with an IPC round trip) an older call that happens to resolve *after*
-  // a newer one can't clobber it with a stale position.
-  const syncSeq = new Map<string, number>();
-  // Kept current by onWindowChange (see below) instead of an async
-  // getCurrentWindow().scaleFactor()/.innerPosition() round trip per call —
-  // the old Tauri window APIs this replaced don't exist for a
-  // manually-hosted window, so the host now just pushes changes directly.
-  let windowInfo: WindowInfo | null = null;
+  // Per-tile in-flight guard. The host dispatches every IPC call on its own
+  // thread, so two overlapping set_gpu_bounds calls for one tile can land in
+  // either order — a stale rect could win during a drag-resize. Instead,
+  // at most one call per tile is in flight; requests arriving meanwhile
+  // just mark it dirty, and the latest rect is sent once the call returns.
+  const inFlight = new Set<string>();
+  const dirty = new Set<string>();
 
-  onWindowChange((info) => {
-    windowInfo = info;
-    void syncAllBounds();
-  });
-  void invoke<WindowInfo>("get_window_info").then((info) => {
-    windowInfo = info;
-    void syncAllBounds();
-  });
+  // Window resizes and DPI changes (pushed by host.rs) can move tiles
+  // without resizing them, which GpuTile.vue's ResizeObserver won't see.
+  onWindowChange(() => syncAllBounds());
 
   function findTile(id: string): TileState | undefined {
     return tiles.find((t) => t.id === id);
@@ -52,6 +44,7 @@ export function useGpuTiles() {
 
   function unregisterElement(id: string) {
     elements.delete(id);
+    dirty.delete(id);
   }
 
   async function addStream(platform: Platform, channel: string) {
@@ -82,7 +75,6 @@ export function useGpuTiles() {
       }
       return;
     }
-    // The overlay window is created blank at 1x1 — position it immediately.
     await syncBounds(id);
   }
 
@@ -91,11 +83,27 @@ export function useGpuTiles() {
     if (idx === -1) return;
     tiles.splice(idx, 1);
     elements.delete(id);
-    syncSeq.delete(id);
+    dirty.delete(id);
     try {
       await invoke("remove_gpu_stream", { tileId: id });
     } catch (e) {
       console.error("remove_gpu_stream failed", e);
+    }
+  }
+
+  async function reload(id: string) {
+    const tile = findTile(id);
+    if (!tile) return;
+    tile.status = "loading";
+    tile.errorMessage = undefined;
+    try {
+      await invoke("reload_gpu_stream", { tileId: id });
+    } catch (e) {
+      const t = findTile(id);
+      if (t) {
+        t.status = "error";
+        t.errorMessage = String(e);
+      }
     }
   }
 
@@ -110,49 +118,45 @@ export function useGpuTiles() {
     }
   }
 
-  /** Converts a DOM element's viewport rect to absolute physical screen
-   * coordinates and repositions that tile's native overlay window. */
+  /** Converts a DOM element's viewport rect to client-area physical
+   * pixels and moves/resizes that tile's video visual to match. */
   async function syncBounds(id: string) {
-    const mySeq = (syncSeq.get(id) ?? 0) + 1;
-    syncSeq.set(id, mySeq);
+    if (inFlight.has(id)) {
+      dirty.add(id);
+      return;
+    }
+    const el = elements.get(id);
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) return;
+
+    const scale = window.devicePixelRatio;
+    const x = Math.round(rect.left * scale);
+    const y = Math.round(rect.top * scale);
+    const width = Math.round(rect.right * scale) - x;
+    const height = Math.round(rect.bottom * scale) - y;
+
+    inFlight.add(id);
     try {
-      const el = elements.get(id);
-      if (!el || !windowInfo) return;
-      const rect = el.getBoundingClientRect();
-      if (rect.width < 1 || rect.height < 1) return;
-
-      const scale = windowInfo.scale;
-      const x = Math.round(windowInfo.x + rect.left * scale);
-      const y = Math.round(windowInfo.y + rect.top * scale);
-      const width = Math.round(rect.width * scale);
-      const height = Math.round(rect.height * scale);
-
-      // A newer syncBounds call for this same tile has started since this
-      // one did — drop this one rather than risk overwriting a correct
-      // newer position with a stale one.
-      if (syncSeq.get(id) !== mySeq) return;
-
       await invoke("set_gpu_bounds", { tileId: id, x, y, width, height });
     } catch (e) {
-      // Most commonly: the tile isn't registered on the Rust side yet
-      // (add_gpu_stream still resolving via streamlink). Not retried here
-      // yet — the next window-info push or registration will try again.
       dlog("[gpu syncBounds]", id, "failed:", String(e));
+    } finally {
+      inFlight.delete(id);
     }
+    if (dirty.delete(id)) void syncBounds(id);
   }
 
-  /** Call whenever the window moves/resizes, or any tile might have moved
-   * within it, to reposition every gpu tile. */
-  async function syncAllBounds() {
-    for (const id of elements.keys()) {
-      await syncBounds(id);
-    }
+  /** Call whenever any tile might have moved, to reposition every gpu tile. */
+  function syncAllBounds() {
+    for (const id of elements.keys()) void syncBounds(id);
   }
 
   return {
     tiles,
     addStream,
     removeStream,
+    reload,
     toggleMute,
     registerElement,
     unregisterElement,
