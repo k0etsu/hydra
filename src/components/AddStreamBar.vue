@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { onMounted, ref } from "vue";
+import { invoke, onWindowChange } from "../bridge";
 import type { Platform } from "../types";
 
 defineProps<{ favoritesOpen: boolean }>();
@@ -9,6 +10,19 @@ const emit = defineEmits<{
 }>();
 
 const channel = ref("");
+
+// This bar is also the window's title bar (host.rs draws none): its empty
+// space drags the window (CSS app-region), and it has the window buttons.
+const maximized = ref(false);
+onWindowChange((info) => (maximized.value = info.maximized));
+onMounted(async () => {
+  const state = await invoke<{ maximized: boolean }>("window_control", { action: "state" }).catch(() => null);
+  if (state) maximized.value = state.maximized;
+});
+
+function windowAction(action: "minimize" | "toggleMaximize" | "close") {
+  void invoke("window_control", { action }).catch((e) => console.error("window_control failed", e));
+}
 
 /** The input alone decides the platform: "@handle" is a YouTube channel,
  * a bare name is a Twitch channel, and links speak for themselves —
@@ -46,6 +60,7 @@ function submit() {
 
 <template>
   <form class="add-bar" @submit.prevent="submit">
+    <img class="icon" src="/hydra.svg" alt="" />
     <button
       type="button"
       class="menu"
@@ -55,53 +70,145 @@ function submit() {
     >
       ☰
     </button>
-    <input v-model="channel" placeholder="Twitch name, @YouTube handle, or link" />
-    <button type="submit">Add stream</button>
+    <div class="entry">
+      <input v-model="channel" placeholder="Twitch name, @YouTube handle, or link" />
+      <button type="submit" class="add" title="Add stream (Enter)">+</button>
+    </div>
+    <div class="caption">
+      <button type="button" title="Minimize" @click="windowAction('minimize')">
+        <svg viewBox="0 0 10 10"><path d="M0 5.5h10" /></svg>
+      </button>
+      <button type="button" :title="maximized ? 'Restore' : 'Maximize'" @click="windowAction('toggleMaximize')">
+        <svg v-if="maximized" viewBox="0 0 10 10">
+          <path d="M2.5 2.5V0.5h7v7h-2" />
+          <rect x="0.5" y="2.5" width="7" height="7" />
+        </svg>
+        <svg v-else viewBox="0 0 10 10"><rect x="0.5" y="0.5" width="9" height="9" /></svg>
+      </button>
+      <button type="button" class="close" title="Close" @click="windowAction('close')">
+        <svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10" /></svg>
+      </button>
+    </div>
   </form>
 </template>
 
 <style scoped>
 .add-bar {
+  position: relative;
   display: flex;
-  gap: 6px;
-  padding: 8px;
+  align-items: center;
+  height: 40px;
+  flex: none;
   background: #1a1a1a;
   border-bottom: 1px solid #333;
+  /* Empty space drags the window; see host.rs hit_test. */
+  app-region: drag;
+  user-select: none;
 }
 
+.add-bar button,
 .add-bar input {
-  padding: 4px 8px;
+  app-region: no-drag;
+}
+
+.icon {
+  width: 18px;
+  height: 18px;
+  margin: 0 6px 0 11px;
+  flex: none;
+}
+
+.menu {
+  box-sizing: border-box;
+  height: 28px;
+  width: 34px;
+  padding: 0;
+  border-radius: 4px;
+  background: #222;
+  border: 1px solid #444;
+  color: #eee;
+  cursor: pointer;
+}
+
+.menu:hover,
+.menu.active {
+  background: #333;
+}
+
+/* Centered in the window, shrinking before it would reach the buttons on
+   either side (the window buttons are the wider group, 3 x 46px). */
+.entry {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(560px, calc(100% - 2 * 150px));
+  min-width: 160px;
+  display: flex;
+}
+
+.entry input {
+  box-sizing: border-box;
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 4px 36px 4px 8px;
   border-radius: 4px;
   border: 1px solid #444;
   background: #222;
   color: #eee;
 }
 
-.add-bar input {
-  flex: 1;
-}
-
-.add-bar button {
-  padding: 4px 12px;
-  border-radius: 4px;
+.entry .add {
+  position: absolute;
+  right: 2px;
+  top: 2px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 3px;
   border: none;
   background: #6a5cff;
   color: #fff;
+  font-size: 16px;
+  line-height: 1;
   cursor: pointer;
 }
 
-.add-bar button:hover {
+.entry .add:hover {
   background: #7d70ff;
 }
 
-.add-bar button.menu {
-  padding: 4px 10px;
-  background: #222;
-  border: 1px solid #444;
+.caption {
+  display: flex;
+  align-self: stretch;
+  margin-left: auto;
 }
 
-.add-bar button.menu:hover,
-.add-bar button.menu.active {
-  background: #333;
+.caption button {
+  width: 46px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #ddd;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.caption button:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.caption button.close:hover {
+  background: #c42b1c;
+  color: #fff;
+}
+
+.caption svg {
+  width: 10px;
+  height: 10px;
+  stroke: currentColor;
+  stroke-width: 1;
+  fill: none;
 }
 </style>

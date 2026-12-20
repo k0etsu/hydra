@@ -31,7 +31,7 @@ use windows::{
                 MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL,
             },
         },
-        UI::HiDpi::GetDpiForWindow,
+        UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi},
         UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT},
         System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::{
@@ -46,6 +46,9 @@ use windows::{
             SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
             SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED, SW_SHOWNORMAL, WM_CLOSE, WPF_RESTORETOMAXIMIZED,
             HCURSOR, HTCLIENT, IDC_ARROW, LoadCursorW, SetCursor, WM_SETCURSOR,
+            HTCAPTION, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, IsZoomed, NCCALCSIZE_PARAMS,
+            WM_NCCALCSIZE, WM_NCHITTEST, WM_SYSCOMMAND, SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE,
+            SM_CXPADDEDBORDER, SM_CYFRAME, WS_CAPTION,
         },
     },
 };
@@ -239,6 +242,7 @@ fn window_info_json(hwnd: HWND) -> serde_json::Value {
         "width": client.right - client.left,
         "height": client.bottom - client.top,
         "scale": dpi as f64 / 96.0,
+        "maximized": unsafe { IsZoomed(hwnd) }.as_bool(),
     })
 }
 
@@ -326,6 +330,80 @@ fn broadcast_window_info(hwnd: HWND) {
     });
 }
 
+// ─── Title bar drawn by the page ─────────────────────────────────────────────
+// The window keeps its normal frame (resize edges, shadow, snapping,
+// Win+arrows, Alt+Space), but the caption strip is handed to the client area
+// and the page draws its own title bar there. The page marks which parts drag
+// the window with CSS `app-region: drag` (see AddStreamBar.vue); WM_NCHITTEST
+// asks WebView2 about each point.
+
+/// Whether the window has its normal frame (not borderless fullscreen).
+fn has_frame(hwnd: HWND) -> bool {
+    let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32;
+    style & WS_CAPTION.0 == WS_CAPTION.0
+}
+
+/// Height of the resizable top edge, which the caption used to sit below.
+fn frame_height(hwnd: HWND) -> i32 {
+    let dpi = unsafe { GetDpiForWindow(hwnd) };
+    unsafe { GetSystemMetricsForDpi(SM_CYFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi) }
+}
+
+/// Whether the page marked this client point as a window-drag area.
+fn is_page_caption(point: POINT) -> bool {
+    HOST.with(|host| {
+        let host = host.borrow();
+        let Some((composition_controller, _)) = host.as_ref() else { return false };
+        let Ok(c4) = composition_controller.cast::<ICoreWebView2CompositionController4>() else { return false };
+        let mut kind = COREWEBVIEW2_NON_CLIENT_REGION_KIND::default();
+        unsafe { c4.GetNonClientRegionAtPoint(point, &mut kind) }.is_ok()
+            && kind == COREWEBVIEW2_NON_CLIENT_REGION_KIND_CAPTION
+    })
+}
+
+fn hit_test(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    // Left, right and bottom edges are still real frame.
+    let hit = unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+    let mut point = POINT {
+        x: (lparam.0 & 0xFFFF) as i16 as i32,
+        y: ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
+    };
+    unsafe { let _ = ScreenToClient(hwnd, &mut point); }
+    let on_top_edge = !unsafe { IsZoomed(hwnd) }.as_bool() && point.y < frame_height(hwnd);
+    let ht = match hit.0 as u32 {
+        HTLEFT if on_top_edge => HTTOPLEFT,
+        HTRIGHT if on_top_edge => HTTOPRIGHT,
+        HTCLIENT if on_top_edge => HTTOP,
+        HTCLIENT if is_page_caption(point) => HTCAPTION,
+        other => other,
+    };
+    LRESULT(ht as isize)
+}
+
+#[derive(serde::Deserialize)]
+struct WindowControlArgs {
+    action: String,
+}
+
+/// The page's title-bar buttons. Posted as the same system commands the
+/// standard buttons send, so Windows' animations and WM_CLOSE handling
+/// (saving the window state) apply as usual.
+pub fn window_control(_state: &AppState, _bridge: &Bridge, args: serde_json::Value) -> std::result::Result<serde_json::Value, String> {
+    let a: WindowControlArgs = serde_json::from_value(args).map_err(|e| format!("bad arguments: {e}"))?;
+    let hwnd = HWND(*MAIN_HWND.get().ok_or("main window not created yet")? as *mut _);
+    let maximized = unsafe { IsZoomed(hwnd) }.as_bool();
+    let command = match a.action.as_str() {
+        "minimize" => SC_MINIMIZE,
+        "toggleMaximize" if maximized => SC_RESTORE,
+        "toggleMaximize" => SC_MAXIMIZE,
+        "close" => SC_CLOSE,
+        "state" => return Ok(serde_json::json!({ "maximized": maximized })),
+        other => return Err(format!("unknown window action: {other}")),
+    };
+    unsafe { PostMessageW(Some(hwnd), WM_SYSCOMMAND, WPARAM(command as usize), LPARAM(0)) }.map_err(|e| e.to_string())?;
+    Ok(serde_json::Value::Null)
+}
+
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         WM_APP_DRAIN => {
@@ -371,6 +449,17 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         // The page's cursor (arrow, pointer over buttons, ...). Without this
         // the pointer kept whatever shape it last had, e.g. the resize
         // arrows from crossing the window border.
+        // No caption: the client area starts at the top of the window. A
+        // maximized window hangs its frame off-screen, so its client area
+        // is pushed down by that much (the sides and bottom already are).
+        WM_NCCALCSIZE if wparam.0 != 0 && has_frame(hwnd) => {
+            let params = unsafe { &mut *(lparam.0 as *mut NCCALCSIZE_PARAMS) };
+            let top = params.rgrc[0].top;
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+            params.rgrc[0].top = top + if unsafe { IsZoomed(hwnd) }.as_bool() { frame_height(hwnd) } else { 0 };
+            return LRESULT(0);
+        }
+        WM_NCHITTEST if has_frame(hwnd) => return hit_test(hwnd, msg, wparam, lparam),
         WM_SETCURSOR if (lparam.0 & 0xFFFF) as u32 == HTCLIENT => {
             if let Some(cursor) = page_cursor() {
                 unsafe { SetCursor(Some(cursor)) };
@@ -533,6 +622,8 @@ fn create_window() -> windows::core::Result<HWND> {
             Some(hinstance.into()),
             None,
         )?;
+        // Re-run WM_NCCALCSIZE now that the window exists (see wnd_proc).
+        let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
         show_window(hwnd);
         Ok(hwnd)
     }
@@ -669,6 +760,7 @@ fn lookup_command(cmd: &str) -> Option<CommandFn> {
         "toggle_pause" => commands::toggle_pause,
         "set_gpu_bounds" => commands::set_gpu_bounds,
         "set_fullscreen" => set_fullscreen,
+        "window_control" => window_control,
         _ => return None,
     })
 }
@@ -801,6 +893,10 @@ pub fn run(ui: Ui, state: Arc<AppState>) -> windows::core::Result<()> {
             .SetDefaultBackgroundColor(COREWEBVIEW2_COLOR { A: 0, R: 0, G: 0, B: 0 })?;
     }
     let webview = unsafe { controller.CoreWebView2()? };
+    // CSS `app-region: drag` marks the page's title bar (see hit_test).
+    unsafe {
+        webview.Settings()?.cast::<ICoreWebView2Settings9>()?.SetIsNonClientRegionSupportEnabled(true)?;
+    }
     let (bridge, outbound_rx) = Bridge::new();
     DRAIN.with(|d| {
         *d.borrow_mut() = Some(DrainState {

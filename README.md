@@ -9,6 +9,9 @@ Windows only. A personal project.
 ## Features
 
 - Near-square auto grid; drag tiles to reorder.
+- Built-in title bar: the add bar doubles as the window's title bar (drag its empty space,
+  double-click to maximize), with the input centered and the window buttons on the right.
+  Snapping, edge resizing and Win+arrow keys work as usual.
 - Click a tile to focus it: it's the only one with audio, and muted tiles skip audio
   decoding entirely.
 - Per-tile mute, reload and remove; each tile shows the channel name and current stream

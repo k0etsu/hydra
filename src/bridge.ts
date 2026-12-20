@@ -44,13 +44,21 @@ export interface WindowInfo {
   width: number;
   height: number;
   scale: number;
+  maximized: boolean;
 }
 
 // Channel id 0 is reserved on the Rust side (bridge::WINDOW_CHANNEL_ID) for
 // window position/size/DPI push notifications — never allocated to a normal
 // per-tile Channel since those start at 1.
+// The host keeps one callback per channel, so this one fans out.
+const windowListeners: ((info: WindowInfo) => void)[] = [];
 export function onWindowChange(cb: (info: WindowInfo) => void): void {
-  window.__hostBridge.registerChannel(0, (payload) => cb(payload as WindowInfo));
+  if (windowListeners.length === 0) {
+    window.__hostBridge.registerChannel(0, (payload) => {
+      for (const l of windowListeners) l(payload as WindowInfo);
+    });
+  }
+  windowListeners.push(cb);
 }
 
 /** Wraps a save so at most one runs at a time. A call made while one is in
