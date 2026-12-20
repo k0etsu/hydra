@@ -19,6 +19,7 @@ const {
   deselectAll,
   toggleMute,
   setVolume,
+  toggleCompressor,
   resizeTile,
   frameConsumed,
   setFrameHandler,
@@ -91,7 +92,8 @@ watch(
   (gone) => gone && setFullscreen(null)
 );
 
-/** M: mute/unmute the selected tile. F: fullscreen it. Esc: leave
+/** M: mute/unmute the selected tile. C: toggle its compressor. F:
+ * fullscreen it. Esc: leave
  * fullscreen, else close the favorites panel, else deselect and mute all.
  * Ignored while typing in a text field (Esc there just leaves the field). */
 function onKeydown(e: KeyboardEvent) {
@@ -105,6 +107,9 @@ function onKeydown(e: KeyboardEvent) {
   switch (e.key.toLowerCase()) {
     case "m":
       if (selected) void toggleMute(selected);
+      break;
+    case "c":
+      if (selected) void toggleCompressor(selected);
       break;
     case "f":
       if (fullscreenId.value) setFullscreen(null);

@@ -50,6 +50,13 @@ impl Player {
         }
     }
 
+    fn try_set_property(&self, name: &str, value: &str) -> Result<(), String> {
+        match self {
+            Player::Gpu(p) => p.try_set_property(name, value),
+            Player::Sw(p) => p.try_set_property(name, value),
+        }
+    }
+
     fn cycle_pause(&self) {
         match self {
             Player::Gpu(p) => p.command_string("cycle pause"),
@@ -224,7 +231,7 @@ pub fn load_favorites(_state: &AppState, _bridge: &Bridge, _args: Value) -> Resu
     }
 }
 
-/// Per-channel volume (0-100), keyed by the frontend (see useTiles.ts).
+/// Per-channel volume (0-150), keyed by the frontend (see useTiles.ts).
 type Volumes = std::collections::BTreeMap<String, u8>;
 
 #[derive(Deserialize)]
@@ -246,6 +253,30 @@ pub fn load_volumes(_state: &AppState, _bridge: &Bridge, _args: Value) -> Result
         .and_then(|raw| serde_json::from_str(&raw).ok())
         .unwrap_or_default();
     serde_json::to_value(volumes).map_err(|e| e.to_string())
+}
+
+/// Channels with the compressor on (see set_compressor), same keys as Volumes.
+type Compressed = std::collections::BTreeSet<String>;
+
+#[derive(Deserialize)]
+struct SaveCompressedArgs {
+    channels: Compressed,
+}
+
+pub fn save_compressed(_state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
+    let a: SaveCompressedArgs = arg(&args)?;
+    let json = serde_json::to_string_pretty(&a.channels).map_err(|e| e.to_string())?;
+    write_data_file(&data_dir()?.join("compressor.json"), &json)?;
+    Ok(Value::Null)
+}
+
+pub fn load_compressed(_state: &AppState, _bridge: &Bridge, _args: Value) -> Result<Value, String> {
+    let path = data_dir()?.join("compressor.json");
+    let channels: Compressed = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    serde_json::to_value(channels).map_err(|e| e.to_string())
 }
 
 #[derive(Deserialize)]
@@ -464,8 +495,31 @@ pub fn set_volume(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Val
     let tile = guard
         .get(&a.tile_id)
         .ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
-    let pct = (a.level.clamp(0.0, 1.0) * 100.0).round() as i64;
-    tile.player.set_property_string("volume", &pct.to_string());
+    // Up to 150% (volume-max in both players' options).
+    let pct = (a.level.clamp(0.0, 1.5) * 100.0).round() as i64;
+    tile.player.try_set_property("volume", &pct.to_string())?;
+    Ok(Value::Null)
+}
+
+/// Raises quiet parts and tames peaks: for streams whose mix is too quiet
+/// overall. A plain compressor, no lookahead, so it adds no audio delay.
+const COMPRESSOR_FILTER: &str =
+    "lavfi-acompressor=threshold=0.1:ratio=4:attack=10:release=200:makeup=3";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetCompressorArgs {
+    tile_id: String,
+    on: bool,
+}
+
+pub fn set_compressor(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
+    let a: SetCompressorArgs = arg(&args)?;
+    let guard = state.tiles.lock().unwrap();
+    let tile = guard
+        .get(&a.tile_id)
+        .ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
+    tile.player.try_set_property("af", if a.on { COMPRESSOR_FILTER } else { "" })?;
     Ok(Value::Null)
 }
 

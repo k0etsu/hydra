@@ -474,6 +474,16 @@ impl GpuVideoInstance {
         }
     }
 
+    /// Like set_property_string, but says whether mpv accepted the value.
+    pub fn try_set_property(&self, name: &str, value: &str) -> Result<(), String> {
+        let api = get_libmpv(&self.dll_path)?;
+        match self.with_handle(|h| unsafe { (api.set_property_string)(h, cstr(name).as_ptr(), cstr(value).as_ptr()) }) {
+            Some(0) => Ok(()),
+            Some(code) => Err(format!("mpv rejected {name}={value} (error {code})")),
+            None => Err("player has shut down".into()),
+        }
+    }
+
     pub fn command_string(&self, cmd: &str) {
         if let Ok(api) = get_libmpv(&self.dll_path) {
             self.with_handle(|h| unsafe { (api.command_string)(h, cstr(cmd).as_ptr()) });
@@ -719,6 +729,8 @@ impl Worker {
             ("osd-level", "0"),
             ("input-default-bindings", "no"),
             ("input-vo-keyboard", "no"),
+            // Lets the volume slider go to 150% (mpv's default cap is 130).
+            ("volume-max", "150"),
             // Media keys (play/pause/next) and the Windows media overlay must
             // never control Hydra. Older mpv builds without these options just
             // reject them.

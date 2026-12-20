@@ -80,6 +80,7 @@ function onWheel(e: WheelEvent) {
         :favorite="favorite"
         :muted="tile.muted"
         :volume="tile.volume"
+        :compressor="tile.compressor"
         @volume="(level) => emit('volume', tile.id, level)"
         @favorite="emit('toggleFavorite', tile.id)"
         @mute="emit('toggleMute', tile.id)"

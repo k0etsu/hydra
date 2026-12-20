@@ -5,8 +5,10 @@ export interface TileState {
   platform: Platform;
   channel: string;
   muted: boolean;
-  // 0-100, remembered per channel (see useTiles.ts).
+  // 0-150, remembered per channel (see useTiles.ts).
   volume: number;
+  // Audio compressor on (C), remembered per channel.
+  compressor: boolean;
   // Which renderer the backend actually started (see add_stream in
   // commands.rs): GPU by default, SW if the GPU pipeline couldn't start.
   // Unknown until add_stream returns.

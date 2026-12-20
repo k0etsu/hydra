@@ -6,7 +6,7 @@ import { ref } from "vue";
 
 // favorite: null while the tile's channel isn't known yet (see favoriteFor
 // in useFavorites.ts).
-defineProps<{ favorite: boolean | null; muted: boolean; volume: number }>();
+defineProps<{ favorite: boolean | null; muted: boolean; volume: number; compressor: boolean }>();
 const emit = defineEmits<{
   favorite: [];
   mute: [];
@@ -23,12 +23,18 @@ const sliderRef = ref<HTMLElement | null>(null);
 // The knob's centre travels between half a knob in from each end, so at 0%
 // and 100% it stays inside the slider instead of overlapping its neighbours.
 const KNOB = 10;
+// The slider spans 0-150%; a tick marks 100%.
+const MAX = 150;
+// Within this of 100% while dragging, land exactly on 100%.
+const SNAP = 3;
+const pos = (level: number) => `calc(${KNOB / 2}px + (100% - ${KNOB}px) * ${level / MAX})`;
 const sliding = ref(false);
 
 function levelAt(e: PointerEvent): number {
   const rect = sliderRef.value!.getBoundingClientRect();
   const x = (e.clientX - rect.left - KNOB / 2) / (rect.width - KNOB);
-  return Math.round(Math.min(Math.max(x, 0), 1) * 100);
+  const level = Math.round(Math.min(Math.max(x, 0), 1) * MAX);
+  return Math.abs(level - 100) <= SNAP ? 100 : level;
 }
 
 function onSliderDown(e: PointerEvent) {
@@ -45,6 +51,7 @@ function onSliderMove(e: PointerEvent) {
 
 <template>
   <div class="controls">
+    <span v-if="compressor" class="badge" title="Compressor on (C to toggle)">COMP</span>
     <div
       ref="sliderRef"
       class="volume"
@@ -55,8 +62,9 @@ function onSliderMove(e: PointerEvent) {
       @pointerup="sliding = false"
       @pointercancel="sliding = false"
     >
-      <div class="track"><div class="fill" :style="{ width: `${volume}%` }"></div></div>
-      <div class="knob" :style="{ left: `calc(${KNOB / 2}px + (100% - ${KNOB}px) * ${volume / 100})` }"></div>
+      <div class="track"><div class="fill" :style="{ width: `${(volume / MAX) * 100}%` }"></div></div>
+      <div class="unity" :style="{ left: pos(100) }"></div>
+      <div class="knob" :style="{ left: pos(volume) }"></div>
     </div>
     <button :title="muted ? 'Unmute' : 'Mute'" @click="emit('mute')">
       <svg viewBox="0 0 24 24" fill="none">
@@ -138,7 +146,7 @@ button:disabled:hover {
   position: relative;
   /* Shrinks (after the channel name) on narrow tiles. */
   flex: 0 1 auto;
-  width: 72px;
+  width: 96px;
   min-width: 36px;
   height: var(--size);
   cursor: pointer;
@@ -161,6 +169,28 @@ button:disabled:hover {
   height: 100%;
   background: #fff;
   opacity: 0.4;
+}
+
+/* 100%: past it is a boost. */
+.unity {
+  position: absolute;
+  top: 50%;
+  width: 2px;
+  height: 12px;
+  margin: -6px 0 0 -1px;
+  border-radius: 1px;
+  background: rgba(255, 255, 255, 0.6);
+}
+
+.badge {
+  flex: none;
+  padding: 2px 5px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.15);
+  color: #fff;
+  font-size: 0.65em;
+  font-weight: 600;
+  letter-spacing: 0.04em;
 }
 
 .knob {

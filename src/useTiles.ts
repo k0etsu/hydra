@@ -24,6 +24,8 @@ const RECONNECT_MAX_DELAY_MS = 30000;
 const LOADING_TIMEOUT_MS = 15000;
 const OFFLINE_RECHECK_MS = 60000;
 const DEFAULT_VOLUME = 100;
+// Matches volume-max in the players' mpv options.
+const MAX_VOLUME = 150;
 
 /** volumes.json key: the same channel typed again (or opened from
  * favorites) gets its volume back. Names and handles ignore case; links
@@ -148,16 +150,51 @@ export function useTiles() {
   const persistVolumes = serializedSave(async () =>
     invoke("save_volumes", { volumes: Object.fromEntries(await loadVolumes()) })
   );
+  // Channels with the compressor on, same keys as volumes.
+  let compressed: Promise<Set<string>> | null = null;
+  function loadCompressed(): Promise<Set<string>> {
+    compressed ??= invoke<string[]>("load_compressed")
+      .then((c) => new Set(c ?? []))
+      .catch((e) => {
+        console.error("load_compressed failed", e);
+        return new Set<string>();
+      });
+    return compressed;
+  }
+  const persistCompressed = serializedSave(async () =>
+    invoke("save_compressed", { channels: [...(await loadCompressed())] })
+  );
 
   async function newTile(id: string, platform: Platform, channel: string): Promise<TileState> {
-    const volume = (await loadVolumes()).get(volumeKey(platform, channel)) ?? DEFAULT_VOLUME;
-    return { id, platform, channel, muted: true, volume, status: "loading" };
+    const key = volumeKey(platform, channel);
+    const volume = (await loadVolumes()).get(key) ?? DEFAULT_VOLUME;
+    const compressor = (await loadCompressed()).has(key);
+    return { id, platform, channel, muted: true, volume, compressor, status: "loading" };
+  }
+
+  async function toggleCompressor(id: string) {
+    const tile = findTile(id);
+    if (!tile) return;
+    const on = !tile.compressor;
+    tile.compressor = on;
+    try {
+      await invoke("set_compressor", { tileId: id, on });
+    } catch (e) {
+      console.error("set_compressor failed", e);
+      const t = findTile(id);
+      if (t) t.compressor = !on;
+      return;
+    }
+    const saved = await loadCompressed();
+    if (on) saved.add(volumeKey(tile.platform, tile.channel));
+    else saved.delete(volumeKey(tile.platform, tile.channel));
+    void persistCompressed();
   }
 
   async function setVolume(id: string, level: number) {
     const tile = findTile(id);
     if (!tile) return;
-    const volume = Math.round(Math.min(Math.max(level, 0), 100));
+    const volume = Math.round(Math.min(Math.max(level, 0), MAX_VOLUME));
     if (volume === tile.volume) return;
     tile.volume = volume;
     const saved = await loadVolumes();
@@ -214,7 +251,7 @@ export function useTiles() {
       });
       const t = findTile(tileId);
       if (t) t.renderer = renderer;
-      if (t && t.volume !== DEFAULT_VOLUME) void applyVolume(t);
+      if (t) void applyAudio(t);
       if (renderer === "gpu") void syncBounds(tileId);
       clearLoadingTimeout(tileId);
       loadingTimeouts.set(
@@ -227,7 +264,7 @@ export function useTiles() {
     } catch (e) {
       if (isOffline(e)) {
         const t = findTile(tileId);
-        if (t && t.volume !== DEFAULT_VOLUME) void applyVolume(t);
+        if (t) void applyAudio(t);
         markOffline(tileId);
         return;
       }
@@ -240,11 +277,13 @@ export function useTiles() {
     }
   }
 
-  async function applyVolume(tile: TileState) {
+  /** A new player starts at 100% with no compressor; apply the tile's saved settings. */
+  async function applyAudio(tile: TileState) {
     try {
-      await invoke("set_volume", { tileId: tile.id, level: tile.volume / 100 });
+      if (tile.volume !== DEFAULT_VOLUME) await invoke("set_volume", { tileId: tile.id, level: tile.volume / 100 });
+      if (tile.compressor) await invoke("set_compressor", { tileId: tile.id, on: true });
     } catch (e) {
-      console.error("set_volume failed", e);
+      console.error("applying saved audio settings failed", tile.id, e);
     }
   }
 
@@ -495,6 +534,7 @@ export function useTiles() {
     deselectAll,
     toggleMute,
     setVolume,
+    toggleCompressor,
     resizeTile,
     frameConsumed,
     setFrameHandler,

@@ -13,8 +13,12 @@ Windows only. A personal project.
   decoding entirely.
 - Per-tile mute, reload and remove; each tile shows the channel name and current stream
   title.
-- Per-tile volume: drag the slider in the tile's hover bar, or scroll over the tile (2%
-  per notch). Remembered per channel, so re-adding a channel brings its volume back.
+- Per-tile volume, 0-150%: drag the slider in the tile's hover bar, or scroll over the
+  tile (2% per notch). The tick on the slider marks 100%; past it is a boost.
+  Remembered per channel, so re-adding a channel brings its volume back.
+- Per-tile audio compressor (`C`) for streams whose mix is too quiet: lifts the overall
+  level and tames peaks, with no added delay. Shown as COMP in the hover bar;
+  remembered per channel.
   Media keys (play/pause/next) never control Hydra.
 - Favorites: ♡ on a tile saves its channel (a YouTube video link saves the channel
   behind it). ☰ opens the favorites panel, which shows who's live (checked on open and
@@ -70,6 +74,7 @@ while typing in the input bar.
 | Key | Action |
 |---|---|
 | `M` | Mute/unmute the selected tile (it stays selected) |
+| `C` | Toggle the selected tile's audio compressor |
 | `F` | Fullscreen the selected tile (fills the monitor, nothing else shown); `F` again to exit |
 | `Esc` | Exit fullscreen; otherwise close the favorites panel; otherwise deselect and mute everything |
 
@@ -146,7 +151,8 @@ background shows.
 | `src/components/` | Add-stream bar, tile grid, `Tile.vue` (SW), `GpuTile.vue` (GPU) |
 
 The saved layout lives at `%APPDATA%\hydra\layout.json`, favorites at
-`%APPDATA%\hydra\favorites.json`, volumes at `%APPDATA%\hydra\volumes.json`, and the
+`%APPDATA%\hydra\favorites.json`, volumes at `%APPDATA%\hydra\volumes.json`, compressor settings at
+`%APPDATA%\hydra\compressor.json`, and the
 WebView2 profile at
 `%TEMP%\hydra-webview2`.
 
