@@ -72,14 +72,17 @@ by itself if the GPU one can't start.
   base64-encoded over IPC and painted onto a `<canvas>`. Slower, and it gets choppier as
   tiles get bigger, but it works without the GPU interop extension.
 
-The video visual sits *above* the page, so anything the DOM draws inside a GPU tile's
-video area is covered. That's why GPU tiles keep their controls in a bar below the video.
+The video visual sits *below* the page in the composition tree. WebView2's background is
+transparent and GPU tiles paint nothing opaque over their video area, so the video shows
+through and the page's status text and hover controls draw on top of it, just like
+software tiles. Wherever neither the page nor a video draws, the window's own dark
+background shows.
 
 ### Source map
 
 | Path | Role |
 |---|---|
-| `src-tauri/src/host.rs` | Main window, WebView2 composition hosting, input forwarding, IPC dispatch, DirectComposition task queue |
+| `src-tauri/src/host.rs` | Main window, WebView2 composition hosting (transparent background), input forwarding, IPC dispatch, DirectComposition task queue |
 | `src-tauri/src/bridge.rs`, `src/bridge.ts` | Custom IPC transport (replaces Tauri's `invoke`/`Channel`) |
 | `src-tauri/src/commands.rs` | IPC commands; the tile map and GPU → SW fallback |
 | `src-tauri/src/gpu_video.rs` | GPU renderer |
@@ -95,6 +98,4 @@ The saved layout lives at `%APPDATA%\hydra\layout.json`, and the WebView2 profil
 
 - **Release builds still load the UI from `localhost:1420`**, so the Vite dev server has
   to be running. Serving `dist/` from disk isn't wired up yet.
-- On GPU tiles, the "Loading…" / "Reconnecting…" text is hidden under the last video
-  frame.
 - No automated tests.

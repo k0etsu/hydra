@@ -75,7 +75,7 @@ watch(
 
 body {
   margin: 0;
-  background: #111;
+  background: transparent;
   color: #eee;
   font-family: system-ui, sans-serif;
 }

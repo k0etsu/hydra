@@ -65,7 +65,8 @@ fn wide(s: &str) -> Vec<u16> {
 // insertAbove=true and referenceVisual=None was empirically found NOT to
 // reliably place a visual at the top of z-order in this binding — passing
 // None silently misbehaves; only an explicit reference visual worked in
-// testing). Always add new content visuals above webview_visual explicitly.
+// testing). Always position new content visuals relative to webview_visual
+// explicitly — video goes *below* it (see gpu_video.rs).
 type DCompTask = Box<dyn FnOnce(&IDCompositionDevice, &IDCompositionVisual, &IDCompositionVisual) + Send>;
 static DCOMP_TASK_TX: std::sync::OnceLock<mpsc::Sender<DCompTask>> = std::sync::OnceLock::new();
 
@@ -177,6 +178,10 @@ fn create_window() -> windows::core::Result<HWND> {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(wnd_proc),
+            // Shows through wherever the transparent page (see below) and
+            // no video visual cover the client area — matches the page's
+            // old body background.
+            hbrBackground: windows::Win32::Graphics::Gdi::CreateSolidBrush(windows::Win32::Foundation::COLORREF(0x00111111)),
             hInstance: hinstance.into(),
             lpszClassName: PCWSTR(class_name.as_ptr()),
             ..Default::default()
@@ -419,6 +424,14 @@ pub fn run(navigate_url: String, state: Arc<AppState>) -> windows::core::Result<
         *host.borrow_mut() = Some((composition_controller.clone(), controller.clone()));
     });
 
+    // Transparent page background, so video visuals placed *below* the
+    // webview visual (gpu_video.rs) show through wherever the DOM doesn't
+    // paint, and DOM overlays (status text, tile controls) draw over video.
+    unsafe {
+        controller
+            .cast::<ICoreWebView2Controller2>()?
+            .SetDefaultBackgroundColor(COREWEBVIEW2_COLOR { A: 0, R: 0, G: 0, B: 0 })?;
+    }
     let webview = unsafe { controller.CoreWebView2()? };
     let (bridge, outbound_rx) = Bridge::new();
     setup_ipc_bridge(&webview, state, bridge.clone()).map_err(poc_err_to_windows)?;

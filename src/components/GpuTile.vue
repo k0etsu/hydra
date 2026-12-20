@@ -14,12 +14,12 @@ const emit = defineEmits<{
   resize: [id: string];
 }>();
 
-// The video is a DirectComposition visual (see gpu_video.rs) placed over
-// videoAreaRef's rect, inserted *above* the webview's own visual — so it
-// paints over any DOM content in that rect. Any control the user needs to
-// see must live outside the rect, not overlaid on it: hence the control bar
-// is a normal flex sibling below the video area. Input isn't affected —
-// the visual isn't hit-tested, clicks still reach the DOM underneath.
+// The video is a DirectComposition visual (see gpu_video.rs) placed under
+// videoAreaRef's rect, *below* the webview's own visual. The page is
+// transparent there (WebView2's background is transparent — see host.rs —
+// and nothing in this tile paints an opaque background), so the video shows
+// through and the status overlay and control bar draw on top of it, same
+// layout as Tile.vue.
 const videoAreaRef = ref<HTMLElement | null>(null);
 let resizeObserver: ResizeObserver | null = null;
 
@@ -57,21 +57,17 @@ function onDrop(e: DragEvent) {
     @drop="onDrop"
     @click="emit('focus', tile.id)"
   >
-    <!--
-      Intentionally blank: the actual video is a composition visual kept
-      positioned exactly over this element's rect — not anything in the
-      DOM. This div only exists to occupy layout space and report where
-      that rect is.
-    -->
-    <div ref="videoAreaRef" class="gpu-video-area">
-      <div v-if="tile.status !== 'playing'" class="gpu-tile-overlay">
-        <span v-if="tile.status === 'loading'">Loading {{ tile.channel }}…</span>
-        <span v-else-if="tile.status === 'reconnecting'">Reconnecting…</span>
-        <span v-else-if="tile.status === 'error'">{{ tile.errorMessage ?? "Error" }}</span>
-      </div>
+    <!-- Transparent placeholder: reports the rect the video visual fills. -->
+    <div ref="videoAreaRef" class="gpu-video-area"></div>
+
+    <div v-if="tile.status !== 'playing'" class="tile-overlay">
+      <span v-if="tile.status === 'loading'">Loading {{ tile.channel }}…</span>
+      <span v-else-if="tile.status === 'reconnecting'">Reconnecting…</span>
+      <span v-else-if="tile.status === 'error'">{{ tile.errorMessage ?? "Error" }}</span>
     </div>
-    <div class="gpu-tile-bar" @click.stop>
-      <span class="gpu-tile-label">{{ tile.channel }}</span>
+
+    <div class="tile-bar" @click.stop>
+      <span class="tile-label">{{ tile.channel }}</span>
       <button title="Mute/unmute" @click="emit('toggleMute', tile.id)">
         {{ tile.muted ? "🔇" : "🔊" }}
       </button>
@@ -82,10 +78,9 @@ function onDrop(e: DragEvent) {
 </template>
 
 <style scoped>
+/* Mirrors Tile.vue, except nothing under the video area may be opaque. */
 .gpu-tile {
-  display: flex;
-  flex-direction: column;
-  background: #000;
+  position: relative;
   border: 2px solid transparent;
   border-radius: 4px;
   overflow: hidden;
@@ -98,12 +93,11 @@ function onDrop(e: DragEvent) {
 }
 
 .gpu-video-area {
-  position: relative;
-  flex: 1;
-  min-height: 0;
+  width: 100%;
+  height: 100%;
 }
 
-.gpu-tile-overlay {
+.tile-overlay {
   position: absolute;
   inset: 0;
   display: flex;
@@ -115,16 +109,25 @@ function onDrop(e: DragEvent) {
   pointer-events: none;
 }
 
-.gpu-tile-bar {
-  flex: 0 0 auto;
+.tile-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 6px;
-  background: #1a1a1a;
+  padding: 4px 6px;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.7));
+  opacity: 0;
+  transition: opacity 0.15s;
 }
 
-.gpu-tile-label {
+.gpu-tile:hover .tile-bar {
+  opacity: 1;
+}
+
+.tile-label {
   flex: 1;
   color: #fff;
   font-size: 0.8em;
@@ -133,7 +136,7 @@ function onDrop(e: DragEvent) {
   white-space: nowrap;
 }
 
-.gpu-tile-bar button {
+.tile-bar button {
   background: rgba(255, 255, 255, 0.1);
   border: none;
   color: #fff;
@@ -141,5 +144,9 @@ function onDrop(e: DragEvent) {
   padding: 2px 6px;
   cursor: pointer;
   font-size: 0.85em;
+}
+
+.tile-bar button:hover {
+  background: rgba(255, 255, 255, 0.25);
 }
 </style>

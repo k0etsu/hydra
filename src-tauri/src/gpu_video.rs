@@ -671,14 +671,16 @@ impl Worker {
         let swap_chain_for_task = swap_chain.clone();
         let key = self.visual_key;
         host::submit_dcomp_task(move |device, root, webview_visual| {
-            // insertAbove=true with referenceVisual=None was empirically found
-            // NOT to reliably place a visual at the top of z-order in this
-            // binding (see host.rs's DCompTask doc comment) — explicitly
-            // referencing webview_visual is what actually works.
+            // Directly *below* the page's visual: the page is transparent
+            // wherever it doesn't paint, so the video shows through and DOM
+            // overlays draw on top of it. Always position relative to an
+            // explicit reference — insertAbove=true with referenceVisual=None
+            // was found not to work reliably in this binding (see host.rs's
+            // DCompTask doc comment).
             match unsafe { device.CreateVisual() } {
                 Ok(visual) => unsafe {
                     let _ = visual.SetContent(&swap_chain_for_task);
-                    let _ = root.AddVisual(&visual, true, webview_visual);
+                    let _ = root.AddVisual(&visual, false, webview_visual);
                     let _ = device.Commit();
                     VISUALS.with(|v| v.borrow_mut().insert(key, visual));
                 },
