@@ -20,11 +20,15 @@ const emit = defineEmits<{
 // shortcuts would stop working. Volume changes only by click/drag here or by
 // the wheel over the tile (Tile.vue, GpuTile.vue).
 const sliderRef = ref<HTMLElement | null>(null);
+// The knob's centre travels between half a knob in from each end, so at 0%
+// and 100% it stays inside the slider instead of overlapping its neighbours.
+const KNOB = 10;
 const sliding = ref(false);
 
 function levelAt(e: PointerEvent): number {
   const rect = sliderRef.value!.getBoundingClientRect();
-  return Math.round(Math.min(Math.max((e.clientX - rect.left) / rect.width, 0), 1) * 100);
+  const x = (e.clientX - rect.left - KNOB / 2) / (rect.width - KNOB);
+  return Math.round(Math.min(Math.max(x, 0), 1) * 100);
 }
 
 function onSliderDown(e: PointerEvent) {
@@ -53,7 +57,7 @@ function onSliderMove(e: PointerEvent) {
       @pointercancel="sliding = false"
     >
       <div class="track"><div class="fill" :style="{ width: `${volume}%` }"></div></div>
-      <div class="knob" :style="{ left: `${volume}%` }"></div>
+      <div class="knob" :style="{ left: `calc(${KNOB / 2}px + (100% - ${KNOB}px) * ${volume / 100})` }"></div>
     </div>
     <button :title="muted ? 'Unmute' : 'Mute'" @click="emit('mute')">
       <svg viewBox="0 0 24 24" fill="none">
@@ -144,8 +148,8 @@ button:disabled:hover {
 
 .track {
   position: absolute;
-  left: 0;
-  right: 0;
+  left: 5px;
+  right: 5px;
   top: 50%;
   height: 4px;
   margin-top: -2px;
