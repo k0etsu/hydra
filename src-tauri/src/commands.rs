@@ -198,10 +198,8 @@ pub fn add_stream(state: &AppState, bridge: &Bridge, args: Value) -> Result<Valu
         Player::Gpu(_) => "gpu",
         Player::Sw(_) => "sw",
     };
-    // New tiles always start muted (see useTiles.ts) — skip decoding audio
-    // for them too, same reasoning as set_mute/set_focus below.
+    // New tiles always start muted (see useTiles.ts).
     player.set_property_string("mute", "yes");
-    player.set_property_string("aid", "no");
 
     // Registered before the slow streamlink resolve so set_gpu_bounds /
     // resize_tile calls fired as soon as the tile mounts land instead of
@@ -322,6 +320,10 @@ struct SetMuteArgs {
     muted: bool,
 }
 
+// Mute only — never disable the audio track (aid=no) to save decode CPU.
+// Re-enabling a track makes mpv resume it from the demuxer's read position,
+// which runs up to the whole cache ahead of playback, so audio stayed
+// silent for that long after unmuting/focusing.
 pub fn set_mute(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
     let a: SetMuteArgs = arg(&args)?;
     let guard = state.tiles.lock().unwrap();
@@ -330,12 +332,6 @@ pub fn set_mute(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value
         .ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
     tile.player
         .set_property_string("mute", if a.muted { "yes" } else { "no" });
-    // Muting alone silences output but mpv still decodes the audio track.
-    // With several concurrent tiles and only one ever actually audible,
-    // that's wasted decode CPU competing with the video decode that
-    // actually matters — drop the audio track entirely while muted.
-    tile.player
-        .set_property_string("aid", if a.muted { "no" } else { "auto" });
     Ok(Value::Null)
 }
 
@@ -364,10 +360,6 @@ pub fn set_focus(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Valu
         let is_focused = *id == a.tile_id;
         tile.player
             .set_property_string("mute", if is_focused { "no" } else { "yes" });
-        // See set_mute: skip decoding audio entirely for every tile that
-        // isn't the one actually being listened to.
-        tile.player
-            .set_property_string("aid", if is_focused { "auto" } else { "no" });
     }
     Ok(Value::Null)
 }
