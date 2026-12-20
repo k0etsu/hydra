@@ -99,6 +99,16 @@ pub fn resolve_stream(platform: &str, channel: &str) -> Result<Resolved, String>
     })
 }
 
+/// Whether a channel is live, without opening it. Twitch and YouTube channel
+/// pages (@handle or /live) resolve the same way opening them does; a
+/// YouTube *video* link isn't a channel, so it's never checked.
+pub fn check_live(platform: &str, channel: &str) -> Result<Resolved, String> {
+    if platform == "youtube" && !channel_url(platform, channel)?.trim_end_matches('/').ends_with("/live") {
+        return Err(format!("{channel} is a video, not a channel"));
+    }
+    resolve_stream(platform, channel)
+}
+
 /// A channel's /live page: ask yt-dlp which video is live right now, so an
 /// offline channel is reported as offline (and rechecked) instead of mpv
 /// failing to open it and the tile reconnecting forever. mpv still gets a

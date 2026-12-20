@@ -14,6 +14,17 @@ export interface TileState {
   // Channel display name and stream title, once known (MpvEventMsg Metadata).
   author?: string;
   title?: string;
+  // YouTube only: the channel behind a tile opened from a video link.
+  channelUrl?: string;
+}
+
+/** A saved channel. `channel` is in the same form typing it would produce
+ * (Twitch name, YouTube @handle or channel /live URL), so opening a
+ * favorite is just adding it. */
+export interface Favorite {
+  platform: Platform;
+  channel: string;
+  name?: string;
 }
 
 export type MpvEventMsg =
@@ -22,7 +33,7 @@ export type MpvEventMsg =
   | { event: "TimeUpdate"; data: { seconds: number } }
   | { event: "DurationChange"; data: { seconds: number } }
   | { event: "PauseChange"; data: { paused: boolean } }
-  | { event: "Metadata"; data: { author: string | null; title: string | null } };
+  | { event: "Metadata"; data: { author: string | null; title: string | null; channel_url: string | null } };
 
 /** Short display name: the channel's own name once known, otherwise what
  * was typed (YouTube tiles can hold a full URL, shortened here). */

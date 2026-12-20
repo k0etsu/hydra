@@ -202,7 +202,9 @@ pub enum MpvEventMsg {
     PauseChange { paused: bool },
     /// Channel name and stream title, from streamlink (Twitch, see
     /// commands.rs) or mpv's ytdl hook (YouTube, see ytdl_metadata).
-    Metadata { author: Option<String>, title: Option<String> },
+    /// channel_url: YouTube only — lets a tile opened from a video link be
+    /// favorited as its channel.
+    Metadata { author: Option<String>, title: Option<String>, channel_url: Option<String> },
 }
 
 fn get_property(get: MpvGetPropertyString, free: MpvFree, mpv: *mut c_void, name: &str) -> Option<String> {
@@ -223,7 +225,8 @@ fn get_property(get: MpvGetPropertyString, free: MpvFree, mpv: *mut c_void, name
 pub fn ytdl_metadata(get: MpvGetPropertyString, free: MpvFree, mpv: *mut c_void) -> Option<MpvEventMsg> {
     let author = get_property(get, free, mpv, "metadata/by-key/uploader")?;
     let title = get_property(get, free, mpv, "media-title");
-    Some(MpvEventMsg::Metadata { author: Some(author), title })
+    let channel_url = get_property(get, free, mpv, "metadata/by-key/channel_url");
+    Some(MpvEventMsg::Metadata { author: Some(author), title, channel_url })
 }
 
 /// Wraps a raw mpv handle so it can live inside an Arc<Mutex<_>> shared

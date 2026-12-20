@@ -52,3 +52,31 @@ export interface WindowInfo {
 export function onWindowChange(cb: (info: WindowInfo) => void): void {
   window.__hostBridge.registerChannel(0, (payload) => cb(payload as WindowInfo));
 }
+
+/** Wraps a save so at most one runs at a time. A call made while one is in
+ * flight doesn't start a second, overlapping write (the host runs each IPC
+ * call on its own thread, so they could finish out of order); it just
+ * makes the in-flight one save again once it finishes, so the latest
+ * state always lands last. */
+export function serializedSave(save: () => Promise<unknown>): () => Promise<void> {
+  let running: Promise<void> | null = null;
+  let again = false;
+  return function run(): Promise<void> {
+    if (running) {
+      again = true;
+      return running;
+    }
+    running = (async () => {
+      do {
+        again = false;
+        try {
+          await save();
+        } catch (e) {
+          console.error("save failed", e);
+        }
+      } while (again);
+      running = null;
+    })();
+    return running;
+  };
+}

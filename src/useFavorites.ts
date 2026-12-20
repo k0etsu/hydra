@@ -1,0 +1,94 @@
+import { reactive } from "vue";
+import { invoke, serializedSave } from "./bridge";
+import type { Favorite, TileState } from "./types";
+
+export interface LiveState {
+  status: "checking" | "live" | "offline" | "unknown";
+  title?: string;
+}
+
+export function favoriteKey(f: Pick<Favorite, "platform" | "channel">): string {
+  return `${f.platform}:${f.channel.toLowerCase().replace(/\/+$/, "")}`;
+}
+
+/** The channel a tile would be saved as. A YouTube tile opened from a video
+ * link saves its channel, never the one video, so null until mpv has
+ * reported the channel URL. */
+export function favoriteFor(tile: TileState): Favorite | null {
+  const name = tile.author;
+  if (tile.platform === "twitch") return { platform: "twitch", channel: tile.channel, name };
+  if (tile.channel.startsWith("@") || /\/live\/?$/.test(tile.channel)) {
+    return { platform: "youtube", channel: tile.channel, name };
+  }
+  if (tile.channelUrl) {
+    return { platform: "youtube", channel: `${tile.channelUrl.replace(/\/+$/, "")}/live`, name };
+  }
+  return null;
+}
+
+export function useFavorites() {
+  const favorites = reactive<Favorite[]>([]);
+  const live = reactive(new Map<string, LiveState>());
+
+  void invoke<Favorite[]>("load_favorites").then((saved) => favorites.push(...(saved ?? [])));
+
+  const persist = serializedSave(() => invoke("save_favorites", { favorites }));
+
+  function find(f: Favorite): number {
+    const key = favoriteKey(f);
+    return favorites.findIndex((x) => favoriteKey(x) === key);
+  }
+
+  /** true/false, or null when the tile's channel isn't known yet. */
+  function isFavorite(tile: TileState): boolean | null {
+    const f = favoriteFor(tile);
+    return f ? find(f) !== -1 : null;
+  }
+
+  function toggle(tile: TileState) {
+    const f = favoriteFor(tile);
+    if (!f) return;
+    const i = find(f);
+    if (i === -1) {
+      favorites.push(f);
+      // It's open in a tile, which usually already knows whether it's live.
+      if (tile.status === "playing") live.set(favoriteKey(f), { status: "live", title: tile.title });
+      else if (tile.status === "offline") live.set(favoriteKey(f), { status: "offline" });
+      else check(f);
+    } else {
+      favorites.splice(i, 1);
+    }
+    void persist();
+  }
+
+  function remove(f: Favorite) {
+    const i = find(f);
+    if (i !== -1) favorites.splice(i, 1);
+    void persist();
+  }
+
+  /** Checks every favorite in parallel (each check is a streamlink/yt-dlp
+   * run on its own host thread). Previous results stay visible meanwhile. */
+  function check(f: Favorite) {
+    const key = favoriteKey(f);
+    if (!live.has(key)) live.set(key, { status: "checking" });
+    invoke<{ live: boolean; author?: string; title?: string }>("check_live", {
+      platform: f.platform,
+      channel: f.channel,
+    })
+      .then((r) => {
+        live.set(key, r.live ? { status: "live", title: r.title } : { status: "offline" });
+        if (r.author && r.author !== f.name) {
+          f.name = r.author;
+          void persist();
+        }
+      })
+      .catch(() => live.set(key, { status: "unknown" }));
+  }
+
+  function refresh() {
+    favorites.forEach(check);
+  }
+
+  return { favorites, live, isFavorite, toggle, remove, refresh };
+}

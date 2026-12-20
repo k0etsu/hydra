@@ -2,8 +2,10 @@
 import { ref } from "vue";
 import type { Platform } from "../types";
 
+defineProps<{ favoritesOpen: boolean }>();
 const emit = defineEmits<{
   add: [platform: Platform, channel: string];
+  toggleFavorites: [];
 }>();
 
 const channel = ref("");
@@ -44,6 +46,15 @@ function submit() {
 
 <template>
   <form class="add-bar" @submit.prevent="submit">
+    <button
+      type="button"
+      class="menu"
+      :class="{ active: favoritesOpen }"
+      title="Favorites"
+      @click="emit('toggleFavorites')"
+    >
+      ☰
+    </button>
     <input v-model="channel" placeholder="Twitch name, @YouTube handle, or link" />
     <button type="submit">Add stream</button>
   </form>
@@ -81,5 +92,16 @@ function submit() {
 
 .add-bar button:hover {
   background: #7d70ff;
+}
+
+.add-bar button.menu {
+  padding: 4px 10px;
+  background: #222;
+  border: 1px solid #444;
+}
+
+.add-bar button.menu:hover,
+.add-bar button.menu.active {
+  background: #333;
 }
 </style>

@@ -1,5 +1,5 @@
 import { reactive, shallowReactive } from "vue";
-import { invoke, Channel, onWindowChange } from "./bridge";
+import { invoke, Channel, onWindowChange, serializedSave } from "./bridge";
 import { tileLabel, type MpvEventMsg, type Platform, type TileState } from "./types";
 
 // Frame payload shape over the bridge (see mpv.rs's encode_frame): unlike
@@ -114,11 +114,11 @@ export function useTiles() {
     return tiles.find((t) => t.id === id);
   }
 
-  async function persist() {
-    await invoke("save_layout", {
+  const persist = serializedSave(() =>
+    invoke("save_layout", {
       tiles: tiles.map((t) => ({ id: t.id, platform: t.platform, channel: t.channel })),
-    });
-  }
+    })
+  );
 
   /** Registers the canvas paint callback for a tile; called by Tile.vue on mount. */
   function setFrameHandler(id: string, cb: (frame: FramePayload) => void) {
@@ -192,6 +192,7 @@ export function useTiles() {
     } else if (msg.event === "Metadata") {
       if (msg.data.author) tile.author = msg.data.author;
       if (msg.data.title) tile.title = msg.data.title;
+      if (msg.data.channel_url) tile.channelUrl = msg.data.channel_url;
     } else if (msg.event === "FileEnded") {
       // Fires both when a stream that was playing drops, AND when mpv fails
       // to start playback in the first place (bad/expired URL, network

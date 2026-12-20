@@ -7,12 +7,16 @@ import type { FramePayload } from "../useTiles";
 
 // One ordered list for both renderers, so drag-reorder works across them.
 // A tile shows as GpuTile until add_stream reports it fell back to SW.
-const props = defineProps<{ tiles: TileState[] }>();
+const props = defineProps<{
+  tiles: TileState[];
+  isFavorite: (tile: TileState) => boolean | null;
+}>();
 const emit = defineEmits<{
   remove: [id: string];
   reload: [id: string];
   focus: [id: string];
   toggleMute: [id: string];
+  toggleFavorite: [id: string];
   resize: [id: string, width: number, height: number];
   frameConsumed: [id: string];
   registerFrameHandler: [id: string, cb: (frame: FramePayload) => void];
@@ -103,12 +107,14 @@ const rows = computed(() => Math.max(1, Math.ceil(props.tiles.length / cols.valu
       <Tile
         v-if="tile.renderer === 'sw'"
         :tile="tile"
+        :favorite="isFavorite(tile)"
         :data-tile-id="tile.id"
         :class="{ 'drag-source': dragId === tile.id, 'drop-target': dropTargetId === tile.id }"
         @remove="(id) => emit('remove', id)"
         @reload="(id) => emit('reload', id)"
         @focus="(id) => emit('focus', id)"
         @toggle-mute="(id) => emit('toggleMute', id)"
+        @toggle-favorite="(id) => emit('toggleFavorite', id)"
         @resize="(id, w, h) => emit('resize', id, w, h)"
         @frame-consumed="(id) => emit('frameConsumed', id)"
         @register-frame-handler="(id, cb) => emit('registerFrameHandler', id, cb)"
@@ -116,12 +122,14 @@ const rows = computed(() => Math.max(1, Math.ceil(props.tiles.length / cols.valu
       <GpuTile
         v-else
         :tile="tile"
+        :favorite="isFavorite(tile)"
         :data-tile-id="tile.id"
         :class="{ 'drag-source': dragId === tile.id, 'drop-target': dropTargetId === tile.id }"
         @remove="(id) => emit('remove', id)"
         @reload="(id) => emit('reload', id)"
         @focus="(id) => emit('focus', id)"
         @toggle-mute="(id) => emit('toggleMute', id)"
+        @toggle-favorite="(id) => emit('toggleFavorite', id)"
         @register="(id, el) => emit('gpuRegister', id, el)"
         @unregister="(id) => emit('gpuUnregister', id)"
         @resize="(id) => emit('gpuResize', id)"

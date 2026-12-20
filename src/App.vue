@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { nextTick, onMounted, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { invoke } from "./bridge";
 import TileGrid from "./components/TileGrid.vue";
 import AddStreamBar from "./components/AddStreamBar.vue";
+import FavoritesPanel from "./components/FavoritesPanel.vue";
 import { useTiles } from "./useTiles";
+import { favoriteFor, favoriteKey, useFavorites } from "./useFavorites";
+import type { Favorite } from "./types";
 
 const {
   tiles,
@@ -22,6 +25,51 @@ const {
   syncAllBounds,
   restore,
 } = useTiles();
+
+const favs = useFavorites();
+const favoritesOpen = ref(false);
+const LIVE_RECHECK_MS = 120_000;
+let lastChecked = 0;
+let recheckTimer: ReturnType<typeof setInterval> | undefined;
+
+function refreshFavorites() {
+  lastChecked = Date.now();
+  favs.refresh();
+}
+
+// Check who's live when the panel opens (unless that just happened), and
+// keep checking while it stays open.
+watch(favoritesOpen, (open) => {
+  clearInterval(recheckTimer);
+  if (!open) return;
+  if (Date.now() - lastChecked > LIVE_RECHECK_MS / 2) refreshFavorites();
+  recheckTimer = setInterval(refreshFavorites, LIVE_RECHECK_MS);
+});
+onUnmounted(() => clearInterval(recheckTimer));
+
+function tileForFavorite(f: Favorite) {
+  const key = favoriteKey(f);
+  return tiles.find((t) => {
+    const tf = favoriteFor(t);
+    return tf !== null && favoriteKey(tf) === key;
+  });
+}
+
+const openKeys = computed(
+  () => new Set(tiles.map(favoriteFor).filter((f) => f !== null).map(favoriteKey))
+);
+
+/** Opens a favorite as a new tile — or, if it's already open, focuses it. */
+function openFavorite(f: Favorite) {
+  const existing = tileForFavorite(f);
+  if (existing) void focus(existing.id);
+  else void addStream(f.platform, f.channel);
+}
+
+function toggleFavorite(id: string) {
+  const tile = tiles.find((t) => t.id === id);
+  if (tile) favs.toggle(tile);
+}
 
 onMounted(async () => {
   // Drop anything a previous page load left running before restoring —
@@ -44,14 +92,29 @@ watch(
 
 <template>
   <main class="app">
-    <AddStreamBar @add="addStream" />
+    <AddStreamBar
+      :favorites-open="favoritesOpen"
+      @add="addStream"
+      @toggle-favorites="favoritesOpen = !favoritesOpen"
+    />
     <div class="grid-area">
+      <FavoritesPanel
+        v-if="favoritesOpen"
+        :favorites="favs.favorites"
+        :live="favs.live"
+        :open-keys="openKeys"
+        @open="openFavorite"
+        @remove="favs.remove"
+        @refresh="refreshFavorites"
+      />
       <div v-if="tiles.length === 0" class="empty-hint">
         Add a Twitch name, @YouTube handle, or link above to start watching.
       </div>
       <TileGrid
         v-else
         :tiles="tiles"
+        :is-favorite="favs.isFavorite"
+        @toggle-favorite="toggleFavorite"
         @remove="removeStream"
         @reload="reload"
         @focus="focus"
@@ -87,6 +150,7 @@ body {
 }
 
 .grid-area {
+  position: relative;
   flex: 1;
   min-height: 0;
 }

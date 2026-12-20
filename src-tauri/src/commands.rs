@@ -76,7 +76,11 @@ struct Tile {
 /// Pushes streamlink's channel name/title (Twitch) to the tile, if any.
 fn send_metadata(bridge: &Bridge, events: u32, resolved: &streamlink::Resolved) {
     if resolved.author.is_some() || resolved.title.is_some() {
-        let msg = MpvEventMsg::Metadata { author: resolved.author.clone(), title: resolved.title.clone() };
+        let msg = MpvEventMsg::Metadata {
+            author: resolved.author.clone(),
+            title: resolved.title.clone(),
+            channel_url: None,
+        };
         bridge.send_event(events, serde_json::to_value(msg).unwrap());
     }
 }
@@ -113,7 +117,7 @@ fn dll_path() -> Result<PathBuf, String> {
     Err("could not locate libmpv-2.dll (checked dev resources/ and exe-relative resources/)".into())
 }
 
-fn layout_path() -> Result<PathBuf, String> {
+fn data_dir() -> Result<PathBuf, String> {
     let appdata = std::env::var("APPDATA").map_err(|_| "APPDATA not set".to_string())?;
     let dir = PathBuf::from(appdata).join("hydra");
     // Carry the saved layout over from before the app was renamed.
@@ -122,7 +126,27 @@ fn layout_path() -> Result<PathBuf, String> {
         let _ = std::fs::rename(&old_dir, &dir);
     }
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir.join("layout.json"))
+    Ok(dir)
+}
+
+/// The host runs every IPC call on its own thread, so two saves of the same
+/// file can run at once; plain fs::write let them interleave into a
+/// corrupt file. Writes are serialized, and each goes to a temp file that's
+/// renamed over the target, so a reader never sees a half-written file.
+fn write_data_file(path: &PathBuf, contents: &str) -> Result<(), String> {
+    static WRITE_LOCK: Mutex<()> = Mutex::new(());
+    let _guard = WRITE_LOCK.lock().unwrap();
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, contents).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+fn layout_path() -> Result<PathBuf, String> {
+    Ok(data_dir()?.join("layout.json"))
+}
+
+fn favorites_path() -> Result<PathBuf, String> {
+    Ok(data_dir()?.join("favorites.json"))
 }
 
 fn arg<T: for<'de> Deserialize<'de>>(args: &Value) -> Result<T, String> {
@@ -149,7 +173,7 @@ pub fn save_layout(_state: &AppState, _bridge: &Bridge, args: Value) -> Result<V
     let json = serde_json::to_string(&tiles.iter().map(|t| serde_json::json!({
         "id": t.id, "platform": t.platform, "channel": t.channel,
     })).collect::<Vec<_>>()).map_err(|e| e.to_string())?;
-    std::fs::write(&path, json).map_err(|e| e.to_string())?;
+    write_data_file(&path, &json)?;
     Ok(Value::Null)
 }
 
@@ -161,6 +185,61 @@ pub fn load_layout(_state: &AppState, _bridge: &Bridge, _args: Value) -> Result<
     let raw = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
     let value: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
     Ok(value)
+}
+
+#[derive(Deserialize, serde::Serialize)]
+struct Favorite {
+    platform: String,
+    channel: String,
+    name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct SaveFavoritesArgs {
+    favorites: Vec<Favorite>,
+}
+
+pub fn save_favorites(_state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
+    let a: SaveFavoritesArgs = arg(&args)?;
+    let json = serde_json::to_string_pretty(&a.favorites).map_err(|e| e.to_string())?;
+    write_data_file(&favorites_path()?, &json)?;
+    Ok(Value::Null)
+}
+
+pub fn load_favorites(_state: &AppState, _bridge: &Bridge, _args: Value) -> Result<Value, String> {
+    let path = favorites_path()?;
+    if !path.exists() {
+        return Ok(Value::Array(vec![]));
+    }
+    let raw = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    match serde_json::from_str::<Vec<Favorite>>(&raw) {
+        Ok(favorites) => serde_json::to_value(favorites).map_err(|e| e.to_string()),
+        Err(e) => {
+            // Starting empty would let the next save overwrite whatever is
+            // in there; keep it aside instead.
+            eprintln!("[commands] favorites.json unreadable ({e}); kept as favorites.json.bad");
+            let _ = std::fs::rename(&path, path.with_extension("json.bad"));
+            Ok(Value::Array(vec![]))
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct CheckLiveArgs {
+    platform: String,
+    channel: String,
+}
+
+/// For the favorites panel: resolves the channel exactly like opening it
+/// would (no player involved). Offline -> `{live: false}`; any other
+/// failure is returned as an error ("unknown" in the panel).
+pub fn check_live(_state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
+    let a: CheckLiveArgs = arg(&args)?;
+    match streamlink::check_live(&a.platform, &a.channel) {
+        Ok(r) => Ok(serde_json::json!({ "live": true, "author": r.author, "title": r.title })),
+        Err(e) if e.starts_with(streamlink::OFFLINE_PREFIX) => Ok(serde_json::json!({ "live": false })),
+        Err(e) => Err(e),
+    }
 }
 
 /// Called once per page load, before restore(): a reload (or Vite HMR full

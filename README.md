@@ -13,6 +13,9 @@ Windows only. A personal project.
   decoding entirely.
 - Per-tile mute, reload and remove; each tile shows the channel name and current stream
   title.
+- Favorites: ♡ on a tile saves its channel (a YouTube video link saves the channel
+  behind it). ☰ opens the favorites panel, which shows who's live (checked on open and
+  every 2 minutes while open); click one to open it, or focus it if it's already open.
 - Automatic reconnect with exponential backoff (3s → 30s) when a stream drops, fails to
   start, or stalls for 10s.
 - The layout is saved and restored on the next launch.
@@ -126,7 +129,8 @@ background shows.
 | `src/useTiles.ts` | Tile state, playback lifecycle, reconnect, GPU tile bounds tracking |
 | `src/components/` | Add-stream bar, tile grid, `Tile.vue` (SW), `GpuTile.vue` (GPU) |
 
-The saved layout lives at `%APPDATA%\hydra\layout.json`, and the WebView2 profile at
+The saved layout lives at `%APPDATA%\hydra\layout.json` and favorites at
+`%APPDATA%\hydra\favorites.json`, and the WebView2 profile at
 `%TEMP%\hydra-webview2`.
 
 ## Limitations
