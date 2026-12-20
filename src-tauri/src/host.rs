@@ -336,6 +336,7 @@ fn lookup_command(cmd: &str) -> Option<CommandFn> {
         "debug_log" => commands::debug_log,
         "save_layout" => commands::save_layout,
         "load_layout" => commands::load_layout,
+        "reset_streams" => commands::reset_streams,
         "add_stream" => commands::add_stream,
         "remove_stream" => commands::remove_stream,
         "reload_stream" => commands::reload_stream,

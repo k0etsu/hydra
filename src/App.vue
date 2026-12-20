@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onMounted, watch } from "vue";
+import { invoke } from "./bridge";
 import TileGrid from "./components/TileGrid.vue";
 import AddStreamBar from "./components/AddStreamBar.vue";
 import { useTiles } from "./useTiles";
@@ -38,7 +39,10 @@ function handleAdd(platform: Platform, channel: string, useGpu: boolean) {
   else addStream(platform, channel);
 }
 
-onMounted(() => {
+onMounted(async () => {
+  // Drop anything a previous page load left running before restoring —
+  // see reset_streams in commands.rs.
+  await invoke("reset_streams").catch((e) => console.error("reset_streams failed", e));
   restore();
 });
 

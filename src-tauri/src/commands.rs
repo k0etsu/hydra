@@ -119,6 +119,21 @@ pub fn load_layout(_state: &AppState, _bridge: &Bridge, _args: Value) -> Result<
     Ok(value)
 }
 
+/// Called once per page load, before restore(): a reload (or Vite HMR full
+/// reload) starts the frontend with no tiles, but every instance from the
+/// previous page would otherwise keep running — SW tiles decoding unseen,
+/// and GPU tiles' visuals still painting over the fresh page with no DOM
+/// tile left to remove them from.
+pub fn reset_streams(state: &AppState, _bridge: &Bridge, _args: Value) -> Result<Value, String> {
+    for (_, tile) in state.tiles.lock().unwrap().drain() {
+        tile.instance.quit();
+    }
+    for (_, tile) in state.gpu_tiles.lock().unwrap().drain() {
+        tile.instance.quit();
+    }
+    Ok(Value::Null)
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AddStreamArgs {
