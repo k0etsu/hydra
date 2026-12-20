@@ -18,6 +18,11 @@ pub fn channel_url(platform: &str, channel: &str) -> Result<String, String> {
     }
 }
 
+/// Prefix of the error returned when the channel simply isn't live, so the
+/// frontend can tell "offline" apart from a real failure (see isOffline in
+/// useTiles.ts).
+pub const OFFLINE_PREFIX: &str = "offline: ";
+
 /// Runs `streamlink --stream-url <url> best` and returns the resolved URL.
 pub fn resolve_stream_url(platform: &str, channel: &str) -> Result<String, String> {
     let url = channel_url(platform, channel)?;
@@ -49,6 +54,9 @@ pub fn resolve_stream_url(platform: &str, channel: &str) -> Result<String, Strin
             .unwrap_or("channel is likely offline")
             .trim()
             .to_string();
+        if msg.contains("No playable streams found") {
+            return Err(format!("{OFFLINE_PREFIX}{channel} is offline"));
+        }
         return Err(format!("streamlink couldn't resolve {channel}: {msg}"));
     }
 

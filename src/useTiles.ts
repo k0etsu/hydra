@@ -22,6 +22,12 @@ interface TileChannels {
 const RECONNECT_BASE_DELAY_MS = 3000;
 const RECONNECT_MAX_DELAY_MS = 30000;
 const LOADING_TIMEOUT_MS = 15000;
+const OFFLINE_RECHECK_MS = 60000;
+
+// Matches streamlink::OFFLINE_PREFIX on the Rust side.
+function isOffline(e: unknown): boolean {
+  return e instanceof Error && e.message.startsWith("offline: ");
+}
 
 export function useTiles() {
   const tiles = reactive<TileState[]>([]);
@@ -36,6 +42,41 @@ export function useTiles() {
   // otherwise retry every few seconds forever, repeatedly adding a fresh
   // streamlink+mpv load on top of whatever else is already playing.
   const retryCounts = new Map<string, number>();
+  // At most one pending automatic retry per tile. Without this, a manual
+  // reload during a backoff wait left the old timer running too, and each
+  // failing attempt scheduled another — the retries multiplied.
+  const retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+  function clearRetryTimer(id: string) {
+    const t = retryTimers.get(id);
+    if (t) {
+      clearTimeout(t);
+      retryTimers.delete(id);
+    }
+  }
+
+  function scheduleRetry(id: string, delay: number) {
+    clearRetryTimer(id);
+    retryTimers.set(
+      id,
+      setTimeout(() => {
+        retryTimers.delete(id);
+        void reload(id, false);
+      }, delay)
+    );
+  }
+
+  /** The channel isn't live: say so, and quietly check again periodically
+   * so the tile starts playing by itself once the stream goes live. */
+  function markOffline(id: string, e: Error) {
+    const tile = findTile(id);
+    if (!tile) return;
+    clearLoadingTimeout(id);
+    retryCounts.delete(id);
+    tile.status = "offline";
+    tile.errorMessage = e.message.slice("offline: ".length);
+    scheduleRetry(id, OFFLINE_RECHECK_MS);
+  }
   // GPU tiles: DOM elements whose rect each tile's composition visual is
   // placed over (registered by GpuTile.vue). At most one set_gpu_bounds
   // call per tile is in flight: the host runs every IPC call on its own
@@ -66,7 +107,7 @@ export function useTiles() {
     const attempt = (retryCounts.get(id) ?? 0) + 1;
     retryCounts.set(id, attempt);
     const delay = Math.min(RECONNECT_BASE_DELAY_MS * 2 ** (attempt - 1), RECONNECT_MAX_DELAY_MS);
-    setTimeout(() => reload(id), delay);
+    scheduleRetry(id, delay);
   }
 
   function findTile(id: string): TileState | undefined {
@@ -126,6 +167,10 @@ export function useTiles() {
         }, LOADING_TIMEOUT_MS)
       );
     } catch (e) {
+      if (isOffline(e)) {
+        markOffline(tileId, e as Error);
+        return;
+      }
       console.error("add_stream failed for", tileId, e);
       const t = findTile(tileId);
       if (t) {
@@ -178,6 +223,7 @@ export function useTiles() {
     gpuElements.delete(id);
     boundsDirty.delete(id);
     clearLoadingTimeout(id);
+    clearRetryTimer(id);
     retryCounts.delete(id);
     await persist();
     try {
@@ -187,16 +233,28 @@ export function useTiles() {
     }
   }
 
-  async function reload(id: string) {
+  /** manual: from the reload button (or a fresh start), as opposed to an
+   * automatic retry. A background recheck of an offline tile keeps showing
+   * "offline" instead of flashing "Loading…" every minute. */
+  async function reload(id: string, manual = true) {
     const tile = findTile(id);
     if (!tile) return;
-    tile.status = "loading";
-    tile.errorMessage = undefined;
+    clearRetryTimer(id);
+    const quiet = !manual && tile.status === "offline";
+    if (!quiet) {
+      tile.status = "loading";
+      tile.errorMessage = undefined;
+    }
     try {
       // As in startPlayback: this only confirms the reload command was
       // issued, not that mpv is actually playing — FileLoaded (or the
       // watchdog below) decides that.
       await invoke("reload_stream", { tileId: id });
+      const t = findTile(id);
+      if (t && t.status === "offline") {
+        t.status = "loading";
+        t.errorMessage = undefined;
+      }
       clearLoadingTimeout(id);
       loadingTimeouts.set(
         id,
@@ -206,7 +264,8 @@ export function useTiles() {
         }, LOADING_TIMEOUT_MS)
       );
     } catch (e) {
-      scheduleReconnect(id);
+      if (isOffline(e)) markOffline(id, e as Error);
+      else scheduleReconnect(id);
     }
   }
 

@@ -107,6 +107,7 @@ function onDrop(e: DragEvent) {
     <div v-if="tile.status !== 'playing'" class="tile-overlay">
       <span v-if="tile.status === 'loading'">Loading {{ tile.channel }}…</span>
       <span v-else-if="tile.status === 'reconnecting'">Reconnecting…</span>
+      <span v-else-if="tile.status === 'offline'">{{ tile.errorMessage }} · checking every minute</span>
       <span v-else-if="tile.status === 'error'">{{ tile.errorMessage ?? "Error" }}</span>
     </div>
 
