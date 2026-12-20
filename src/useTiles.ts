@@ -189,6 +189,9 @@ export function useTiles() {
       retryCounts.delete(id);
       tile.status = "playing";
       tile.errorMessage = undefined;
+    } else if (msg.event === "Metadata") {
+      if (msg.data.author) tile.author = msg.data.author;
+      if (msg.data.title) tile.title = msg.data.title;
     } else if (msg.event === "FileEnded") {
       // Fires both when a stream that was playing drops, AND when mpv fails
       // to start playback in the first place (bad/expired URL, network

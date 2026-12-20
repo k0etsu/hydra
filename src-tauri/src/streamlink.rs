@@ -25,8 +25,18 @@ pub fn channel_url(platform: &str, channel: &str) -> Result<String, String> {
 /// useTiles.ts).
 pub const OFFLINE_PREFIX: &str = "offline: ";
 
-/// Runs `streamlink --stream-url <url> best` and returns the resolved URL.
-pub fn resolve_stream_url(platform: &str, channel: &str) -> Result<String, String> {
+/// What mpv should load, plus the channel name/title when they're known up
+/// front (Twitch, from streamlink). YouTube's arrive later, from mpv's ytdl
+/// hook (see mpv::ytdl_metadata).
+pub struct Resolved {
+    pub url: String,
+    pub author: Option<String>,
+    pub title: Option<String>,
+}
+
+/// Runs `streamlink --json <url> best` and returns the stream URL and its
+/// metadata.
+pub fn resolve_stream(platform: &str, channel: &str) -> Result<Resolved, String> {
     let url = channel_url(platform, channel)?;
 
     // streamlink's YouTube plugin breaks whenever YouTube changes things
@@ -35,11 +45,11 @@ pub fn resolve_stream_url(platform: &str, channel: &str) -> Result<String, Strin
     // return. mpv's built-in ytdl hook handles both: given the page URL it
     // runs yt-dlp (must be on PATH) and merges the tracks itself.
     if platform == "youtube" {
-        return Ok(url);
+        return Ok(Resolved { url, author: None, title: None });
     }
 
     let mut cmd = Command::new("streamlink");
-    cmd.arg("--stream-url").arg(&url).arg("best");
+    cmd.arg("--json").arg(&url).arg("best");
     if platform == "twitch" {
         cmd.arg("--twitch-disable-ads");
         cmd.arg("--twitch-low-latency");
@@ -54,26 +64,34 @@ pub fn resolve_stream_url(platform: &str, channel: &str) -> Result<String, Strin
         .output()
         .map_err(|e| format!("failed to run streamlink (is it installed / on PATH?): {e}"))?;
 
+    // With --json, both the result and errors ({"error": "..."}) are a JSON
+    // object on stdout.
+    let json: Option<serde_json::Value> = serde_json::from_slice(&output.stdout).ok();
+    let str_field = |v: &serde_json::Value| v.as_str().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+
     if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let msg = stderr
-            .lines()
-            .rev()
-            .find(|l| !l.trim().is_empty())
-            .or_else(|| stdout.lines().rev().find(|l| !l.trim().is_empty()))
-            .unwrap_or("channel is likely offline")
-            .trim()
-            .to_string();
+        let msg = json
+            .as_ref()
+            .and_then(|j| str_field(&j["error"]))
+            .or_else(|| {
+                String::from_utf8_lossy(&output.stderr)
+                    .lines()
+                    .rev()
+                    .find(|l| !l.trim().is_empty())
+                    .map(|l| l.trim().to_string())
+            })
+            .unwrap_or_else(|| "channel is likely offline".to_string());
         if msg.contains("No playable streams found") {
             return Err(format!("{OFFLINE_PREFIX}{channel} is offline"));
         }
         return Err(format!("streamlink couldn't resolve {channel}: {msg}"));
     }
 
-    let resolved = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if resolved.is_empty() {
-        return Err(format!("streamlink returned no URL for {channel}"));
-    }
-    Ok(resolved)
+    let json = json.ok_or_else(|| format!("streamlink returned unreadable output for {channel}"))?;
+    let resolved = str_field(&json["url"]).ok_or_else(|| format!("streamlink returned no URL for {channel}"))?;
+    Ok(Resolved {
+        url: resolved,
+        author: str_field(&json["metadata"]["author"]),
+        title: str_field(&json["metadata"]["title"]),
+    })
 }

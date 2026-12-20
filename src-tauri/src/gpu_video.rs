@@ -66,7 +66,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::bridge::Bridge;
 use crate::host;
-use crate::mpv::MpvEventMsg;
+use crate::mpv::{ytdl_metadata, MpvEventMsg, MpvFree, MpvGetPropertyString};
 
 // ─── mpv OpenGL render API (client/render.h) — stable ABI, mirrors the
 // MPV_RENDER_PARAM_SW_* constants already hand-declared in mpv.rs ───────────
@@ -138,6 +138,8 @@ struct LibMpvGl {
     set_property_string: MpvSetPropertyString,
     wait_event: MpvWaitEvent,
     command_string: MpvCommandString,
+    get_property_string: MpvGetPropertyString,
+    free: MpvFree,
     render_context_create: MpvRenderContextCreate,
     render_context_render: MpvRenderContextRender,
     render_context_update: MpvRenderContextUpdate,
@@ -171,6 +173,8 @@ fn get_libmpv(dll_path: &PathBuf) -> Result<Arc<LibMpvGl>, String> {
         set_property_string: sym!(b"mpv_set_property_string\0"),
         wait_event: sym!(b"mpv_wait_event\0"),
         command_string: sym!(b"mpv_command_string\0"),
+        get_property_string: sym!(b"mpv_get_property_string\0"),
+        free: sym!(b"mpv_free\0"),
         render_context_create: sym!(b"mpv_render_context_create\0"),
         render_context_render: sym!(b"mpv_render_context_render\0"),
         render_context_update: sym!(b"mpv_render_context_update\0"),
@@ -770,6 +774,9 @@ impl Worker {
                     MPV_EVENT_FILE_LOADED => {
                         file_opened = true;
                         self.bridge.send_event(self.events_channel, serde_json::to_value(MpvEventMsg::FileLoaded).unwrap());
+                        if let Some(meta) = ytdl_metadata(api.get_property_string, api.free, mpv) {
+                            self.bridge.send_event(self.events_channel, serde_json::to_value(meta).unwrap());
+                        }
                     }
                     MPV_EVENT_END_FILE => {
                         let reason = if ev.data.is_null() {

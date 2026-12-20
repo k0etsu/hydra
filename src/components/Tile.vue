@@ -112,7 +112,10 @@ function onDrop(e: DragEvent) {
     </div>
 
     <div class="tile-bar" @click.stop>
-      <span class="tile-label">{{ tileLabel(tile) }}</span>
+      <span class="tile-label">
+        <span class="tile-name">{{ tileLabel(tile) }}</span>
+        <span v-if="tile.title" class="tile-title" :title="tile.title">{{ tile.title }}</span>
+      </span>
       <button title="Mute/unmute" @click="emit('toggleMute', tile.id)">
         {{ tile.muted ? "🔇" : "🔊" }}
       </button>
@@ -177,11 +180,23 @@ function onDrop(e: DragEvent) {
 
 .tile-label {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
   color: #fff;
   font-size: 0.8em;
+}
+
+.tile-name,
+.tile-title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.tile-title {
+  font-size: 0.85em;
+  opacity: 0.75;
 }
 
 .tile-bar button {

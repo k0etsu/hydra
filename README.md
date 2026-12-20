@@ -11,7 +11,8 @@ Windows only. A personal project.
 - Near-square auto grid; drag tiles to reorder.
 - Click a tile to focus it: it's the only one with audio, and muted tiles skip audio
   decoding entirely.
-- Per-tile mute, reload and remove.
+- Per-tile mute, reload and remove; each tile shows the channel name and current stream
+  title.
 - Automatic reconnect with exponential backoff (3s → 30s) when a stream drops, fails to
   start, or stalls for 10s.
 - The layout is saved and restored on the next launch.

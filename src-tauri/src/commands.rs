@@ -12,7 +12,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::bridge::Bridge;
-use crate::mpv::MpvInstance;
+use crate::mpv::{MpvEventMsg, MpvInstance};
 use crate::gpu_video::GpuVideoInstance;
 use crate::streamlink;
 
@@ -69,6 +69,16 @@ struct Tile {
     player: Player,
     platform: String,
     channel: String,
+    /// The frontend Channel this tile's MpvEventMsg events go to.
+    events: u32,
+}
+
+/// Pushes streamlink's channel name/title (Twitch) to the tile, if any.
+fn send_metadata(bridge: &Bridge, events: u32, resolved: &streamlink::Resolved) {
+    if resolved.author.is_some() || resolved.title.is_some() {
+        let msg = MpvEventMsg::Metadata { author: resolved.author.clone(), title: resolved.title.clone() };
+        bridge.send_event(events, serde_json::to_value(msg).unwrap());
+    }
 }
 
 #[derive(Default)]
@@ -206,14 +216,15 @@ pub fn add_stream(state: &AppState, bridge: &Bridge, args: Value) -> Result<Valu
     // failing with "no such tile" until resolution finishes.
     state.tiles.lock().unwrap().insert(
         a.tile_id.clone(),
-        Tile { player, platform: a.platform.clone(), channel: a.channel.clone() },
+        Tile { player, platform: a.platform.clone(), channel: a.channel.clone(), events: a.events },
     );
 
-    let url = streamlink::resolve_stream_url(&a.platform, &a.channel)?;
+    let resolved = streamlink::resolve_stream(&a.platform, &a.channel)?;
     let guard = state.tiles.lock().unwrap();
     // Removed while streamlink was resolving — nothing left to load into.
     if let Some(tile) = guard.get(&a.tile_id) {
-        tile.player.load_url(&url)?;
+        tile.player.load_url(&resolved.url)?;
+        send_metadata(bridge, a.events, &resolved);
     }
     Ok(serde_json::json!({ "renderer": renderer }))
 }
@@ -235,7 +246,7 @@ pub fn remove_stream(state: &AppState, _bridge: &Bridge, args: Value) -> Result<
 /// Re-resolves the channel's stream URL and reloads it into the same tile
 /// (used both for the manual "reload" button and frontend-driven auto-retry
 /// after a stream drop / URL expiry).
-pub fn reload_stream(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
+pub fn reload_stream(state: &AppState, bridge: &Bridge, args: Value) -> Result<Value, String> {
     let a: TileIdArgs = arg(&args)?;
     // Don't hold the tiles lock across the slow streamlink subprocess call —
     // frame_consumed() needs this same lock on every rendered SW frame, for
@@ -248,12 +259,14 @@ pub fn reload_stream(state: &AppState, _bridge: &Bridge, args: Value) -> Result<
             .ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
         (tile.platform.clone(), tile.channel.clone())
     };
-    let url = streamlink::resolve_stream_url(&platform, &channel)?;
+    let resolved = streamlink::resolve_stream(&platform, &channel)?;
     let guard = state.tiles.lock().unwrap();
     let tile = guard
         .get(&a.tile_id)
         .ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
-    tile.player.load_url(&url)?;
+    tile.player.load_url(&resolved.url)?;
+    // Picks up a title change since the tile was added.
+    send_metadata(bridge, tile.events, &resolved);
     Ok(Value::Null)
 }
 

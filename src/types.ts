@@ -11,6 +11,9 @@ export interface TileState {
   renderer?: "gpu" | "sw";
   status: "loading" | "playing" | "reconnecting" | "offline" | "error";
   errorMessage?: string;
+  // Channel display name and stream title, once known (MpvEventMsg Metadata).
+  author?: string;
+  title?: string;
 }
 
 export type MpvEventMsg =
@@ -18,10 +21,13 @@ export type MpvEventMsg =
   | { event: "FileEnded" }
   | { event: "TimeUpdate"; data: { seconds: number } }
   | { event: "DurationChange"; data: { seconds: number } }
-  | { event: "PauseChange"; data: { paused: boolean } };
+  | { event: "PauseChange"; data: { paused: boolean } }
+  | { event: "Metadata"; data: { author: string | null; title: string | null } };
 
-/** Short display name: YouTube tiles can hold a full URL as their channel. */
+/** Short display name: the channel's own name once known, otherwise what
+ * was typed (YouTube tiles can hold a full URL, shortened here). */
 export function tileLabel(tile: TileState): string {
+  if (tile.author) return tile.author;
   if (tile.platform !== "youtube" || !tile.channel.startsWith("http")) return tile.channel;
   try {
     const url = new URL(tile.channel);

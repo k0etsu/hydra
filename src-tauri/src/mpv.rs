@@ -81,8 +81,8 @@ type MpvObserveProperty =
     unsafe extern "C" fn(*mut c_void, u64, *const c_char, c_int) -> c_int;
 type MpvWaitEvent = unsafe extern "C" fn(*mut c_void, c_double) -> *mut MpvEvent;
 type MpvCommandString = unsafe extern "C" fn(*mut c_void, *const c_char) -> c_int;
-type MpvGetPropertyString = unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_char;
-type MpvFree = unsafe extern "C" fn(*mut c_void);
+pub type MpvGetPropertyString = unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_char;
+pub type MpvFree = unsafe extern "C" fn(*mut c_void);
 type MpvRenderContextCreate =
     unsafe extern "C" fn(*mut *mut c_void, *mut c_void, *mut MpvRenderParam) -> c_int;
 type MpvRenderContextRender = unsafe extern "C" fn(*mut c_void, *mut MpvRenderParam) -> c_int;
@@ -200,6 +200,30 @@ pub enum MpvEventMsg {
     TimeUpdate { seconds: f64 },
     DurationChange { seconds: f64 },
     PauseChange { paused: bool },
+    /// Channel name and stream title, from streamlink (Twitch, see
+    /// commands.rs) or mpv's ytdl hook (YouTube, see ytdl_metadata).
+    Metadata { author: Option<String>, title: Option<String> },
+}
+
+fn get_property(get: MpvGetPropertyString, free: MpvFree, mpv: *mut c_void, name: &str) -> Option<String> {
+    let name = CString::new(name).ok()?;
+    let ptr = unsafe { get(mpv, name.as_ptr()) };
+    if ptr.is_null() {
+        return None;
+    }
+    let value = unsafe { std::ffi::CStr::from_ptr(ptr) }.to_string_lossy().into_owned();
+    unsafe { free(ptr as *mut c_void) };
+    Some(value).filter(|v| !v.is_empty())
+}
+
+/// Read right after FILE_LOADED. Only files mpv's ytdl hook resolved
+/// (YouTube) carry an `uploader` tag; for anything else (Twitch's bare HLS
+/// URLs) media-title is just the URL, so report nothing rather than clobber
+/// streamlink's metadata.
+pub fn ytdl_metadata(get: MpvGetPropertyString, free: MpvFree, mpv: *mut c_void) -> Option<MpvEventMsg> {
+    let author = get_property(get, free, mpv, "metadata/by-key/uploader")?;
+    let title = get_property(get, free, mpv, "media-title");
+    Some(MpvEventMsg::Metadata { author: Some(author), title })
 }
 
 /// Wraps a raw mpv handle so it can live inside an Arc<Mutex<_>> shared
@@ -376,6 +400,9 @@ impl MpvInstance {
                                 events_channel,
                                 serde_json::to_value(MpvEventMsg::FileLoaded).unwrap(),
                             );
+                            if let Some(meta) = ytdl_metadata(api.get_property_string, api.free, mpv) {
+                                bridge_for_thread.send_event(events_channel, serde_json::to_value(meta).unwrap());
+                            }
                         }
                         MPV_EVENT_END_FILE => {
                             // mpv fires END_FILE for far more than "the stream
