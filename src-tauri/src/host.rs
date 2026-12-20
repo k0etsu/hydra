@@ -36,7 +36,7 @@ use windows::{
             PeekMessageW, PostQuitMessage, RegisterClassExW, ShowWindow,
             TranslateMessage, CS_HREDRAW, CS_VREDRAW, MSG, PM_REMOVE, SW_SHOW, WM_DESTROY,
             WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE,
-            WM_MOUSEWHEEL, WM_MOVE, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WM_SIZE,
+            WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WM_WINDOWPOSCHANGED,
             WNDCLASSEXW, WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW, GetWindowLongPtrW, SetWindowLongPtrW,
             GetWindowPlacement, SetWindowPlacement, SetWindowPos, WINDOWPLACEMENT, GWL_STYLE, HWND_TOP,
             SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
@@ -198,27 +198,26 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 }
             });
         }
-        WM_SIZE => {
+        // Not WM_SIZE/WM_MOVE: a frame-only change (leaving fullscreen
+        // restores the title bar and borders via SWP_FRAMECHANGED, see
+        // set_fullscreen) shrinks the client area without any WM_SIZE, which
+        // left WebView2 at the fullscreen size, hanging off the bottom of a
+        // maximized window. WM_WINDOWPOSCHANGED comes with every size, move
+        // and frame change, so the bounds always follow the client area.
+        WM_WINDOWPOSCHANGED => {
             HOST.with(|host| {
                 if let Some((_, controller)) = host.borrow().as_ref() {
                     let mut rect = RECT::default();
                     unsafe {
                         let _ = GetClientRect(hwnd, &mut rect);
                         let _ = controller.SetBounds(rect);
+                        // A composition-hosted WebView2 has no HWND of its
+                        // own, so it can't see where it is on screen unless
+                        // told — without this, native popups (<select>
+                        // lists) open relative to the screen's top-left
+                        // corner instead of the window.
                         let _ = controller.NotifyParentWindowPositionChanged();
                     }
-                }
-            });
-            broadcast_window_info(hwnd);
-        }
-        WM_MOVE => {
-            // A composition-hosted WebView2 has no HWND of its own, so it
-            // can't see where it is on screen unless told — without this,
-            // native popups (<select> lists) open relative to the screen's
-            // top-left corner instead of the window.
-            HOST.with(|host| {
-                if let Some((_, controller)) = host.borrow().as_ref() {
-                    unsafe { let _ = controller.NotifyParentWindowPositionChanged(); }
                 }
             });
             broadcast_window_info(hwnd);
@@ -517,7 +516,7 @@ pub fn run(ui: Ui, state: Arc<AppState>) -> windows::core::Result<()> {
         let _ = GetClientRect(hwnd, &mut client_rect);
         controller.SetBounds(client_rect)?;
         controller.SetIsVisible(true)?;
-        // See WM_MOVE: the window may already have moved before this point.
+        // See WM_WINDOWPOSCHANGED: the window may already have moved by now.
         controller.NotifyParentWindowPositionChanged()?;
     }
     HOST.with(|host| {
