@@ -13,7 +13,7 @@ Windows only. A personal project.
   decoding entirely.
 - Per-tile mute, reload and remove; each tile shows the channel name and current stream
   title.
-- Per-tile volume: drag the slider in the tile's hover bar, or scroll over the tile (5%
+- Per-tile volume: drag the slider in the tile's hover bar, or scroll over the tile (2%
   per notch). Remembered per channel, so re-adding a channel brings its volume back.
   Media keys (play/pause/next) never control Hydra.
 - Favorites: ♡ on a tile saves its channel (a YouTube video link saves the channel

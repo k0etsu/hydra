@@ -85,10 +85,10 @@ onBeforeUnmount(() => {
 });
 
 
-// Scrolling over the tile: 5% per notch, up is louder.
+// Scrolling over the tile: 2% per notch, up is louder.
 function onWheel(e: WheelEvent) {
   if (e.deltaY === 0) return;
-  emit("volume", props.tile.id, props.tile.volume + (e.deltaY < 0 ? 5 : -5));
+  emit("volume", props.tile.id, props.tile.volume + (e.deltaY < 0 ? 2 : -2));
 }
 </script>
 
