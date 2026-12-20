@@ -20,7 +20,7 @@ use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
 use windows::{
     core::{Interface, HSTRING, PCWSTR},
     Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+        Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::{
             Direct3D::D3D_DRIVER_TYPE_HARDWARE,
             Direct3D11::{D3D11CreateDevice, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION},
@@ -31,7 +31,8 @@ use windows::{
         UI::HiDpi::GetDpiForWindow,
         System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::{
-            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
+            CreateWindowExW, DefWindowProcW, GetSystemMetrics, LoadImageW, HICON, IMAGE_ICON,
+            LR_DEFAULTCOLOR, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SYSTEM_METRICS_INDEX, DestroyWindow, DispatchMessageW, GetClientRect,
             PeekMessageW, PostQuitMessage, RegisterClassExW, ShowWindow,
             TranslateMessage, CS_HREDRAW, CS_VREDRAW, MSG, PM_REMOVE, SW_SHOW, WM_DESTROY,
             WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE,
@@ -182,6 +183,21 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
 
+fn app_icon(hinstance: HINSTANCE, cx: SYSTEM_METRICS_INDEX, cy: SYSTEM_METRICS_INDEX) -> HICON {
+    unsafe {
+        LoadImageW(
+            Some(hinstance),
+            PCWSTR(1 as *const u16),
+            IMAGE_ICON,
+            GetSystemMetrics(cx),
+            GetSystemMetrics(cy),
+            LR_DEFAULTCOLOR,
+        )
+        .map(|h| HICON(h.0))
+        .unwrap_or_default()
+    }
+}
+
 fn create_window() -> windows::core::Result<HWND> {
     unsafe {
         let hinstance = GetModuleHandleW(PCWSTR::null())?;
@@ -196,6 +212,11 @@ fn create_window() -> windows::core::Result<HWND> {
             hbrBackground: windows::Win32::Graphics::Gdi::CreateSolidBrush(windows::Win32::Foundation::COLORREF(0x00111111)),
             hInstance: hinstance.into(),
             lpszClassName: PCWSTR(class_name.as_ptr()),
+            // hydra.rc's icon (resource id 1), loaded at the exact system
+            // sizes so Windows picks the matching .ico frame instead of
+            // scaling the large one down.
+            hIcon: app_icon(hinstance.into(), SM_CXICON, SM_CYICON),
+            hIconSm: app_icon(hinstance.into(), SM_CXSMICON, SM_CYSMICON),
             ..Default::default()
         };
         RegisterClassExW(&wc);

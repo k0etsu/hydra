@@ -57,6 +57,10 @@ windows = { version = "=0.61.3", features = [
 webview2-com = "0.38"
 
 
+[build-dependencies]
+# Compiles hydra.rc (the app icon) into the exe — see build.rs.
+embed-resource = "3"
+
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
 codegen-units = 1
