@@ -129,6 +129,17 @@ function onKeydown(e: KeyboardEvent) {
 onMounted(() => window.addEventListener("keydown", onKeydown));
 onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
+// A press anywhere outside the favorites panel closes it. The ☰ button
+// toggles it itself, so it's left out. The press still does its normal job
+// (e.g. selecting a tile).
+function onPointerDownOutside(e: PointerEvent) {
+  if (!favoritesOpen.value) return;
+  if ((e.target as Element).closest(".favorites, .add-bar button.menu")) return;
+  favoritesOpen.value = false;
+}
+onMounted(() => window.addEventListener("pointerdown", onPointerDownOutside, true));
+onUnmounted(() => window.removeEventListener("pointerdown", onPointerDownOutside, true));
+
 onMounted(async () => {
   // Drop anything a previous page load left running before restoring —
   // see reset_streams in commands.rs.
