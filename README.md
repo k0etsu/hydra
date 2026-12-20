@@ -33,10 +33,29 @@ npm install
 npm start
 ```
 
-`npm start` runs the Vite dev server (port 1420) and `cargo run` together. The app loads
-its UI from the dev server, including in release builds (see [Limitations](#limitations)).
+`npm start` runs the Vite dev server (port 1420, with hot reload) and `cargo run`
+together. Debug builds load the UI from the dev server.
 
 Type a channel name or URL in the bar at the top and press **Add stream**.
+
+### Building the executable
+
+```sh
+npm run package
+```
+
+This builds the frontend and a release exe, then assembles a self-contained folder:
+
+```
+release/hydra/
+├── hydra.exe
+├── ui/                     built frontend
+└── resources/libmpv-2.dll
+```
+
+Copy the whole folder anywhere and run `hydra.exe`; streamlink still has to be on `PATH`.
+Release builds serve `ui/` to the page as `https://hydra.example/` through WebView2's
+virtual host mapping, so no dev server is needed.
 
 ### Environment variables
 
@@ -96,6 +115,4 @@ The saved layout lives at `%APPDATA%\hydra\layout.json`, and the WebView2 profil
 
 ## Limitations
 
-- **Release builds still load the UI from `localhost:1420`**, so the Vite dev server has
-  to be running. Serving `dist/` from disk isn't wired up yet.
 - No automated tests.

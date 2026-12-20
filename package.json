@@ -8,7 +8,8 @@
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview",
     "rust:dev": "cargo run --manifest-path src-tauri/Cargo.toml",
-    "start": "concurrently -k \"npm:dev\" \"npm:rust:dev\""
+    "start": "concurrently -k \"npm:dev\" \"npm:rust:dev\"",
+    "package": "npm run build && cargo build --release --manifest-path src-tauri/Cargo.toml && node scripts/package.mjs"
   },
   "dependencies": {
     "vue": "^3.5.13"

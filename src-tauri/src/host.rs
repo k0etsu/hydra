@@ -391,7 +391,18 @@ fn setup_ipc_bridge(webview: &ICoreWebView2, state: Arc<AppState>, bridge: Bridg
     Ok(())
 }
 
-pub fn run(navigate_url: String, state: Arc<AppState>) -> windows::core::Result<()> {
+/// Where the page comes from.
+pub enum Ui {
+    DevServer(String),
+    /// A folder holding the built frontend (index.html + assets/), served
+    /// to the page as https://UI_HOST/ via WebView2's virtual host mapping.
+    Folder(std::path::PathBuf),
+}
+
+/// A reserved .example name, so it can never collide with a real site.
+const UI_HOST: &str = "hydra.example";
+
+pub fn run(ui: Ui, state: Arc<AppState>) -> windows::core::Result<()> {
     let hwnd = create_window()?;
 
     let dxgi_device = create_d3d11_dxgi_device()?;
@@ -437,6 +448,19 @@ pub fn run(navigate_url: String, state: Arc<AppState>) -> windows::core::Result<
     setup_ipc_bridge(&webview, state, bridge.clone()).map_err(poc_err_to_windows)?;
     WINDOW_BRIDGE.with(|b| *b.borrow_mut() = Some(bridge));
 
+    let navigate_url = match ui {
+        Ui::DevServer(url) => url,
+        Ui::Folder(dir) => {
+            unsafe {
+                webview.cast::<ICoreWebView2_3>()?.SetVirtualHostNameToFolderMapping(
+                    &HSTRING::from(UI_HOST),
+                    &HSTRING::from(dir.to_string_lossy().to_string()),
+                    COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY_CORS,
+                )?;
+            }
+            format!("https://{UI_HOST}/index.html")
+        }
+    };
     let url = HSTRING::from(navigate_url);
     unsafe { webview.Navigate(&url)? };
 
