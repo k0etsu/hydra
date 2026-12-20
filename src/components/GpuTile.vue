@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, ref } from "vue";
 import { tileLabel, type TileState } from "../types";
+import TileControls from "./TileControls.vue";
 
 // favorite: null while the tile's channel isn't known yet (a YouTube video
 // link, until mpv reports its channel) — see favoriteFor in useFavorites.ts.
@@ -60,20 +61,14 @@ onBeforeUnmount(() => {
         <span class="tile-name">{{ tileLabel(tile) }}</span>
         <span v-if="tile.title" class="tile-title" :title="tile.title">{{ tile.title }}</span>
       </span>
-      <button
-        class="favorite"
-        :class="{ on: favorite }"
-        :disabled="favorite === null"
-        :title="favorite === null ? 'Channel not known yet' : favorite ? 'Remove from favorites' : 'Add to favorites'"
-        @click="emit('toggleFavorite', tile.id)"
-      >
-        {{ favorite ? "♥" : "♡" }}
-      </button>
-      <button title="Mute/unmute" @click="emit('toggleMute', tile.id)">
-        {{ tile.muted ? "🔇" : "🔊" }}
-      </button>
-      <button title="Reload stream" @click="emit('reload', tile.id)">⟳</button>
-      <button title="Remove tile" @click="emit('remove', tile.id)">✕</button>
+      <TileControls
+        :favorite="favorite"
+        :muted="tile.muted"
+        @favorite="emit('toggleFavorite', tile.id)"
+        @mute="emit('toggleMute', tile.id)"
+        @reload="emit('reload', tile.id)"
+        @remove="emit('remove', tile.id)"
+      />
     </div>
   </div>
 </template>
@@ -147,28 +142,5 @@ onBeforeUnmount(() => {
 .tile-title {
   font-size: 0.85em;
   opacity: 0.75;
-}
-
-.tile-bar button {
-  background: rgba(255, 255, 255, 0.1);
-  border: none;
-  color: #fff;
-  border-radius: 3px;
-  padding: 2px 6px;
-  cursor: pointer;
-  font-size: 0.85em;
-}
-
-.tile-bar button.favorite.on {
-  color: #ff4d6d;
-}
-
-.tile-bar button:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
-.tile-bar button:hover {
-  background: rgba(255, 255, 255, 0.25);
 }
 </style>
