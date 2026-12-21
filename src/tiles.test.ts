@@ -1,0 +1,47 @@
+import { expect, it } from "vitest";
+import { favoriteFor, favoriteKey } from "./useFavorites";
+import { debugText, formatTime, isVod, tileLabel, type TileState } from "./types";
+import { isNewer } from "./useUpdates";
+
+const tile = (t: Partial<TileState>): TileState => ({
+  id: "x", platform: "twitch", channel: "ludwig", muted: true, volume: 100, compressor: false, status: "playing", ...t,
+});
+
+it("formats times", () => {
+  expect([0, 59.9, 75, 3725, 36000].map(formatTime)).toEqual(["0:00", "0:59", "1:15", "1:02:05", "10:00:00"]);
+});
+
+it("compares versions by number", () => {
+  expect(isNewer("0.10.0", "0.9.9")).toBe(true);
+  expect(isNewer("1.0.0", "0.5.0")).toBe(true);
+  expect(isNewer("0.5.0", "0.5.0")).toBe(false);
+  expect(isNewer("0.4.9", "0.5.0")).toBe(false);
+});
+
+it("saves a tile's channel as the favorite, never the one video", () => {
+  expect(favoriteFor(tile({}))?.channel).toBe("ludwig");
+  const vod = { channel: "https://www.twitch.tv/videos/1" };
+  expect(favoriteFor(tile({ ...vod, author: "Ludwig" }))?.channel).toBe("ludwig");
+  expect(favoriteFor(tile(vod))).toBeNull();
+  expect(favoriteFor(tile({ ...vod, author: "加藤純一" }))).toBeNull();
+  const yt = { platform: "youtube" as const, channel: "https://www.youtube.com/watch?v=a" };
+  expect(favoriteFor(tile(yt))).toBeNull();
+  expect(favoriteFor(tile({ ...yt, channelUrl: "https://www.youtube.com/channel/UC1/" }))?.channel).toBe(
+    "https://www.youtube.com/channel/UC1/live"
+  );
+  expect(favoriteKey({ platform: "twitch", channel: "Ludwig/" })).toBe("twitch:ludwig");
+});
+
+it("only counts a known video with a length as a VOD", () => {
+  expect(isVod(tile({ live: false, duration: 60 }))).toBe(true);
+  expect(isVod(tile({ live: true, duration: 60 }))).toBe(false);
+  expect(isVod(tile({ duration: 60 }))).toBe(false);
+});
+
+it("labels tiles", () => {
+  expect(tileLabel(tile({ author: "Ludwig" }))).toBe("Ludwig");
+  expect(tileLabel(tile({ channel: "https://www.twitch.tv/videos/1" }))).toBe("Twitch VOD");
+  expect(tileLabel(tile({ channel: "https://clips.twitch.tv/A" }))).toBe("Twitch clip");
+  expect(tileLabel(tile({ platform: "youtube", channel: "https://youtu.be/aBc" }))).toBe("YouTube aBc");
+  expect(debugText(tile({ renderer: "gpu", decoder: "no" }))).toBe("GPU · software decode");
+});

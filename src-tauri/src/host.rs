@@ -533,7 +533,7 @@ fn app_icon(hinstance: HINSTANCE, cx: SYSTEM_METRICS_INDEX, cy: SYSTEM_METRICS_I
     unsafe {
         LoadImageW(
             Some(hinstance),
-            PCWSTR(1 as *const u16),
+            PCWSTR(std::ptr::without_provenance(1)),
             IMAGE_ICON,
             GetSystemMetrics(cx),
             GetSystemMetrics(cy),

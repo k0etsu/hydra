@@ -1,5 +1,6 @@
 import { reactive, ref, shallowReactive } from "vue";
 import { invoke, Channel, onWindowChange, serializedSave } from "./bridge";
+import { isVideoLink, volumeKey } from "./links";
 import { tileLabel, type MpvEventMsg, type Platform, type TileState } from "./types";
 
 // Frame payload shape over the bridge (see mpv.rs's encode_frame): unlike
@@ -28,23 +29,9 @@ const PLAYER_START_VOLUME = 100;
 // Matches volume-max in the players' mpv options.
 const MAX_VOLUME = 150;
 
-/** volumes.json key: the same channel typed again (or opened from
- * favorites) gets its volume back. Names and handles ignore case; links
- * are kept as typed (YouTube video ids are case-sensitive). */
-function volumeKey(platform: Platform, channel: string): string {
-  return `${platform}:${channel.startsWith("http") ? channel : channel.toLowerCase()}`;
-}
-
 // Matches streamlink::OFFLINE_PREFIX on the Rust side.
 function isOffline(e: unknown): boolean {
   return e instanceof Error && e.message.startsWith("offline: ");
-}
-
-/** A single video (YouTube video, Twitch VOD or clip), not a channel:
- * nothing to recheck once it ends. Mirrors streamlink::check_live. */
-function isVideoLink(tile: TileState): boolean {
-  if (!tile.channel.startsWith("http")) return false;
-  return tile.platform === "twitch" || !/\/live\/?$/.test(tile.channel);
 }
 
 /** defaultVolume: for channels without a volume of their own (Settings).

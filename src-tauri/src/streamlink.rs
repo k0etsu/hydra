@@ -72,17 +72,21 @@ pub fn resolve_stream(platform: &str, channel: &str) -> Result<Resolved, String>
         .output()
         .map_err(|e| format!("failed to run streamlink (is it installed / on PATH?): {e}"))?;
 
-    // With --json, both the result and errors ({"error": "..."}) are a JSON
-    // object on stdout.
-    let json: Option<serde_json::Value> = serde_json::from_slice(&output.stdout).ok();
+    parse_streamlink(channel, output.status.success(), &output.stdout, &output.stderr)
+}
+
+/// With --json, both the result and errors ({"error": "..."}) are a JSON
+/// object on stdout.
+fn parse_streamlink(channel: &str, success: bool, stdout: &[u8], stderr: &[u8]) -> Result<Resolved, String> {
+    let json: Option<serde_json::Value> = serde_json::from_slice(stdout).ok();
     let str_field = |v: &serde_json::Value| v.as_str().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
 
-    if !output.status.success() {
+    if !success {
         let msg = json
             .as_ref()
             .and_then(|j| str_field(&j["error"]))
             .or_else(|| {
-                String::from_utf8_lossy(&output.stderr)
+                String::from_utf8_lossy(stderr)
                     .lines()
                     .rev()
                     .find(|l| !l.trim().is_empty())
@@ -139,8 +143,13 @@ fn resolve_youtube_live(url: &str, channel: &str) -> Result<Resolved, String> {
     let output = cmd
         .output()
         .map_err(|e| format!("failed to run yt-dlp (is it installed / on PATH?): {e}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
+    parse_youtube_live(channel, output.status.success(), &output.stdout, &output.stderr)
+}
+
+/// Reads the tab-separated line resolve_youtube_live asks yt-dlp to print.
+fn parse_youtube_live(channel: &str, success: bool, stdout: &[u8], stderr: &[u8]) -> Result<Resolved, String> {
+    if !success {
+        let stderr = String::from_utf8_lossy(stderr);
         let msg = stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
         // Not live yet also counts as offline: once a stream ends, /live
         // often points at the channel's next *scheduled* stream instead.
@@ -149,7 +158,7 @@ fn resolve_youtube_live(url: &str, channel: &str) -> Result<Resolved, String> {
         }
         return Err(format!("yt-dlp couldn't resolve {channel}: {msg}"));
     }
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stdout = String::from_utf8_lossy(stdout);
     let mut fields = stdout.trim().splitn(5, '\t').map(|f| f.trim().to_string());
     let id = fields.next().filter(|f| !f.is_empty()).ok_or_else(|| format!("yt-dlp returned no video for {channel}"))?;
     let non_empty = |f: Option<String>| f.filter(|f| !f.is_empty() && f != "NA");
@@ -168,4 +177,80 @@ fn resolve_youtube_live(url: &str, channel: &str) -> Result<Resolved, String> {
         title: non_empty(fields.next()),
         live: Some(is_live),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn err(r: Result<Resolved, String>) -> String {
+        r.err().expect("should fail")
+    }
+
+    #[test]
+    fn channel_urls() {
+        let url = |p, c| channel_url(p, c).unwrap();
+        assert_eq!(url("twitch", "ludwig"), "https://twitch.tv/ludwig");
+        assert_eq!(url("twitch", "https://www.twitch.tv/videos/1"), "https://www.twitch.tv/videos/1");
+        assert_eq!(url("youtube", "@ludwig"), "https://www.youtube.com/@ludwig/live");
+        assert_eq!(url("youtube", "https://youtu.be/abc"), "https://youtu.be/abc");
+        assert!(channel_url("kick", "x").is_err());
+    }
+
+    #[test]
+    fn videos_are_not_checked_for_being_live() {
+        for (platform, link) in [
+            ("youtube", "https://www.youtube.com/watch?v=abc"),
+            ("twitch", "https://www.twitch.tv/videos/1"),
+        ] {
+            assert!(err(check_live(platform, link)).contains("is a video"));
+        }
+    }
+
+    #[test]
+    fn streamlink_result() {
+        let out = br#"{"url": "https://x/a.m3u8", "metadata": {"author": "Ludwig", "title": " hi "}}"#;
+        let r = parse_streamlink("ludwig", true, out, b"").unwrap();
+        assert_eq!(r.url, "https://x/a.m3u8");
+        assert_eq!(r.author.as_deref(), Some("Ludwig"));
+        assert_eq!(r.title.as_deref(), Some("hi"));
+        assert_eq!(r.live, Some(true));
+        let vod = parse_streamlink("https://www.twitch.tv/videos/1", true, out, b"").unwrap();
+        assert_eq!(vod.live, Some(false));
+    }
+
+    #[test]
+    fn streamlink_errors() {
+        let offline = br#"{"error": "No playable streams found on this URL: https://twitch.tv/x"}"#;
+        assert_eq!(err(parse_streamlink("x", false, offline, b"")), "offline: x is offline");
+        let other = err(parse_streamlink("x", false, b"not json", b"first\nUnable to open URL\n\n"));
+        assert_eq!(other, "streamlink couldn't resolve x: Unable to open URL");
+        assert!(err(parse_streamlink("x", true, b"{}", b"")).contains("no URL"));
+        assert!(err(parse_streamlink("x", true, b"oops", b"")).contains("unreadable"));
+    }
+
+    #[test]
+    fn youtube_live_result() {
+        let live = parse_youtube_live("@x", true, "id1\tTrue\thttps://m/hls\tName\tA\tB 🎄\n".as_bytes(), b"").unwrap();
+        assert_eq!(live.url, "https://m/hls");
+        assert_eq!(live.live, Some(true));
+        assert_eq!(live.title.as_deref(), Some("A\tB 🎄"));
+        let other = parse_youtube_live("@x", true, b"id1\tFalse\tNA\tNA\tTitle", b"").unwrap();
+        assert_eq!(other.url, "https://www.youtube.com/watch?v=id1");
+        assert_eq!(other.live, Some(false));
+        assert_eq!(other.author, None);
+        assert!(err(parse_youtube_live("@x", true, b"", b"")).contains("no video"));
+    }
+
+    #[test]
+    fn youtube_offline() {
+        for msg in [
+            "ERROR: [youtube:tab] @x: The channel is not currently live",
+            "ERROR: [youtube] id: This live event will begin in 3 hours.",
+            "ERROR: [youtube] id: Premieres in 2 days",
+        ] {
+            assert_eq!(err(parse_youtube_live("@x", false, b"", msg.as_bytes())), "offline: @x is offline");
+        }
+        assert!(!err(parse_youtube_live("@x", false, b"", b"ERROR: Sign in")).starts_with(OFFLINE_PREFIX));
+    }
 }

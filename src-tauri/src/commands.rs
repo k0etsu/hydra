@@ -319,11 +319,15 @@ const OPENABLE: [&str; 9] = [
     "https://youtu.be/",
 ];
 
+fn openable(url: &str) -> bool {
+    OPENABLE.iter().any(|site| url.starts_with(site))
+}
+
 /// Opens a page in the default browser. Only the sites above: the page
 /// can't use this to launch arbitrary URLs or programs.
 pub fn open_url(_state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
     let a: OpenUrlArgs = arg(&args)?;
-    if !OPENABLE.iter().any(|site| a.url.starts_with(site)) {
+    if !openable(&a.url) {
         return Err(format!("refusing to open {}", a.url));
     }
     use windows::core::{w, HSTRING};
@@ -698,4 +702,47 @@ pub fn toggle_pause(state: &AppState, _bridge: &Bridge, args: Value) -> Result<V
         .ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
     tile.player.cycle_pause();
     Ok(Value::Null)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_from_older_versions_get_defaults() {
+        let s: Settings = serde_json::from_str(r#"{"defaultVolume": 40, "gone": 1}"#).unwrap();
+        assert_eq!(s.default_volume, 40);
+        assert!(s.check_updates);
+        assert!(!s.debug_info);
+        let empty: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(empty.default_volume, 100);
+    }
+
+    #[test]
+    fn settings_round_trip_in_camel_case() {
+        let json = serde_json::to_value(Settings { skipped_version: Some("1.0.0".into()), ..Settings::default() }).unwrap();
+        assert_eq!(json["skippedVersion"], "1.0.0");
+        assert_eq!(json["defaultVolume"], 100);
+    }
+
+    #[test]
+    fn only_known_sites_open_in_the_browser() {
+        for url in [
+            "https://github.com/k0etsu/hydra/releases",
+            "https://www.twitch.tv/ludwig",
+            "https://youtu.be/abc",
+        ] {
+            assert!(openable(url), "{url}");
+        }
+        for url in [
+            "https://example.com/",
+            "http://www.twitch.tv/x",
+            "https://www.twitch.tv.example.com/",
+            "https://github.com/other/repo",
+            "file:///C:/Windows/System32/calc.exe",
+            "calc.exe",
+        ] {
+            assert!(!openable(url), "{url}");
+        }
+    }
 }

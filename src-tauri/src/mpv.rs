@@ -757,3 +757,19 @@ impl Drop for MpvInstance {
         self.quit();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn position_events_are_limited_but_jumps_get_through() {
+        let mut t = PositionThrottle::default();
+        assert!(t.should_send(10.0));
+        assert!(!t.should_send(10.04));
+        assert!(t.should_send(40.0), "a skip forward");
+        assert!(t.should_send(5.0), "a skip back");
+        std::thread::sleep(std::time::Duration::from_millis(520));
+        assert!(t.should_send(5.5));
+    }
+}

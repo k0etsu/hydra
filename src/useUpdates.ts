@@ -8,7 +8,7 @@ const RELEASES_PAGE = "https://github.com/k0etsu/hydra/releases/latest";
 const CHECK_EVERY_MS = 24 * 60 * 60 * 1000;
 
 /** Whether version a ("0.3.0") is newer than b. */
-function isNewer(a: string, b: string): boolean {
+export function isNewer(a: string, b: string): boolean {
   const pa = a.split(".").map((n) => parseInt(n, 10) || 0);
   const pb = b.split(".").map((n) => parseInt(n, 10) || 0);
   for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
