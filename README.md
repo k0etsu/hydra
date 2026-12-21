@@ -277,7 +277,7 @@ release/hydra/
 
 Pushing a tag like `v1.0.0` runs the [Release workflow](.github/workflows/release.yml), which
 does the same on GitHub Actions and publishes `hydra-<tag>-windows-x64.zip` as a GitHub
-release. Update the version in `package.json` and `host/Cargo.toml` first. Running the
+release (a pre-release for tags like `v1.0.0-rc.1`, which the update notice ignores). Update the version in `package.json` and `host/Cargo.toml` first. Running the
 workflow by hand (Actions → Release → Run workflow) builds the zip as a workflow artifact
 without publishing anything.
 

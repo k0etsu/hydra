@@ -54,8 +54,10 @@ jobs:
           name: ${{ steps.zip.outputs.name }}
           path: ${{ steps.zip.outputs.name }}
 
+      # v1.0.0-rc.1 and the like become pre-releases, which Hydra's update
+      # check leaves out.
       - name: Publish release
         if: github.ref_type == 'tag'
-        run: gh release create "${{ github.ref_name }}" "${{ steps.zip.outputs.name }}" --title "Hydra ${{ github.ref_name }}" --generate-notes
+        run: gh release create "${{ github.ref_name }}" "${{ steps.zip.outputs.name }}" --title "Hydra ${{ github.ref_name }}" --generate-notes --prerelease=${{ contains(github.ref_name, '-') }}
         env:
           GH_TOKEN: ${{ github.token }}

@@ -21,6 +21,9 @@ it("compares versions by number", () => {
   expect(isNewer("1.0.0", "0.5.0")).toBe(true);
   expect(isNewer("0.5.0", "0.5.0")).toBe(false);
   expect(isNewer("0.4.9", "0.5.0")).toBe(false);
+  expect(isNewer("1.0.0", "1.0.0-rc.1")).toBe(true);
+  expect(isNewer("1.0.0-rc.1", "1.0.0")).toBe(false);
+  expect(isNewer("0.6.0", "1.0.0-rc.1")).toBe(false);
 });
 
 it("saves a tile's channel as the favorite, never the one video", () => {

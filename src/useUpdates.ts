@@ -8,14 +8,17 @@ const RELEASES_API = "https://api.github.com/repos/k0etsu/hydra/releases/latest"
 const RELEASES_PAGE = "https://github.com/k0etsu/hydra/releases/latest";
 const CHECK_EVERY_MS = 24 * 60 * 60 * 1000;
 
-/** Whether version a ("0.3.0") is newer than b. */
+/** Whether version a ("0.3.0") is newer than b. A release is newer than its
+ * own candidates ("1.0.0-rc.1"). */
 export function isNewer(a: string, b: string): boolean {
-  const pa = a.split(".").map((n) => parseInt(n, 10) || 0);
-  const pb = b.split(".").map((n) => parseInt(n, 10) || 0);
+  const [coreA, candidateA] = a.split("-");
+  const [coreB, candidateB] = b.split("-");
+  const pa = coreA.split(".").map((n) => parseInt(n, 10) || 0);
+  const pb = coreB.split(".").map((n) => parseInt(n, 10) || 0);
   for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
     if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) > (pb[i] ?? 0);
   }
-  return false;
+  return !candidateA && !!candidateB;
 }
 
 /** Looks for a newer Hydra release: every time Hydra starts and once a day
