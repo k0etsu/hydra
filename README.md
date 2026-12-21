@@ -77,9 +77,9 @@ Hover a tile to see its channel name, stream title and controls. From left to ri
 
 **Scrolling** the mouse wheel over a tile also changes its volume, 2% per notch.
 
-**Right-click** a tile for a menu with all of this and more: fullscreen, the compressor, opening
-the stream in your browser (for its chat, say), copying its link, and opening the live stream of
-a video's channel.
+**Right-click** a tile for a menu with all of this and more: fullscreen, the compressor, its video
+quality, opening the stream in your browser (for its chat, say), copying its link, and opening the
+live stream of a video's channel. A quality you choose is remembered for that channel.
 
 Leave the mouse still over a playing tile for 3 seconds and the pointer and the hover bar fade
 away, like in a video player; move it to bring them back. Resting on the hover bar keeps it up.
@@ -144,6 +144,8 @@ The **gear** at the top right opens Settings:
 
 - **Default volume**: the volume for every channel you haven't set one for, including ones
   already open. Channels you've adjusted keep their own volume.
+- **Video quality**: the highest quality to play, 1080p unless you change it, for every channel
+  you haven't chosen one for.
 - **Updates**: Hydra looks for a new release every time it starts, and once a day while it
   stays open (one request to GitHub, in the background). When there is one, a dot appears on the gear, and Settings offers **Get update**
   (opens the release page in your browser) or **Skip** for that version. Hydra never downloads
@@ -178,7 +180,7 @@ day, so restarting Hydra usually fixes this. If it doesn't, make sure Hydra's fo
 `Program Files` or anywhere else Windows won't let it write to.
 
 **Video is choppy, or Hydra uses a lot of CPU.** Open Settings (the gear at the top right) and
-tick **Show debug info**. Hovering a tile then shows how it's being played:
+tick **Show debug info**. Hovering a tile then shows how it's being played, and the height of its picture:
 
 - **GPU · nvdec** or **GPU · d3d11va-copy**: everything runs on your graphics card. This is
   what you want. NVIDIA cards use `nvdec` while video memory allows; everything else uses
@@ -186,6 +188,8 @@ tick **Show debug info**. Hovering a tile then shows how it's being played:
 - **software decode**: your graphics card couldn't decode this stream, so the CPU does it.
 - **software render**: Hydra couldn't use the graphics card to draw video, so it draws on the
   CPU, which gets slow with many or large tiles. Updating your graphics driver may help.
+
+A lower **video quality** in Settings helps in every case, and hardly shows on small tiles.
 
 Hydra has been tested on NVIDIA and AMD. If it misbehaves on your hardware, a
 [bug report](https://github.com/k0etsu/hydra/issues) with what debug info says is very welcome.
@@ -199,8 +203,9 @@ Hydra has been tested on NVIDIA and AMD. If it misbehaves on your hardware, a
 | Open streams and their order | `%APPDATA%\hydra\layout.json` |
 | Favorites | `%APPDATA%\hydra\favorites.json` |
 | Per-channel volume | `%APPDATA%\hydra\volumes.json` |
+| Per-channel quality | `%APPDATA%\hydra\qualities.json` |
 | Per-channel compressor setting | `%APPDATA%\hydra\compressor.json` |
-| Settings (default volume, updates, debug info) | `%APPDATA%\hydra\settings.json` |
+| Settings (default volume and quality, updates, debug info) | `%APPDATA%\hydra\settings.json` |
 | Window size and position | `%APPDATA%\hydra\window.json` |
 | Log, and the one before it once it gets big | `%APPDATA%\hydra\hydra.log`, `hydra.old.log` |
 | Browser data for Hydra's window | `%TEMP%\hydra-webview2` |
@@ -346,6 +351,10 @@ this OpenGL context. The software renderer uses `d3d11va-copy`.
   keeps them on one timeline, so they stay in sync. Video links go to mpv as they are, and
   its built-in ytdl hook resolves them with the same yt-dlp.
 
+The quality is a cap on the picture's height (`quality.rs`). streamlink lists Twitch's qualities
+with a link each. For a YouTube channel, yt-dlp's list gives the bitrate that makes mpv pick the
+right one from the manifest; for a video link, the cap goes into the format mpv asks yt-dlp for.
+
 Release builds put their `tools/` folder first on Hydra's own `PATH`, so the bundled
 streamlink, yt-dlp and Deno are what run; copies installed on the PC are the fallback.
 
@@ -361,6 +370,7 @@ streamlink, yt-dlp and Deno are what run; copies installed on the PC are the fal
 | `src-tauri/src/mpv.rs` | Software renderer |
 | `src-tauri/src/streamlink.rs` | Channel → stream resolution (streamlink, yt-dlp), live checks |
 | `src-tauri/src/failure.rs`, `src/failure.ts` | Explaining why a stream won't load |
+| `src-tauri/src/quality.rs`, `src/quality.ts` | Choosing a video quality |
 | `src-tauri/src/log.rs`, `src/log.ts` | The log file |
 | `src/useTiles.ts` | Tile state, playback lifecycle, reconnects, volume and compressor, GPU tile positions |
 | `src/links.ts` | Web links for tiles |

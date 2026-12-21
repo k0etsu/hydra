@@ -791,6 +791,8 @@ fn lookup_command(cmd: &str) -> Option<CommandFn> {
         "reset_streams" => commands::reset_streams,
         "load_volumes" => commands::load_volumes,
         "save_volumes" => commands::save_volumes,
+        "load_qualities" => commands::load_qualities,
+        "save_qualities" => commands::save_qualities,
         "load_compressed" => commands::load_compressed,
         "save_compressed" => commands::save_compressed,
         "set_compressor" => commands::set_compressor,

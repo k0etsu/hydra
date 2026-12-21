@@ -68,7 +68,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::bridge::Bridge;
 use crate::host;
 use crate::mpv::{
-    buffer_options, hwdec_option, property_string, ytdl_metadata, MpvEventMsg, MpvFree, MpvGetPropertyString, MpvObserveProperty,
+    buffer_options, hwdec_option, property_string, ytdl_metadata, ytdl_qualities, MpvEventMsg, MpvFree, MpvGetPropertyString, MpvObserveProperty,
     LoadErrors, MpvRequestLogMessages, PositionThrottle, MPV_EVENT_LOG_MESSAGE,
 };
 
@@ -846,6 +846,7 @@ impl Worker {
             (api.observe_property)(mpv, 3, cstr("pause").as_ptr(), MPV_FORMAT_FLAG);
             (api.observe_property)(mpv, 4, cstr("duration").as_ptr(), MPV_FORMAT_DOUBLE);
             (api.observe_property)(mpv, 5, cstr("time-pos").as_ptr(), MPV_FORMAT_DOUBLE);
+            (api.observe_property)(mpv, 6, cstr("height").as_ptr(), MPV_FORMAT_DOUBLE);
         }
         let mut position_throttle = PositionThrottle::default();
         let mut load_errors = LoadErrors::default();
@@ -899,6 +900,9 @@ impl Worker {
                                 }
                             }
                             self.bridge.send_event(self.events_channel, serde_json::to_value(meta).unwrap());
+                            if let Some(qualities) = ytdl_qualities(api.get_property_string, api.free, mpv) {
+                                self.bridge.send_event(self.events_channel, serde_json::to_value(qualities).unwrap());
+                            }
                         }
                     }
                     MPV_EVENT_END_FILE => {
@@ -922,6 +926,7 @@ impl Worker {
                             }
                             // Unavailable (no data) for live streams.
                             b"duration" => Some(MpvEventMsg::DurationChange { seconds: double.unwrap_or(0.0) }),
+                            b"height" => double.map(|lines| MpvEventMsg::Height { lines: lines as u32 }),
                             b"time-pos" => double
                                 .filter(|&s| position_throttle.should_send(s))
                                 .map(|seconds| MpvEventMsg::TimeUpdate { seconds }),

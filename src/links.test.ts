@@ -3,7 +3,7 @@ import { isVideoLink, pageUrl, pageUrlAtPosition, parseInput, volumeKey } from "
 import type { TileState } from "./types";
 
 const tile = (t: Partial<TileState>): TileState => ({
-  id: "x", platform: "twitch", channel: "ludwig", muted: true, volume: 100, compressor: false, status: "playing", ...t,
+  id: "x", platform: "twitch", channel: "ludwig", muted: true, volume: 100, quality: null, compressor: false, status: "playing", ...t,
 });
 
 describe("parseInput", () => {

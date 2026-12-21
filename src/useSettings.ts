@@ -7,6 +7,8 @@ import { invoke, serializedSave } from "./bridge";
 export interface Settings {
   /** Volume (0-150) for channels you haven't set one for. */
   defaultVolume: number;
+  /** Quality cap (quality.ts) for channels you haven't chosen one for. */
+  maxHeight: number;
   /** Renderer/decoder info on tiles. */
   debugInfo: boolean;
   /** Look for a newer release once a day (useUpdates.ts). */
@@ -22,6 +24,7 @@ export interface Settings {
 export function useSettings() {
   const settings = reactive<Settings>({
     defaultVolume: 100,
+    maxHeight: 1080,
     debugInfo: false,
     checkUpdates: true,
     skippedVersion: null,

@@ -7,6 +7,11 @@ export interface TileState {
   muted: boolean;
   // 0-150, remembered per channel (see useTiles.ts).
   volume: number;
+  // Quality cap chosen for this channel (quality.ts); null: the default.
+  quality: number | null;
+  // The heights the stream comes in, best first, and the one playing.
+  qualities?: number[];
+  height?: number;
   // Audio compressor on (C), remembered per channel.
   compressor: boolean;
   // Which renderer the host started for the tile: GPU, or software if that
@@ -52,6 +57,8 @@ export type MpvEventMsg =
   | { event: "DurationChange"; data: { seconds: number } }
   | { event: "PauseChange"; data: { paused: boolean } }
   | { event: "Ended" }
+  | { event: "Qualities"; data: { heights: number[] } }
+  | { event: "Height"; data: { lines: number } }
   | { event: "Decoder"; data: { hwdec: string } }
   | {
       event: "Metadata";
@@ -79,7 +86,7 @@ export function debugText(tile: TileState): string {
     tile.decoder === undefined
       ? tile.status === "playing" ? "decoder ?" : "not playing"
       : tile.decoder === "no" ? "software decode" : tile.decoder;
-  return `${renderer} · ${decoder}`;
+  return `${renderer} · ${decoder}${tile.height ? ` · ${tile.height}p` : ""}`;
 }
 
 /** Short display name: the channel's own name once known, otherwise what

@@ -5,6 +5,7 @@ mod gpu_video;
 mod host;
 mod log;
 mod mpv;
+mod quality;
 mod streamlink;
 
 use std::path::PathBuf;

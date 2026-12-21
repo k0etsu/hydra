@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 export interface MenuItem {
   label: string;
@@ -7,7 +7,11 @@ export interface MenuItem {
   keys?: string;
   // Starts a new group (a divider above it).
   divider?: boolean;
-  run: () => void;
+  // One of several choices: a tick if it's the current one.
+  chosen?: boolean;
+  // Opens these in the menu's place instead of doing something.
+  choices?: MenuItem[];
+  run?: () => void;
 }
 
 // A tile's right-click menu, at the pointer. The invisible layer behind it
@@ -18,14 +22,24 @@ const emit = defineEmits<{ close: [] }>();
 
 const menuRef = ref<HTMLElement | null>(null);
 const pos = ref({ x: props.x, y: props.y });
+const openLabel = ref<string | null>(null);
+const shown = computed<MenuItem[]>(() => {
+  const open = props.items.find((i) => i.choices && i.label === openLabel.value);
+  return open?.choices ?? props.items;
+});
 
-onMounted(async () => {
+async function fit() {
   await nextTick();
   const { width, height } = menuRef.value!.getBoundingClientRect();
   pos.value = {
     x: Math.max(4, Math.min(props.x, window.innerWidth - width - 4)),
     y: Math.max(4, Math.min(props.y, window.innerHeight - height - 4)),
   };
+}
+watch(openLabel, fit);
+
+onMounted(() => {
+  void fit();
   window.addEventListener("blur", close);
   window.addEventListener("resize", close);
 });
@@ -45,19 +59,23 @@ function layerDown(e: PointerEvent) {
 }
 
 function choose(item: MenuItem) {
+  if (item.choices) {
+    openLabel.value = item.label;
+    return;
+  }
   close();
-  item.run();
+  item.run?.();
 }
 </script>
 
 <template>
   <div class="layer" @pointerdown="layerDown" @click="close" @wheel.passive="close"></div>
   <div ref="menuRef" class="menu" role="menu" :style="{ left: `${pos.x}px`, top: `${pos.y}px` }">
-    <template v-for="item in items" :key="item.label">
+    <template v-for="item in shown" :key="item.label">
       <div v-if="item.divider" class="divider"></div>
       <button role="menuitem" @click="choose(item)">
-        <span>{{ item.label }}</span>
-        <span v-if="item.keys" class="keys">{{ item.keys }}</span>
+        <span><span v-if="item.chosen !== undefined" class="tick">{{ item.chosen ? "✓" : "" }}</span>{{ item.label }}</span>
+        <span v-if="item.keys || item.choices" class="keys">{{ item.keys ?? "›" }}</span>
       </button>
     </template>
   </div>
@@ -112,6 +130,11 @@ button:focus-visible {
 
 .keys {
   color: #8a8a8a;
+}
+
+.tick {
+  display: inline-block;
+  width: 1.4em;
 }
 
 .divider {

@@ -3,6 +3,7 @@ import { parseFailure } from "./failure";
 import { reactive, ref, shallowReactive } from "vue";
 import { invoke, Channel, onWindowChange, serializedSave } from "./bridge";
 import { isVideoLink, volumeKey } from "./links";
+import { pickHeight } from "./quality";
 import { tileLabel, type MpvEventMsg, type Platform, type TileState } from "./types";
 
 // Frame payload shape over the bridge (see mpv.rs's encode_frame): unlike
@@ -33,9 +34,9 @@ const PLAYER_START_VOLUME = 100;
 // Matches volume-max in the players' mpv options.
 const MAX_VOLUME = 150;
 
-/** defaultVolume: for channels without a volume of their own (Settings).
+/** defaultVolume, maxHeight: for channels without their own (Settings).
  * settingsLoaded: resolves once that's known; tiles wait for it. */
-export function useTiles(options: { defaultVolume: () => number; settingsLoaded: Promise<unknown> }) {
+export function useTiles(options: { defaultVolume: () => number; maxHeight: () => number; settingsLoaded: Promise<unknown> }) {
   const tiles = reactive<TileState[]>([]);
   // Non-reactive: holds live Channel objects + per-tile frame callback, keyed by tile id.
   const channels = shallowReactive(new Map<string, TileChannels>());
@@ -191,12 +192,54 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
     invoke("save_compressed", { channels: [...(await loadCompressed())] })
   );
 
+  let qualities: Promise<Map<string, number>> | null = null;
+  function loadQualities(): Promise<Map<string, number>> {
+    qualities ??= invoke<Record<string, number>>("load_qualities")
+      .then((q) => new Map(Object.entries(q ?? {})))
+      .catch((e) => {
+        logError("load_qualities failed", e);
+        return new Map<string, number>();
+      });
+    return qualities;
+  }
+  const persistQualities = serializedSave(async () =>
+    invoke("save_qualities", { qualities: Object.fromEntries(await loadQualities()) })
+  );
+
   async function newTile(id: string, platform: Platform, channel: string): Promise<TileState> {
     await options.settingsLoaded;
     const key = volumeKey(platform, channel);
     const volume = (await loadVolumes()).get(key) ?? options.defaultVolume();
+    const quality = (await loadQualities()).get(key) ?? null;
     const compressor = (await loadCompressed()).has(key);
-    return { id, platform, channel, muted: true, volume, compressor, status: "loading" };
+    return { id, platform, channel, muted: true, volume, quality, compressor, status: "loading" };
+  }
+
+  /** Loads a tile again, right where it is, if a new cap changes what it
+   * plays. */
+  function requality(tile: TileState, before: number, after: number) {
+    const heights = tile.qualities ?? [];
+    const loaded = tile.status === "playing" || tile.status === "loading";
+    if (loaded && pickHeight(heights, before) !== pickHeight(heights, after)) void reload(tile.id, false);
+  }
+
+  /** Quality in the tile's menu; null follows the default again. */
+  async function setQuality(id: string, quality: number | null) {
+    const tile = findTile(id);
+    if (!tile) return;
+    const before = tile.quality ?? options.maxHeight();
+    tile.quality = quality;
+    requality(tile, before, quality ?? options.maxHeight());
+    const saved = await loadQualities();
+    const key = volumeKey(tile.platform, tile.channel);
+    if (quality === null) saved.delete(key);
+    else saved.set(key, quality);
+    void persistQualities();
+  }
+
+  /** The default quality changed: tiles that follow it change right away. */
+  function applyDefaultQuality(before: number, after: number) {
+    for (const tile of tiles) if (tile.quality === null) requality(tile, before, after);
   }
 
   async function toggleCompressor(id: string) {
@@ -288,6 +331,8 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
         events,
         // Videos wait for you to start them; live streams just play.
         paused: isVideoLink(tile),
+        start: 0,
+        maxHeight: tile.quality ?? options.maxHeight(),
       });
       startLoadingTimeout(tileId);
     } catch (e) {
@@ -350,6 +395,10 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
     } else if (msg.event === "PauseChange") {
       tile.paused = msg.data.paused;
       if (lastMoved.has(id)) lastMoved.set(id, Date.now()); // not a stall
+    } else if (msg.event === "Qualities") {
+      tile.qualities = msg.data.heights;
+    } else if (msg.event === "Height") {
+      tile.height = msg.data.lines;
     } else if (msg.event === "Decoder") {
       tile.decoder = msg.data.hwdec;
     } else if (msg.event === "Ended") {
@@ -431,7 +480,12 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
       // As in startPlayback: this only confirms the reload command was
       // issued, not that mpv is actually playing — FileLoaded (or the
       // watchdog below) decides that.
-      await invoke("reload_stream", { tileId: id, paused, start });
+      await invoke("reload_stream", {
+        tileId: id,
+        paused,
+        start,
+        maxHeight: tile.quality ?? options.maxHeight(),
+      });
       const t = findTile(id);
       if (t && t.status === "offline") {
         t.status = "loading";
@@ -638,6 +692,8 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
     seekTo,
     setVolume,
     applyDefaultVolume,
+    setQuality,
+    applyDefaultQuality,
     toggleCompressor,
     resizeTile,
     frameConsumed,

@@ -66,14 +66,6 @@ impl Player {
         }
     }
 
-    /// Buffer sizes for the next file. A YouTube link's player finds out by
-    /// itself if it's live after all.
-    fn set_buffers(&self, live: bool) {
-        for (name, value) in crate::mpv::buffer_options(live) {
-            self.set_property_string(name, value);
-        }
-    }
-
     /// Where the next file starts, in seconds. Set before every load, as mpv
     /// keeps it.
     fn set_start(&self, seconds: f64) {
@@ -84,6 +76,20 @@ impl Player {
     /// the next.
     fn set_paused(&self, paused: bool) {
         self.set_property_string("pause", if paused { "yes" } else { "no" });
+    }
+
+    /// Loads a stream with everything about it that mpv would otherwise carry
+    /// over from the one before.
+    fn load(&self, resolved: &streamlink::Resolved, how: &LoadArgs) -> Result<(), String> {
+        // A YouTube link's player finds out by itself if it's live after all.
+        for (name, value) in crate::mpv::buffer_options(resolved.live == Some(true)) {
+            self.set_property_string(name, value);
+        }
+        self.set_property_string("ytdl-format", &crate::quality::ytdl_format(how.max_height));
+        self.set_property_string("hls-bitrate", &resolved.bitrate.map_or("max".into(), |b| b.to_string()));
+        self.set_start(how.start);
+        self.set_paused(how.paused);
+        self.load_url(&resolved.url)
     }
 
     fn cycle_pause(&self) {
@@ -111,14 +117,18 @@ struct Tile {
 
 /// Pushes streamlink's channel name/title (Twitch) to the tile, if any.
 /// resolve_stream, with errors the way the page wants them (failure.rs).
-fn resolve(platform: &str, channel: &str) -> Result<streamlink::Resolved, String> {
-    streamlink::resolve_stream(platform, channel).map_err(|e| {
+fn resolve(platform: &str, channel: &str, max_height: u32) -> Result<streamlink::Resolved, String> {
+    streamlink::resolve_stream(platform, channel, max_height).map_err(|e| {
         crate::log!("[tile] {platform} {channel}: {e}");
         crate::failure::describe(&e)
     })
 }
 
 fn send_metadata(bridge: &Bridge, events: u32, resolved: &streamlink::Resolved) {
+    if !resolved.qualities.is_empty() {
+        let msg = MpvEventMsg::Qualities { heights: resolved.qualities.clone() };
+        bridge.send_event(events, serde_json::to_value(msg).unwrap());
+    }
     if resolved.author.is_some() || resolved.title.is_some() || resolved.live.is_some() {
         let msg = MpvEventMsg::Metadata {
             author: resolved.author.clone(),
@@ -276,6 +286,8 @@ pub fn load_favorites(_state: &AppState, _bridge: &Bridge, _args: Value) -> Resu
 struct Settings {
     /// Volume (0-150) for channels without one of their own in volumes.json.
     default_volume: u8,
+    /// Quality cap (quality.rs) for channels without one of their own.
+    max_height: u32,
     /// Renderer/decoder info on tiles.
     debug_info: bool,
     /// Look for a newer release once a day (see useUpdates.ts).
@@ -293,6 +305,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             default_volume: 100,
+            max_height: 1080,
             debug_info: false,
             check_updates: true,
             skipped_version: None,
@@ -397,6 +410,29 @@ pub fn load_volumes(_state: &AppState, _bridge: &Bridge, _args: Value) -> Result
     serde_json::to_value(volumes).map_err(|e| e.to_string())
 }
 
+/// Quality caps of single channels (quality.rs), same keys as Volumes.
+type Qualities = std::collections::BTreeMap<String, u32>;
+
+#[derive(Deserialize)]
+struct SaveQualitiesArgs {
+    qualities: Qualities,
+}
+
+pub fn save_qualities(_state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
+    let a: SaveQualitiesArgs = arg(&args)?;
+    let json = serde_json::to_string_pretty(&a.qualities).map_err(|e| e.to_string())?;
+    write_data_file(&data_dir()?.join("qualities.json"), &json)?;
+    Ok(Value::Null)
+}
+
+pub fn load_qualities(_state: &AppState, _bridge: &Bridge, _args: Value) -> Result<Value, String> {
+    let qualities: Qualities = std::fs::read_to_string(data_dir()?.join("qualities.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    serde_json::to_value(qualities).map_err(|e| e.to_string())
+}
+
 /// Channels with the compressor on (see set_compressor), same keys as Volumes.
 type Compressed = std::collections::BTreeSet<String>;
 
@@ -467,8 +503,20 @@ struct AddStreamArgs {
     channel: String,
     frames: u32,
     events: u32,
-    /// Load without starting playback (videos, see useTiles.ts).
+    #[serde(flatten)]
+    load: LoadArgs,
+}
+
+/// How to load a stream (loadArgs in useTiles.ts).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LoadArgs {
+    /// Without starting playback.
     paused: bool,
+    /// Where a video continues, in seconds.
+    start: f64,
+    /// The quality cap (quality.rs).
+    max_height: u32,
 }
 
 /// Tries the GPU renderer first and falls back to SW if it can't start.
@@ -494,9 +542,6 @@ pub fn add_stream(state: &AppState, bridge: &Bridge, args: Value) -> Result<Valu
         Player::Gpu(_) => "gpu",
         Player::Sw(_) => "sw",
     };
-    // Told right away, not with the reply: that only comes if the channel is
-    // live, and a tile has to draw once an offline channel comes online too.
-    bridge.send_event(a.events, serde_json::to_value(MpvEventMsg::Renderer { renderer }).unwrap());
     crate::log!("[tile] {} {} on {renderer}", a.platform, a.channel);
     // New tiles always start muted (see useTiles.ts).
     player.set_property_string("mute", "yes");
@@ -509,14 +554,16 @@ pub fn add_stream(state: &AppState, bridge: &Bridge, args: Value) -> Result<Valu
         Tile { player, platform: a.platform.clone(), channel: a.channel.clone(), events: a.events },
     );
 
-    let resolved = resolve(&a.platform, &a.channel)?;
+    // Told right away, not with the reply: that only comes if the channel is
+    // live, and a tile has to draw once an offline channel comes online too.
+    // After registering it, as the page answers with where to draw.
+    bridge.send_event(a.events, serde_json::to_value(MpvEventMsg::Renderer { renderer }).unwrap());
+
+    let resolved = resolve(&a.platform, &a.channel, a.load.max_height)?;
     let guard = state.tiles.lock().unwrap();
     // Removed while streamlink was resolving — nothing left to load into.
     if let Some(tile) = guard.get(&a.tile_id) {
-        tile.player.set_buffers(resolved.live == Some(true));
-        tile.player.set_start(0.0);
-        tile.player.set_paused(a.paused);
-        tile.player.load_url(&resolved.url)?;
+        tile.player.load(&resolved, &a.load)?;
         send_metadata(bridge, a.events, &resolved);
     }
     Ok(Value::Null)
@@ -539,9 +586,8 @@ struct PausedArgs {
 #[serde(rename_all = "camelCase")]
 struct ReloadArgs {
     tile_id: String,
-    paused: bool,
-    /// Where a video continues, in seconds.
-    start: f64,
+    #[serde(flatten)]
+    load: LoadArgs,
 }
 
 pub fn remove_stream(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
@@ -568,15 +614,12 @@ pub fn reload_stream(state: &AppState, bridge: &Bridge, args: Value) -> Result<V
             .ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
         (tile.platform.clone(), tile.channel.clone())
     };
-    let resolved = resolve(&platform, &channel)?;
+    let resolved = resolve(&platform, &channel, a.load.max_height)?;
     let guard = state.tiles.lock().unwrap();
     let tile = guard
         .get(&a.tile_id)
         .ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
-    tile.player.set_buffers(resolved.live == Some(true));
-    tile.player.set_start(a.start);
-    tile.player.set_paused(a.paused);
-    tile.player.load_url(&resolved.url)?;
+    tile.player.load(&resolved, &a.load)?;
     // Picks up a title change since the tile was added.
     send_metadata(bridge, tile.events, &resolved);
     Ok(Value::Null)
@@ -763,6 +806,7 @@ mod tests {
         assert_eq!(s.default_volume, 40);
         assert!(s.check_updates);
         assert!(!s.debug_info);
+        assert_eq!(s.max_height, 1080);
         let empty: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(empty.default_volume, 100);
     }

@@ -4,7 +4,7 @@ import { debugText, formatTime, isVod, tileLabel, type TileState } from "./types
 import { isNewer } from "./useUpdates";
 
 const tile = (t: Partial<TileState>): TileState => ({
-  id: "x", platform: "twitch", channel: "ludwig", muted: true, volume: 100, compressor: false, status: "playing", ...t,
+  id: "x", platform: "twitch", channel: "ludwig", muted: true, volume: 100, quality: null, compressor: false, status: "playing", ...t,
 });
 
 it("formats times", () => {

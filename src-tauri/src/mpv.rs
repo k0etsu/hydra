@@ -310,9 +310,13 @@ pub enum MpvEventMsg {
     /// The decoder mpv is using: a hwdec name like "nvdec" or
     /// "d3d11va-copy", or "no" for software decoding.
     Decoder { hwdec: String },
+    /// The height of the picture being played, in lines (0: none yet).
+    Height { lines: u32 },
     /// Played to the end. With keep-open, mpv just holds the last frame
     /// when a live stream finishes (no END_FILE), so this is the only sign.
     Ended,
+    /// The heights the stream comes in, best first.
+    Qualities { heights: Vec<u32> },
     /// Channel name and stream title, from streamlink (Twitch, see
     /// commands.rs) or mpv's ytdl hook (YouTube, see ytdl_metadata).
     /// channel_url: YouTube only — lets a tile opened from a video link be
@@ -332,6 +336,16 @@ fn get_property(get: MpvGetPropertyString, free: MpvFree, mpv: *mut c_void, name
     let value = unsafe { std::ffi::CStr::from_ptr(ptr) }.to_string_lossy().into_owned();
     unsafe { free(ptr as *mut c_void) };
     Some(value).filter(|v| !v.is_empty())
+}
+
+/// The qualities of a video mpv's ytdl hook resolved, from the yt-dlp output
+/// it keeps. Read right after FILE_LOADED.
+pub fn ytdl_qualities(get: MpvGetPropertyString, free: MpvFree, mpv: *mut c_void) -> Option<MpvEventMsg> {
+    let json = get_property(get, free, mpv, "user-data/mpv/ytdl/json-subprocess-result/stdout")?;
+    // As a property, that output is itself a JSON string.
+    let json: String = serde_json::from_str(&json).ok()?;
+    let heights = crate::quality::from_ytdl(&serde_json::from_str(&json).ok()?);
+    (!heights.is_empty()).then_some(MpvEventMsg::Qualities { heights })
 }
 
 /// Read right after FILE_LOADED. Only files mpv's ytdl hook resolved
@@ -491,6 +505,7 @@ impl MpvInstance {
                 (api.observe_property)(mpv, 3, cstr("pause").as_ptr(), MPV_FORMAT_FLAG);
                 (api.observe_property)(mpv, 4, cstr("eof-reached").as_ptr(), MPV_FORMAT_FLAG);
                 (api.observe_property)(mpv, 5, cstr("hwdec-current").as_ptr(), MPV_FORMAT_STRING);
+                (api.observe_property)(mpv, 6, cstr("height").as_ptr(), MPV_FORMAT_DOUBLE);
             }
 
             let api_type = cstr("sw");
@@ -553,6 +568,9 @@ impl MpvInstance {
                                     }
                                 }
                                 bridge_for_thread.send_event(events_channel, serde_json::to_value(meta).unwrap());
+                                if let Some(qualities) = ytdl_qualities(api.get_property_string, api.free, mpv) {
+                                    bridge_for_thread.send_event(events_channel, serde_json::to_value(qualities).unwrap());
+                                }
                             }
                         }
                         MPV_EVENT_END_FILE => {
@@ -614,6 +632,13 @@ impl MpvInstance {
                                         events_channel,
                                         serde_json::to_value(MpvEventMsg::DurationChange { seconds: v })
                                             .unwrap(),
+                                    );
+                                }
+                                ("height", MPV_FORMAT_DOUBLE) => {
+                                    let lines = unsafe { *(prop.data as *const c_double) } as u32;
+                                    bridge_for_thread.send_event(
+                                        events_channel,
+                                        serde_json::to_value(MpvEventMsg::Height { lines }).unwrap(),
                                     );
                                 }
                                 ("hwdec-current", MPV_FORMAT_STRING) => {

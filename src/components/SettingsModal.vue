@@ -44,6 +44,24 @@ const MAX_VOLUME = 150;
       </div>
     </div>
 
+    <h3>Picture</h3>
+    <div class="card">
+      <div class="row">
+        <div class="text">
+          <label for="max-height">Video quality</label>
+          <p>At most this, for channels you haven't chosen one for. Right-click a tile to choose.</p>
+        </div>
+        <select
+          id="max-height"
+          :value="settings.maxHeight"
+          @change="emit('change', { maxHeight: Number(($event.target as HTMLSelectElement).value) })"
+        >
+          <option :value="0">Best available</option>
+          <option v-for="h in [2160, 1440, 1080, 720, 480, 360]" :key="h" :value="h">{{ h }}p</option>
+        </select>
+      </div>
+    </div>
+
     <h3>Updates</h3>
     <div class="card">
       <div v-if="updates.available.value" class="row highlight">
@@ -199,6 +217,17 @@ kbd {
   flex: none;
   display: flex;
   gap: 8px;
+}
+
+select {
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid #444;
+  border-radius: 5px;
+  background: #2e2e2e;
+  color: #eee;
+  font: inherit;
+  font-size: 13px;
 }
 
 .button {

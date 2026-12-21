@@ -11,6 +11,7 @@ import SettingsModal from "./components/SettingsModal.vue";
 import ShortcutsModal from "./components/ShortcutsModal.vue";
 import ContextMenu, { type MenuItem } from "./components/ContextMenu.vue";
 import { pageUrl, pageUrlAtPosition } from "./links";
+import { pickHeight, qualityChoices } from "./quality";
 import { useUpdates } from "./useUpdates";
 import { favoriteFor, favoriteKey, useFavorites } from "./useFavorites";
 import type { Favorite, TileState } from "./types";
@@ -34,6 +35,8 @@ const {
   seekTo,
   setVolume,
   applyDefaultVolume,
+  setQuality,
+  applyDefaultQuality,
   toggleCompressor,
   resizeTile,
   frameConsumed,
@@ -43,7 +46,11 @@ const {
   syncBounds,
   syncAllBounds,
   restore,
-} = useTiles({ defaultVolume: () => settings.defaultVolume, settingsLoaded });
+} = useTiles({
+  defaultVolume: () => settings.defaultVolume,
+  maxHeight: () => settings.maxHeight,
+  settingsLoaded,
+});
 
 const favs = useFavorites();
 const favoritesOpen = ref(false);
@@ -60,7 +67,9 @@ function showShortcuts() {
 }
 
 function changeSettings(changes: Partial<Settings>) {
+  const before = settings.maxHeight;
   updateSettings(changes);
+  if (changes.maxHeight !== undefined) applyDefaultQuality(before, changes.maxHeight);
   if (changes.defaultVolume !== undefined) void applyDefaultVolume(changes.defaultVolume);
 }
 const LIVE_RECHECK_MS = 120_000;
@@ -210,6 +219,19 @@ const menuItems = computed<MenuItem[]>(() => {
           },
         }
   );
+
+  if (tile.qualities && tile.qualities.length > 1) {
+    const playing = pickHeight(tile.qualities, tile.quality ?? settings.maxHeight);
+    items.push({
+      label: `Quality: ${playing}p`,
+      choices: qualityChoices(tile, settings.maxHeight).map(({ label, value, chosen }, i) => ({
+        label,
+        chosen,
+        divider: i === 2,
+        run: () => void setQuality(id, value),
+      })),
+    });
+  }
 
   const url = pageUrl(tile);
   items.push(
