@@ -1,58 +1,172 @@
 # Hydra
 
-Watch several live streams (Twitch, YouTube) at once in one window, laid out in an
-auto-sizing grid. Each stream is decoded by its own [mpv](https://mpv.io/) instance and
-composited straight into the UI on the GPU.
+Watch several live streams at once, Twitch and YouTube side by side, in one window. Each
+stream gets its own tile in a grid that sizes itself to fit; pick the one you want to hear,
+save your favorite channels, and Hydra remembers your layout for next time.
 
-Windows only. A personal project.
+Every stream is played by its own [mpv](https://mpv.io/) instance and drawn straight onto
+the screen by the GPU, so a wall of 1080p streams stays smooth.
 
-## Features
+**Windows 10/11, 64-bit.** · [Download the latest release](https://github.com/k0etsu/hydra/releases/latest)
 
-- Near-square auto grid; drag tiles to reorder.
-- Built-in title bar: the add bar doubles as the window's title bar (drag its empty space,
-  double-click to maximize), with the input centered and the window buttons on the right.
-  Snapping, edge resizing and Win+arrow keys work as usual.
-- Click a tile to focus it: it's the only one with audio, and muted tiles skip audio
-  decoding entirely.
-- Per-tile mute, reload and remove; each tile shows the channel name and current stream
-  title.
-- Per-tile volume, 0-150%: drag the slider in the tile's hover bar, or scroll over the
-  tile (2% per notch). The tick on the slider marks 100%; past it is a boost.
-  Remembered per channel, so re-adding a channel brings its volume back.
-- Per-tile audio compressor (`C`) for streams whose mix is too quiet: lifts the overall
-  level and tames peaks, with no added delay. Shown as COMP in the hover bar;
-  remembered per channel.
-  Media keys (play/pause/next) never control Hydra.
-- Favorites: ♡ on a tile saves its channel (a YouTube video link saves the channel
-  behind it). ☰ opens the favorites panel, which shows who's live (checked on open and
-  every 2 minutes while open); click one to open it, or focus it if it's already open.
-- Automatic reconnect with exponential backoff (3s → 30s) when a stream drops, fails to
-  start, or stalls for 10s.
-- The layout is saved and restored on the next launch.
+- [Download and run](#download-and-run)
+- [Using Hydra](#using-hydra)
+- [Troubleshooting](#troubleshooting)
+- [Building from source](#building-from-source)
+- [How it works](#how-it-works)
+- [License](#license)
 
-## Requirements
+## Download and run
 
-To run a release: Windows 10/11 (64-bit) with the
-[WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/), which current Windows
-already has. Everything else ships in the zip.
+1. Download `hydra-<version>-windows-x64.zip` from the
+   [latest release](https://github.com/k0etsu/hydra/releases/latest).
+2. Unzip it somewhere you can write to, like `Documents` or your desktop. Not `Program Files`:
+   Hydra keeps its YouTube support up to date by updating files in its own folder.
+3. Run `hydra.exe`.
 
-To build it:
+Nothing else needs to be installed. Everything Hydra uses (the mpv video player, streamlink
+for Twitch, yt-dlp and Deno for YouTube) is in the zip. The one exception is Microsoft's
+WebView2 runtime, which draws Hydra's window and is already part of Windows 11 and up-to-date
+Windows 10. If it's missing, Hydra tells you where to get it.
 
-- [Rust](https://rustup.rs/) and [Node.js](https://nodejs.org/) (v24 used in development).
-- `libmpv-2.dll`, which isn't in git (~120 MB). `npm run fetch-libmpv` downloads the pinned
-  build (see [libmpv.json](libmpv.json)), checks its SHA-256 and puts it at
-  `src-tauri/resources/libmpv-2.dll`.
-- The bundled programs, also not in git: `npm run fetch-tools` downloads the versions pinned in
-  [tools.json](tools.json) into `src-tauri/tools/`:
-  - [streamlink](https://streamlink.github.io/) resolves Twitch channels to playable stream URLs.
-  - [yt-dlp](https://github.com/yt-dlp/yt-dlp), for YouTube. YouTube links go to mpv as-is and
-    its built-in ytdl hook resolves them (streamlink's YouTube support is unreliable).
-  - [Deno](https://deno.com/), the JavaScript runtime yt-dlp needs for YouTube.
+Hydra isn't code-signed, so the first time you run it Windows may show **"Windows protected
+your PC"**. Click **More info → Run anyway**.
 
-  Hydra puts its `tools/` folder first on its own `PATH`, so these are what it runs; copies
-  installed on the PC are the fallback. It updates the bundled yt-dlp at most once a day.
+**Updating:** download the new zip and replace the old folder. Your channels and settings are
+stored separately (see [Where Hydra keeps its data](#where-hydra-keeps-its-data)), so they
+carry over.
 
-## Running
+**Uninstalling:** delete the folder, plus `%APPDATA%\hydra` and `%TEMP%\hydra-webview2` if you
+want your settings gone too.
+
+## Using Hydra
+
+### Adding streams
+
+Type into the box at the top of the window and press **Enter** (or click **+**). What you
+type decides what plays:
+
+| You type | Hydra plays |
+|---|---|
+| `name` | That Twitch channel |
+| `@handle` | Whatever that YouTube channel is streaming right now |
+| A Twitch link (`twitch.tv/name`) | That Twitch channel |
+| A YouTube channel link (`youtube.com/@handle`, `/channel/…`) | Same as `@handle` |
+| A YouTube video link (`watch?v=…`, `youtu.be/…`) | That video or past stream |
+
+Each stream becomes a tile, and the grid rearranges itself to fit. Drag a tile onto another
+to swap their places.
+
+A channel that isn't live shows as **offline**. Hydra checks again every minute and starts
+playing by itself as soon as the stream begins. When a live stream ends, its tile fades out
+and goes back to waiting the same way. If a stream drops or stalls, Hydra reconnects on its
+own.
+
+### Tiles
+
+Hover a tile to see its channel name, stream title and controls. From left to right:
+
+- **Volume slider**: click or drag it. It goes up to 150%; the tick marks 100%, and past it
+  is a boost for quiet streams.
+- **Mute**
+- **♡**: save the channel to your favorites.
+- **Reload**: restart the stream.
+- **✕**: remove the tile.
+
+**Scrolling** the mouse wheel over a tile also changes its volume, 2% per notch.
+
+### Sound
+
+**Click a tile** to select it. It gets an outline and becomes the only one you hear; the
+others are muted. Click another tile to switch.
+
+Each channel's **volume** and **compressor** setting is remembered, so they come back
+whenever you open that channel again.
+
+The **compressor** (press **C** on a selected tile) is for streams whose audio is too quiet
+overall: it lifts the quiet parts and keeps the loud parts in check, without delaying the
+sound. Tiles using it show **COMP** in their hover bar.
+
+Your keyboard's play/pause/next keys never control Hydra.
+
+### Keyboard shortcuts
+
+Shortcuts act on the selected tile, and do nothing while you're typing in the box at the top.
+
+| Key | Action |
+|---|---|
+| `M` | Mute or unmute the selected tile (it stays selected) |
+| `C` | Turn the selected tile's audio compressor on or off |
+| `F` | Fullscreen the selected tile (fills the monitor); `F` again to go back |
+| `Esc` | Leave fullscreen; otherwise close the favorites panel; otherwise deselect and mute everything |
+
+### Favorites
+
+Click **♡** on a tile to save its channel. For a YouTube video, Hydra saves the channel it
+belongs to. Open the favorites panel with **☰** (top left) to see who's live right now (a red
+dot). The panel rechecks every 2 minutes while it's open. Click a channel to open it, or to
+jump to it if it's already in a tile. Clicking anywhere outside the panel closes it.
+
+### The window
+
+The bar along the top is also the window's title bar: drag its empty space to move the
+window, double-click it to maximize, and use the buttons on the right to minimize, maximize
+or close. Snapping to screen edges, resizing from the edges and Win+arrow keys work as usual.
+
+Hydra reopens with the same streams, layout and window position you left it with.
+
+## Troubleshooting
+
+**A stream won't load.** If the tile says the channel is offline, it isn't live; Hydra keeps
+checking every minute. For anything else, try the **reload** button on the tile.
+
+**YouTube streams stopped working.** YouTube changes often, and yt-dlp, the program Hydra uses
+for YouTube, has to keep up. Hydra updates it from yt-dlp's official releases at most once a
+day, so restarting Hydra usually fixes this. If it doesn't, make sure Hydra's folder isn't in
+`Program Files` or anywhere else Windows won't let it write to.
+
+**Video is choppy, or Hydra uses a lot of CPU.** Open the favorites panel (☰) and tick **Show
+debug info** at the bottom. Hovering a tile then shows how it's being played:
+
+- **GPU · nvdec** or **GPU · d3d11va-copy**: everything runs on your graphics card. This is
+  what you want. NVIDIA cards use `nvdec`; AMD and Intel cards use `d3d11va-copy`.
+- **software decode**: your graphics card couldn't decode this stream, so the CPU does it.
+- **software render**: Hydra couldn't use the graphics card to draw video, so it draws on the
+  CPU, which gets slow with many or large tiles. Updating your graphics driver may help.
+
+Hydra has been tested on NVIDIA. If it misbehaves on AMD or Intel, a
+[bug report](https://github.com/k0etsu/hydra/issues) with what debug info says is very welcome.
+
+**"Hydra couldn't start".** Only one copy of Hydra can run at a time; close the other one first.
+
+### Where Hydra keeps its data
+
+| What | Where |
+|---|---|
+| Open streams and their order | `%APPDATA%\hydra\layout.json` |
+| Favorites | `%APPDATA%\hydra\favorites.json` |
+| Per-channel volume | `%APPDATA%\hydra\volumes.json` |
+| Per-channel compressor setting | `%APPDATA%\hydra\compressor.json` |
+| Window size and position | `%APPDATA%\hydra\window.json` |
+| Browser data for Hydra's window (includes the debug info setting) | `%TEMP%\hydra-webview2` |
+
+## Building from source
+
+### Requirements
+
+- Windows 10/11, 64-bit
+- [Rust](https://rustup.rs/) (stable, MSVC toolchain)
+- [Node.js](https://nodejs.org/) 24
+
+The binaries Hydra ships aren't stored in git. Two scripts download the exact versions this
+repo pins, check their SHA-256 checksums, and put them in place:
+
+| Command | Downloads | Pinned in |
+|---|---|---|
+| `npm run fetch-libmpv` | `libmpv-2.dll` (the mpv player library) → `src-tauri/resources/` | [libmpv.json](libmpv.json) |
+| `npm run fetch-tools` | streamlink, yt-dlp and Deno → `src-tauri/tools/` | [tools.json](tools.json) |
+
+### Run in development
 
 ```sh
 npm install
@@ -61,148 +175,131 @@ npm run fetch-tools
 npm start
 ```
 
-`npm start` runs the Vite dev server (port 1420, with hot reload) and `cargo run`
-together. Debug builds load the UI from the dev server.
+`npm start` runs the Vite dev server (port 1420, with hot reload) and a debug build of the
+app together. Debug builds load the UI from the dev server.
 
-Type into the bar at the top and press **Enter** (or **+**). What you type decides the
-platform:
-
-| Input | Plays |
-|---|---|
-| `name` | that Twitch channel |
-| `@handle` | whatever that YouTube channel is currently streaming |
-| a Twitch link | that Twitch channel |
-| a YouTube channel link (`/@handle`, `/channel/…`) | same as `@handle` |
-| a YouTube video link (`watch?v=…`, `youtu.be/…`) | that video |
-
-A channel that isn't live shows as offline (checked every minute) and starts by itself
-once a stream begins. When a stream ends, its tile fades out its last frame and goes
-offline the same way; a YouTube video link that plays to its end says so and waits for
-reload.
-
-### Keyboard shortcuts
-
-Click a tile to select it (outlined, and the only one with sound). Shortcuts are ignored
-while typing in the input bar.
-
-| Key | Action |
-|---|---|
-| `M` | Mute/unmute the selected tile (it stays selected) |
-| `C` | Toggle the selected tile's audio compressor |
-| `F` | Fullscreen the selected tile (fills the monitor, nothing else shown); `F` again to exit |
-| `Esc` | Exit fullscreen; otherwise close the favorites panel; otherwise deselect and mute everything |
-
-### Building the executable
+### Build a release
 
 ```sh
 npm run package
 ```
 
-This builds the frontend and a release exe, then assembles a self-contained folder:
+This builds the UI and a release `hydra.exe`, then assembles the same folder the release zip
+contains:
 
 ```
 release/hydra/
 ├── hydra.exe
-├── ui/                     built frontend
+├── ui/                     the built UI
 ├── resources/libmpv-2.dll
 ├── tools/                  streamlink, yt-dlp, Deno and their licenses
 ├── LICENSE.txt
 └── THIRD_PARTY_NOTICES.md
 ```
 
-Copy the whole folder anywhere and run `hydra.exe`; it needs nothing else installed.
-Release builds serve `ui/` to the page as `https://hydra.example/` through WebView2's
-virtual host mapping, so no dev server is needed.
+Pushing a tag like `v0.3.0` runs the [Release workflow](.github/workflows/release.yml), which
+does the same on GitHub Actions and publishes `hydra-<tag>-windows-x64.zip` as a GitHub
+release. Update the version in `package.json` and `src-tauri/Cargo.toml` first. Running the
+workflow by hand (Actions → Release → Run workflow) builds the zip as a workflow artifact
+without publishing anything.
 
-Pushing a `v*` tag (e.g. `v0.2.0`) runs the [Release workflow](.github/workflows/release.yml), which
-does the same on GitHub Actions and publishes `hydra-<tag>-windows-x64.zip` as a GitHub release.
+### Updating the pinned binaries
 
-### Updating libmpv
-
-The build comes from [zhongfly/mpv-winbuild](https://github.com/zhongfly/mpv-winbuild) (the plain
-`mpv-dev-x86_64` archive, which runs on any 64-bit CPU). zhongfly only keeps about a month of
-builds, so the release workflow mirrors the pinned archive as a release of this repo the first
-time it runs. To move to a newer build, update every field in `libmpv.json` from the new
-zhongfly release (its `sha256.txt` has the checksum), run `npm run fetch-libmpv`, and test.
-
-### Debug info
-
-**Show debug info** at the bottom of the favorites sidebar adds a line to each tile, shown on
-hover: which renderer draws it (GPU or software) and which decoder mpv uses (`nvdec`,
-`d3d11va-copy`, or "software decode" when nothing on the GPU could decode it). It's remembered
-between launches.
+- **libmpv** comes from [zhongfly/mpv-winbuild](https://github.com/zhongfly/mpv-winbuild): the
+  plain `mpv-dev-x86_64` archive, which runs on any 64-bit CPU. zhongfly only keeps about a
+  month of builds, so the release workflow mirrors the pinned archive as a release of this
+  repo the first time it runs. To move to a newer build, update every field in `libmpv.json`
+  from the new zhongfly release (its `sha256.txt` has the checksum), then run
+  `npm run fetch-libmpv` and test.
+- **streamlink, yt-dlp and Deno**: update the `tag`, `asset` and `sha256` of an entry in
+  `tools.json` (the checksum is the SHA-256 digest GitHub shows for the release asset), then
+  run `npm run fetch-tools` and test. Releases also update the bundled yt-dlp by themselves at
+  runtime.
 
 ### Environment variables
 
 | Variable | Effect |
 |---|---|
-| `HYDRA_FORCE_SW=1` | Skip the GPU renderer and use software rendering for every tile. |
-| `HYDRA_HWDEC=<mpv hwdec value>` | Use this decoder setting instead of the default (`nvdec,d3d11va-copy` for the GPU renderer, `nvdec-copy,d3d11va-copy,dxva2-copy` for software rendering), e.g. `d3d11va-copy` or `no`. |
-| `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333` | Exposes the page to Chrome DevTools at `localhost:9333`. Handy for debugging. |
+| `HYDRA_FORCE_SW=1` | Skip the GPU renderer and use the software renderer for every tile. |
+| `HYDRA_HWDEC=<value>` | Use this [mpv `hwdec`](https://mpv.io/manual/stable/#options-hwdec) setting instead of the default (`nvdec,d3d11va-copy` for the GPU renderer, `nvdec-copy,d3d11va-copy,dxva2-copy` for the software renderer), e.g. `d3d11va-copy` or `no`. |
+| `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333` | Exposes the UI to Chrome DevTools at `localhost:9333`. |
 
 ## How it works
 
-The app isn't Tauri anymore, despite the `src-tauri/` folder name. It creates its own
-Win32 window and hosts WebView2 through a *composition controller*. That puts the page
-into a DirectComposition visual tree the app owns, so native video can be layered into
-the same tree as the page.
+Hydra is a Rust host app with a Vue 3 UI. (It started from a Tauri template, hence the
+`src-tauri/` folder name, but no longer uses Tauri.) It creates its own Win32 window and hosts
+WebView2 through a *composition controller*, which puts the web page into a DirectComposition
+visual tree that Hydra owns. That's what lets native video sit in the same tree as the page.
 
 ```
-Vue UI (src/) ──postMessage──▶ host.rs ──▶ commands.rs ──▶ one player per tile
+Vue UI (src/) ──postMessage──▶ host.rs ──▶ commands.rs ──▶ one mpv player per tile
       ▲                                                        │
       └──────────── PostWebMessageAsJson (bridge.rs) ◀─────────┘
 ```
 
 ### Renderers
 
-Every tile tries the **GPU renderer** first and falls back to the **software renderer**
-by itself if the GPU one can't start.
+Every tile tries the **GPU renderer** first and falls back to the **software renderer** by
+itself if the GPU one can't start.
 
-- **GPU** (`gpu_video.rs`, `GpuTile.vue`): mpv decodes on the GPU and renders through its
-  OpenGL API into a texture. That texture is shared with Direct3D 11 via
-  `WGL_NV_DX_interop2`, copied into a composition swap chain, and shown as a
-  DirectComposition visual positioned over the tile's DOM placeholder. Frames never
-  touch the CPU or the IPC bridge, so cost doesn't grow with tile size.
+- **GPU** (`gpu_video.rs`, `GpuTile.vue`): mpv renders through its OpenGL API into a texture
+  that's shared with Direct3D 11 via `WGL_NV_DX_interop2` (supported by NVIDIA, AMD and Intel
+  drivers), copied into a composition swap chain, and shown as a DirectComposition visual
+  positioned under the tile's place in the page. Frames never touch the CPU or the IPC
+  bridge, so the cost doesn't grow with tile size. Decoding uses `nvdec`, or `d3d11va-copy` on
+  other GPUs; mpv's direct `d3d11va`/`dxva2` modes don't work with this OpenGL context.
 - **Software** (`mpv.rs`, `Tile.vue`): mpv renders raw pixels on the CPU, which are sent
-  base64-encoded over IPC and painted onto a `<canvas>`. Slower, and it gets choppier as
-  tiles get bigger, but it works without the GPU interop extension.
+  base64-encoded over IPC and painted onto a `<canvas>`. Slower, and choppier as tiles get
+  bigger, but it works without the GPU interop.
 
-The video visual sits *below* the page in the composition tree. WebView2's background is
-transparent and GPU tiles paint nothing opaque over their video area, so the video shows
-through and the page's status text and hover controls draw on top of it, just like
-software tiles. Wherever neither the page nor a video draws, the window's own dark
-background shows.
+The video visual sits *below* the page. WebView2's background is transparent and GPU tiles
+paint nothing opaque over their video area, so the video shows through while the page's
+status text and hover controls draw on top of it. Wherever neither draws, the window's own
+dark background shows.
+
+### Turning a channel into a stream
+
+- **Twitch:** `streamlink --json` resolves the channel to an HLS URL (with Twitch's ads
+  filtered and low-latency mode on), plus the channel name and stream title.
+- **YouTube:** `yt-dlp` (with Deno for YouTube's JavaScript challenges) finds what a channel is
+  streaming and returns the stream's master HLS manifest, which mpv plays directly. YouTube
+  live streams only offer audio and video as separate tracks; playing the master manifest
+  keeps them on one timeline, so they stay in sync. Video links go to mpv as they are, and
+  its built-in ytdl hook resolves them with the same yt-dlp.
+
+Release builds put their `tools/` folder first on Hydra's own `PATH`, so the bundled
+streamlink, yt-dlp and Deno are what run; copies installed on the PC are the fallback.
 
 ### Source map
 
 | Path | Role |
 |---|---|
-| `src-tauri/src/host.rs` | Main window, WebView2 composition hosting (transparent background), input forwarding, IPC dispatch, DirectComposition task queue |
-| `src-tauri/src/bridge.rs`, `src/bridge.ts` | Custom IPC transport (replaces Tauri's `invoke`/`Channel`) |
-| `src-tauri/src/commands.rs` | IPC commands; the tile map and GPU → SW fallback |
+| `src-tauri/src/lib.rs` | Startup: bundled tools on `PATH`, yt-dlp updates, WebView2 check |
+| `src-tauri/src/host.rs` | Main window and its title-bar handling, WebView2 composition hosting, input forwarding, fullscreen, IPC dispatch, DirectComposition task queue |
+| `src-tauri/src/bridge.rs`, `src/bridge.ts` | IPC between the UI and the host |
+| `src-tauri/src/commands.rs` | IPC commands, the tile map, GPU → software fallback, data files |
 | `src-tauri/src/gpu_video.rs` | GPU renderer |
 | `src-tauri/src/mpv.rs` | Software renderer |
-| `src-tauri/src/streamlink.rs` | Channel → stream URL resolution |
-| `src/useTiles.ts` | Tile state, playback lifecycle, reconnect, GPU tile bounds tracking |
-| `src/components/` | Add-stream bar, tile grid, `Tile.vue` (SW), `GpuTile.vue` (GPU) |
+| `src-tauri/src/streamlink.rs` | Channel → stream resolution (streamlink, yt-dlp), live checks |
+| `src/useTiles.ts` | Tile state, playback lifecycle, reconnects, volume and compressor, GPU tile positions |
+| `src/useFavorites.ts` | Favorites and live checks |
+| `src/components/` | Title bar (`AddStreamBar.vue`), tile grid, tiles (`Tile.vue` software, `GpuTile.vue` GPU), hover controls, favorites panel |
+| `scripts/` | Fetching pinned binaries, packaging |
 
-The saved layout lives at `%APPDATA%\hydra\layout.json`, favorites at
-`%APPDATA%\hydra\favorites.json`, volumes at `%APPDATA%\hydra\volumes.json`, compressor settings at
-`%APPDATA%\hydra\compressor.json`, and the
-WebView2 profile at
-`%TEMP%\hydra-webview2`.
+### Limitations
 
-## Limitations
-
+- Windows only, 64-bit only.
+- Twitch and YouTube only.
+- No chat.
 - No automated tests.
 
 ## License
 
 Copyright (C) 2026 k0etsu
 
-Hydra is free software: you can redistribute it and/or modify it under the terms of the
-GNU General Public License as published by the Free Software Foundation, either version 3
-of the License, or (at your option) any later version. See [LICENSE](LICENSE).
+Hydra is free software: you can redistribute it and/or modify it under the terms of the GNU
+General Public License as published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version. See [LICENSE](LICENSE).
 
-It's GPL because release builds ship a GPL build of libmpv. Third-party licenses are listed
-in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+It's GPL because release builds ship a GPL build of libmpv. Third-party licenses are listed in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
