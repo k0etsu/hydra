@@ -10,7 +10,7 @@
 // tools/.pins.json already matches tools.json; --force refetches.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sevenZip from "7zip-bin";
@@ -49,7 +49,9 @@ try {
       const unpacked = join(work, tool.name);
       execFileSync(sevenZip.path7za, ["x", file, `-o${unpacked}`, "-y"], { stdio: "ignore" });
       const [top] = readdirSync(unpacked);
-      renameSync(join(unpacked, top), join(out, tool.name));
+      // Copied, not renamed: the temp folder can be on another drive (it is
+      // on GitHub's runners), and a rename can't cross drives.
+      cpSync(join(unpacked, top), join(out, tool.name), { recursive: true });
     } else {
       throw new Error(`unknown install kind ${tool.install} for ${tool.name}`);
     }
