@@ -2,6 +2,7 @@
 import { onMounted, onBeforeUnmount, ref } from "vue";
 import { debugText, tileLabel, type TileState } from "../types";
 import TileControls from "./TileControls.vue";
+import { useIdle } from "../useIdle";
 
 // favorite: null while the tile's channel isn't known yet (a YouTube video
 // link, until mpv reports its channel) — see favoriteFor in useFavorites.ts.
@@ -17,6 +18,9 @@ const emit = defineEmits<{
   unregister: [id: string];
   resize: [id: string];
 }>();
+
+// Resting the pointer hides it and the hover bar (see useIdle.ts).
+const { idle, wake, leave } = useIdle(() => props.tile.status === "playing");
 
 // The video is a DirectComposition visual (see gpu_video.rs) placed under
 // videoAreaRef's rect, *below* the webview's own visual. The page is
@@ -42,6 +46,7 @@ onBeforeUnmount(() => {
 
 // Scrolling over the tile: 2% per notch, up is louder.
 function onWheel(e: WheelEvent) {
+  wake(e);
   if (e.deltaY === 0) return;
   emit("volume", props.tile.id, props.tile.volume + (e.deltaY < 0 ? 2 : -2));
 }
@@ -50,9 +55,12 @@ function onWheel(e: WheelEvent) {
 <template>
   <div
     class="gpu-tile"
-    :class="{ focused: selected }"
+    :class="{ focused: selected, idle }"
     @click="emit('focus', tile.id)"
     @wheel.prevent="onWheel"
+    @pointermove="wake"
+    @pointerdown="wake"
+    @pointerleave="leave"
   >
     <!-- Transparent placeholder: reports the rect the video visual fills. -->
     <div ref="videoAreaRef" class="gpu-video-area"></div>
@@ -169,6 +177,13 @@ function onWheel(e: WheelEvent) {
 .gpu-tile:hover .tile-bar,
 .gpu-tile:hover .debug-info {
   opacity: 1;
+}
+
+/* Pointer resting on the tile (useIdle.ts): the host hides the pointer,
+   this hides the hover bar. */
+.gpu-tile.idle .tile-bar,
+.gpu-tile.idle .debug-info {
+  opacity: 0;
 }
 
 /* Debug info (sidebar checkbox): renderer and decoder, on hover. */

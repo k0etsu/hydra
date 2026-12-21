@@ -76,6 +76,9 @@ Hover a tile to see its channel name, stream title and controls. From left to ri
 
 **Scrolling** the mouse wheel over a tile also changes its volume, 2% per notch.
 
+Leave the mouse still over a playing tile for 3 seconds and the pointer and the hover bar fade
+away, like in a video player; move it to bring them back. Resting on the hover bar keeps it up.
+
 ### Sound
 
 **Click a tile** to select it. It gets an outline and becomes the only one you hear; the

@@ -45,7 +45,7 @@ use windows::{
             GetWindowPlacement, GetWindowRect, SetWindowPlacement, SetWindowPos, WINDOWPLACEMENT, GWL_STYLE, HWND_TOP,
             SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
             SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED, SW_SHOWNORMAL, WM_CLOSE, WPF_RESTORETOMAXIMIZED,
-            HCURSOR, HTCLIENT, IDC_ARROW, LoadCursorW, SetCursor, WM_SETCURSOR,
+            HCURSOR, HTCLIENT, IDC_ARROW, LoadCursorW, SetCursor, WM_SETCURSOR, GetCursorPos,
             HTCAPTION, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, IsZoomed, NCCALCSIZE_PARAMS,
             WM_NCCALCSIZE, WM_NCHITTEST, WM_SYSCOMMAND, SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE,
             SM_CXPADDEDBORDER, SM_CYFRAME, WS_CAPTION,
@@ -308,6 +308,8 @@ fn forward_mouse_input(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) {
 
 /// The cursor WebView2 wants for what's under the pointer. A
 /// composition-hosted WebView2 has no window of its own to set it on.
+/// None for its default arrow (it reports no cursor then), which the
+/// window class supplies.
 fn page_cursor() -> Option<HCURSOR> {
     HOST.with(|host| {
         let host = host.borrow();
@@ -316,6 +318,38 @@ fn page_cursor() -> Option<HCURSOR> {
         unsafe { composition_controller.Cursor(&mut cursor) }.ok()?;
         (!cursor.is_invalid()).then_some(cursor)
     })
+}
+
+// The page hides the pointer over an idle tile (useIdle.ts). WebView2
+// reports CSS `cursor: none` the same way as its default arrow, so the page
+// says so directly instead (set_cursor_hidden).
+static CURSOR_HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+const WM_APP_CURSOR: u32 = WM_APP + 2;
+
+/// Applies the pointer over the client area: hidden, the page's, or the
+/// window class's arrow. Main thread only (SetCursor is per thread).
+fn apply_cursor() {
+    let cursor = if CURSOR_HIDDEN.load(std::sync::atomic::Ordering::Acquire) {
+        None
+    } else {
+        Some(page_cursor().unwrap_or_else(|| unsafe { LoadCursorW(None, IDC_ARROW) }.unwrap_or_default()))
+    };
+    unsafe { SetCursor(cursor) };
+}
+
+#[derive(serde::Deserialize)]
+struct SetCursorHiddenArgs {
+    hidden: bool,
+}
+
+pub fn set_cursor_hidden(_state: &AppState, _bridge: &Bridge, args: serde_json::Value) -> std::result::Result<serde_json::Value, String> {
+    let a: SetCursorHiddenArgs = serde_json::from_value(args).map_err(|e| format!("bad arguments: {e}"))?;
+    CURSOR_HIDDEN.store(a.hidden, std::sync::atomic::Ordering::Release);
+    // Applied now, not at the next mouse move: the pointer is resting.
+    if let Some(&hwnd) = MAIN_HWND.get() {
+        unsafe { PostMessageW(Some(HWND(hwnd as *mut _)), WM_APP_CURSOR, WPARAM(0), LPARAM(0)) }.map_err(|e| e.to_string())?;
+    }
+    Ok(serde_json::Value::Null)
 }
 
 thread_local! {
@@ -410,6 +444,21 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             drain_queues();
             return LRESULT(0);
         }
+        WM_APP_CURSOR => {
+            // Only while the pointer is over the page; elsewhere Windows
+            // already shows the right cursor.
+            let mut pt = POINT::default();
+            let mut client = RECT::default();
+            unsafe {
+                let _ = GetCursorPos(&mut pt);
+                let _ = ScreenToClient(hwnd, &mut pt);
+                let _ = GetClientRect(hwnd, &mut client);
+            }
+            if pt.x >= client.left && pt.x < client.right && pt.y >= client.top && pt.y < client.bottom {
+                apply_cursor();
+            }
+            return LRESULT(0);
+        }
         WM_CLOSE => save_window_state(hwnd),
         WM_DESTROY => {
             unsafe { PostQuitMessage(0) };
@@ -461,10 +510,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         }
         WM_NCHITTEST if has_frame(hwnd) => return hit_test(hwnd, msg, wparam, lparam),
         WM_SETCURSOR if (lparam.0 & 0xFFFF) as u32 == HTCLIENT => {
-            if let Some(cursor) = page_cursor() {
-                unsafe { SetCursor(Some(cursor)) };
-                return LRESULT(1);
-            }
+            apply_cursor();
+            return LRESULT(1);
         }
         WM_MOUSELEAVE => {
             TRACKING_LEAVE.with(|t| t.set(false));
@@ -764,6 +811,7 @@ fn lookup_command(cmd: &str) -> Option<CommandFn> {
         "set_gpu_bounds" => commands::set_gpu_bounds,
         "set_fullscreen" => set_fullscreen,
         "window_control" => window_control,
+        "set_cursor_hidden" => set_cursor_hidden,
         _ => return None,
     })
 }
@@ -878,9 +926,7 @@ pub fn run(ui: Ui, state: Arc<AppState>) -> windows::core::Result<()> {
     unsafe {
         composition_controller.add_CursorChanged(
             &CursorChangedEventHandler::create(Box::new(|_sender, _args| {
-                if let Some(cursor) = page_cursor() {
-                    SetCursor(Some(cursor));
-                }
+                apply_cursor();
                 Ok(())
             })),
             &mut cursor_token,

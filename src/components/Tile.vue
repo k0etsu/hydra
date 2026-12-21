@@ -2,6 +2,7 @@
 import { onMounted, onBeforeUnmount, ref } from "vue";
 import { debugText, tileLabel, type TileState } from "../types";
 import TileControls from "./TileControls.vue";
+import { useIdle } from "../useIdle";
 import type { FramePayload } from "../useTiles";
 
 // favorite: null while the tile's channel isn't known yet (a YouTube video
@@ -18,6 +19,9 @@ const emit = defineEmits<{
   frameConsumed: [id: string];
   registerFrameHandler: [id: string, cb: (frame: FramePayload) => void];
 }>();
+
+// Resting the pointer hides it and the hover bar (see useIdle.ts).
+const { idle, wake, leave } = useIdle(() => props.tile.status === "playing");
 
 const canvasRef = ref<HTMLCanvasElement | null>(null);
 let ctx: CanvasRenderingContext2D | null = null;
@@ -87,6 +91,7 @@ onBeforeUnmount(() => {
 
 // Scrolling over the tile: 2% per notch, up is louder.
 function onWheel(e: WheelEvent) {
+  wake(e);
   if (e.deltaY === 0) return;
   emit("volume", props.tile.id, props.tile.volume + (e.deltaY < 0 ? 2 : -2));
 }
@@ -95,9 +100,12 @@ function onWheel(e: WheelEvent) {
 <template>
   <div
     class="tile"
-    :class="{ focused: selected }"
+    :class="{ focused: selected, idle }"
     @click="emit('focus', tile.id)"
     @wheel.prevent="onWheel"
+    @pointermove="wake"
+    @pointerdown="wake"
+    @pointerleave="leave"
   >
     <canvas ref="canvasRef" class="tile-canvas"></canvas>
 
@@ -216,6 +224,13 @@ function onWheel(e: WheelEvent) {
 .tile:hover .tile-bar,
 .tile:hover .debug-info {
   opacity: 1;
+}
+
+/* Pointer resting on the tile (useIdle.ts): the host hides the pointer,
+   this hides the hover bar. */
+.tile.idle .tile-bar,
+.tile.idle .debug-info {
+  opacity: 0;
 }
 
 /* Debug info (sidebar checkbox): renderer and decoder, on hover. */
