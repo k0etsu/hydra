@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { logError } from "./log";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { invoke } from "./bridge";
 import TileGrid from "./components/TileGrid.vue";
@@ -48,6 +49,10 @@ const favs = useFavorites();
 const favoritesOpen = ref(false);
 const settingsOpen = ref(false);
 const shortcutsOpen = ref(false);
+
+function openLog() {
+  invoke("open_data_folder").catch((e) => logError("open_data_folder failed", e));
+}
 
 function showShortcuts() {
   settingsOpen.value = false;
@@ -112,7 +117,7 @@ const fullscreenId = ref<string | null>(null);
 function setFullscreen(id: string | null) {
   fullscreenId.value = id;
   if (id) favoritesOpen.value = false;
-  void invoke("set_fullscreen", { on: id !== null }).catch((e) => console.error("set_fullscreen failed", e));
+  void invoke("set_fullscreen", { on: id !== null }).catch((e) => logError("set_fullscreen failed", e));
 }
 
 // Removing the fullscreen tile (or a page reload's restore) leaves nothing
@@ -168,7 +173,7 @@ function copyLink(id: string, url: string) {
   navigator.clipboard.writeText(url).then(
     () => flashText(id, "Link copied"),
     (e) => {
-      console.error("copying the link failed", e);
+      logError("copying the link failed", e);
       flashText(id, "Couldn't copy the link");
     }
   );
@@ -211,7 +216,7 @@ const menuItems = computed<MenuItem[]>(() => {
     {
       label: "Open in browser",
       divider: true,
-      run: () => void invoke("open_url", { url }).catch((e) => console.error("open_url failed", e)),
+      run: () => void invoke("open_url", { url }).catch((e) => logError("open_url failed", e)),
     },
     { label: "Copy link", run: () => copyLink(id, url) }
   );
@@ -319,7 +324,7 @@ onUnmounted(() => window.removeEventListener("pointerdown", onPointerDownOutside
 onMounted(async () => {
   // Drop anything a previous page load left running before restoring —
   // see reset_streams in commands.rs.
-  await invoke("reset_streams").catch((e) => console.error("reset_streams failed", e));
+  await invoke("reset_streams").catch((e) => logError("reset_streams failed", e));
   restore();
 });
 
@@ -398,6 +403,7 @@ watch(
         @change="changeSettings"
         @close="settingsOpen = false"
         @show-shortcuts="showShortcuts"
+        @open-log="openLog"
       />
     </Transition>
     <Transition name="fade">

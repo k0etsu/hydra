@@ -1,3 +1,4 @@
+import { logError } from "./log";
 import { reactive } from "vue";
 import { invoke, serializedSave } from "./bridge";
 
@@ -44,7 +45,7 @@ export function useSettings() {
         localStorage.removeItem("hydra.debugInfo");
       }
     })
-    .catch((e) => console.error("load_settings failed", e));
+    .catch((e) => logError("load_settings failed", e));
 
   function update(changes: Partial<Settings>) {
     Object.assign(settings, changes);

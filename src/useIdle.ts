@@ -1,3 +1,4 @@
+import { logError } from "./log";
 import { onBeforeUnmount, ref, watch } from "vue";
 import { invoke } from "./bridge";
 
@@ -9,7 +10,7 @@ let pointerHidden = false;
 function hidePointer(hidden: boolean) {
   if (hidden === pointerHidden) return;
   pointerHidden = hidden;
-  invoke("set_cursor_hidden", { hidden }).catch((e) => console.error("set_cursor_hidden failed", e));
+  invoke("set_cursor_hidden", { hidden }).catch((e) => logError("set_cursor_hidden failed", e));
 }
 
 /** Like a video player: once the pointer has rested on a tile for a few

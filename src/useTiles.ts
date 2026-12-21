@@ -1,3 +1,5 @@
+import { log, logError } from "./log";
+import { parseFailure } from "./failure";
 import { reactive, ref, shallowReactive } from "vue";
 import { invoke, Channel, onWindowChange, serializedSave } from "./bridge";
 import { isVideoLink, volumeKey } from "./links";
@@ -24,15 +26,12 @@ const RECONNECT_BASE_DELAY_MS = 3000;
 const RECONNECT_MAX_DELAY_MS = 30000;
 const LOADING_TIMEOUT_MS = 15000;
 const OFFLINE_RECHECK_MS = 60000;
+// A playing tile whose position hasn't moved for this long has died quietly.
+const STALL_MS = 20000;
 // What a new mpv player starts at.
 const PLAYER_START_VOLUME = 100;
 // Matches volume-max in the players' mpv options.
 const MAX_VOLUME = 150;
-
-// Matches streamlink::OFFLINE_PREFIX on the Rust side.
-function isOffline(e: unknown): boolean {
-  return e instanceof Error && e.message.startsWith("offline: ");
-}
 
 /** defaultVolume: for channels without a volume of their own (Settings).
  * settingsLoaded: resolves once that's known; tiles wait for it. */
@@ -80,16 +79,16 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
     if (!tile) return;
     clearLoadingTimeout(id);
     retryCounts.delete(id);
+    if (tile.status !== "offline") log(`${tile.channel}: offline`);
     tile.status = "offline";
     tile.errorMessage = `${tileLabel(tile)} is offline`;
     scheduleRetry(id, OFFLINE_RECHECK_MS);
   }
   // GPU tiles: DOM elements whose rect each tile's composition visual is
   // placed over (registered by GpuTile.vue). At most one set_gpu_bounds
-  // call per tile is in flight: the host runs every IPC call on its own
-  // thread, so overlapping calls could land out of order and leave a stale
-  // rect. Requests arriving meanwhile mark the tile dirty instead, and the
-  // latest rect is sent once the in-flight call returns.
+  // call per tile is in flight, so a window being resized doesn't queue up
+  // outdated rects. Requests arriving meanwhile mark the tile dirty instead,
+  // and the latest rect is sent once the in-flight call returns.
   const gpuElements = new Map<string, HTMLElement>();
   // Last size sent per GPU tile, reused when the tile is hidden (see
   // syncBounds) so hiding and showing it doesn't resize its video.
@@ -113,15 +112,51 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
   }
 
   /** Schedules an automatic reconnect with exponential backoff (3s, 6s, 12s... capped at 30s). */
-  function scheduleReconnect(id: string) {
+  function scheduleReconnect(id: string, reason = "") {
     const tile = findTile(id);
     if (!tile) return;
+    clearLoadingTimeout(id);
     tile.status = "reconnecting";
+    tile.errorMessage = reason || undefined;
     const attempt = (retryCounts.get(id) ?? 0) + 1;
     retryCounts.set(id, attempt);
     const delay = Math.min(RECONNECT_BASE_DELAY_MS * 2 ** (attempt - 1), RECONNECT_MAX_DELAY_MS);
+    log(`${tile.channel}: reconnecting in ${delay / 1000}s (attempt ${attempt}) ${reason}`);
     scheduleRetry(id, delay);
   }
+
+  /** Loading failed, or the stream broke off (see failure.ts). */
+  function fail(id: string, error: unknown) {
+    const tile = findTile(id);
+    if (!tile) return;
+    const { kind, message } = parseFailure(error);
+    if (kind === "offline") {
+      markOffline(id);
+    } else if (kind === "fatal") {
+      clearLoadingTimeout(id);
+      clearRetryTimer(id);
+      log(`${tile.channel}: gave up: ${message}`);
+      tile.status = "error";
+      tile.errorMessage = message;
+    } else {
+      scheduleReconnect(id, message);
+    }
+  }
+
+  // When each playing tile's position last moved. A live stream can stop
+  // without mpv noticing (its playlist simply no longer grows), so a position
+  // that stands still means loading it again, which also finds out whether
+  // the channel is still live. Only for tiles that have reported a position.
+  const lastMoved = new Map<string, number>();
+  setInterval(() => {
+    for (const tile of tiles) {
+      const moved = lastMoved.get(tile.id);
+      if (tile.status !== "playing" || tile.paused || !moved || Date.now() - moved < STALL_MS) continue;
+      log(`${tile.channel}: stalled at ${tile.position}s`);
+      lastMoved.delete(tile.id);
+      void reload(tile.id, false);
+    }
+  }, 5000);
 
   function findTile(id: string): TileState | undefined {
     return tiles.find((t) => t.id === id);
@@ -133,7 +168,7 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
     volumes ??= invoke<Record<string, number>>("load_volumes")
       .then((v) => new Map(Object.entries(v ?? {})))
       .catch((e) => {
-        console.error("load_volumes failed", e);
+        logError("load_volumes failed", e);
         return new Map<string, number>();
       });
     return volumes;
@@ -147,7 +182,7 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
     compressed ??= invoke<string[]>("load_compressed")
       .then((c) => new Set(c ?? []))
       .catch((e) => {
-        console.error("load_compressed failed", e);
+        logError("load_compressed failed", e);
         return new Set<string>();
       });
     return compressed;
@@ -172,7 +207,7 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
     try {
       await invoke("set_compressor", { tileId: id, on });
     } catch (e) {
-      console.error("set_compressor failed", e);
+      logError("set_compressor failed", e);
       const t = findTile(id);
       if (t) t.compressor = !on;
       return;
@@ -196,7 +231,7 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
     try {
       await invoke("set_volume", { tileId: id, level: volume / 100 });
     } catch (e) {
-      console.error("set_volume failed", e);
+      logError("set_volume failed", e);
     }
   }
 
@@ -207,7 +242,7 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
     for (const tile of tiles) {
       if (saved.has(volumeKey(tile.platform, tile.channel)) || tile.volume === level) continue;
       tile.volume = level;
-      invoke("set_volume", { tileId: tile.id, level: level / 100 }).catch((e) => console.error("set_volume failed", e));
+      invoke("set_volume", { tileId: tile.id, level: level / 100 }).catch((e) => logError("set_volume failed", e));
     }
   }
 
@@ -245,7 +280,7 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
       // Only confirms mpv's loadfile command was *issued* — actual playback
       // is confirmed by the FileLoaded event in handleEvent(), so status
       // stays "loading" (with its overlay) until a frame is truly coming.
-      const { renderer } = await invoke<{ renderer: "gpu" | "sw" }>("add_stream", {
+      await invoke("add_stream", {
         tileId,
         platform,
         channel,
@@ -254,32 +289,23 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
         // Videos wait for you to start them; live streams just play.
         paused: isVideoLink(tile),
       });
-      const t = findTile(tileId);
-      if (t) t.renderer = renderer;
-      if (t) void applyAudio(t);
-      if (renderer === "gpu") void syncBounds(tileId);
-      clearLoadingTimeout(tileId);
-      loadingTimeouts.set(
-        tileId,
-        setTimeout(() => {
-          const t = findTile(tileId);
-          if (t && t.status === "loading") scheduleReconnect(tileId);
-        }, LOADING_TIMEOUT_MS)
-      );
+      startLoadingTimeout(tileId);
     } catch (e) {
-      if (isOffline(e)) {
-        const t = findTile(tileId);
-        if (t) void applyAudio(t);
-        markOffline(tileId);
-        return;
-      }
-      console.error("add_stream failed for", tileId, e);
-      const t = findTile(tileId);
-      if (t) {
-        t.status = "error";
-        t.errorMessage = String(e);
-      }
+      fail(tileId, e);
+    } finally {
+      // Removed before the host knew the tile: remove its player now.
+      if (!findTile(tileId)) void invoke("remove_stream", { tileId }).catch((e) => logError("remove_stream failed", e));
     }
+  }
+
+  function startLoadingTimeout(id: string) {
+    clearLoadingTimeout(id);
+    loadingTimeouts.set(
+      id,
+      setTimeout(() => {
+        if (findTile(id)?.status === "loading") scheduleReconnect(id);
+      }, LOADING_TIMEOUT_MS)
+    );
   }
 
   /** A new player starts at 100% with no compressor; apply the tile's saved settings. */
@@ -288,19 +314,23 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
       if (tile.volume !== PLAYER_START_VOLUME) await invoke("set_volume", { tileId: tile.id, level: tile.volume / 100 });
       if (tile.compressor) await invoke("set_compressor", { tileId: tile.id, on: true });
     } catch (e) {
-      console.error("applying saved audio settings failed", tile.id, e);
+      logError("applying saved audio settings failed", tile.id, e);
     }
   }
 
   function handleEvent(id: string, msg: MpvEventMsg) {
-    console.log("[mpv event]", id, msg.event);
     const tile = findTile(id);
     if (!tile) return;
-    if (msg.event === "FileLoaded") {
+    if (msg.event === "Renderer") {
+      tile.renderer = msg.data.renderer;
+      void applyAudio(tile);
+      void syncBounds(id);
+    } else if (msg.event === "FileLoaded") {
       clearLoadingTimeout(id);
       retryCounts.delete(id);
       tile.status = "playing";
       tile.errorMessage = undefined;
+      lastMoved.delete(id);
     } else if (msg.event === "Metadata") {
       if (msg.data.author) tile.author = msg.data.author;
       if (msg.data.title) tile.title = msg.data.title;
@@ -309,15 +339,17 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
       // A YouTube video link that turns out to be a live stream: it was
       // loaded paused like a video, so start it.
       if (msg.data.live && isVideoLink(tile)) {
-        invoke("set_paused", { tileId: id, paused: false }).catch((e) => console.error("set_paused failed", e));
+        invoke("set_paused", { tileId: id, paused: false }).catch((e) => logError("set_paused failed", e));
       }
     } else if (msg.event === "DurationChange") {
       // mpv loses the duration for a moment mid-skip; a video keeps its own.
       if (msg.data.seconds > 0 || tile.live !== false) tile.duration = msg.data.seconds;
     } else if (msg.event === "TimeUpdate") {
+      if (msg.data.seconds !== tile.position) lastMoved.set(id, Date.now());
       tile.position = msg.data.seconds;
     } else if (msg.event === "PauseChange") {
       tile.paused = msg.data.paused;
+      if (lastMoved.has(id)) lastMoved.set(id, Date.now()); // not a stall
     } else if (msg.event === "Decoder") {
       tile.decoder = msg.data.hwdec;
     } else if (msg.event === "Ended") {
@@ -340,7 +372,7 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
       // that case FileLoaded never arrives, so status is still "loading".
       // Either way, retry (with backoff) rather than leaving the tile stuck.
       if (tile.status === "playing" || tile.status === "loading") {
-        scheduleReconnect(id);
+        fail(id, msg.data.error);
       }
     }
   }
@@ -370,11 +402,12 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
     clearLoadingTimeout(id);
     clearRetryTimer(id);
     retryCounts.delete(id);
+    lastMoved.delete(id);
     await persist();
     try {
       await invoke("remove_stream", { tileId: id });
     } catch (e) {
-      console.error("remove_stream failed", e);
+      logError("remove_stream failed", e);
     }
   }
 
@@ -387,6 +420,8 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
     clearRetryTimer(id);
     // The reload button plays; an automatic retry leaves a paused video paused.
     const paused = !manual && isVideoLink(tile) && tile.paused === true;
+    // It also picks a video up where it broke off.
+    const start = !manual && tile.live === false ? tile.position ?? 0 : 0;
     const quiet = !manual && tile.status === "offline";
     if (!quiet) {
       tile.status = "loading";
@@ -396,23 +431,15 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
       // As in startPlayback: this only confirms the reload command was
       // issued, not that mpv is actually playing — FileLoaded (or the
       // watchdog below) decides that.
-      await invoke("reload_stream", { tileId: id, paused });
+      await invoke("reload_stream", { tileId: id, paused, start });
       const t = findTile(id);
       if (t && t.status === "offline") {
         t.status = "loading";
         t.errorMessage = undefined;
       }
-      clearLoadingTimeout(id);
-      loadingTimeouts.set(
-        id,
-        setTimeout(() => {
-          const t = findTile(id);
-          if (t && t.status === "loading") scheduleReconnect(id);
-        }, LOADING_TIMEOUT_MS)
-      );
+      startLoadingTimeout(id);
     } catch (e) {
-      if (isOffline(e)) markOffline(id);
-      else scheduleReconnect(id);
+      fail(id, e);
     }
   }
 
@@ -432,7 +459,7 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
     try {
       await invoke("set_focus", { tileId: id });
     } catch (e) {
-      console.error("set_focus failed", e);
+      logError("set_focus failed", e);
     }
   }
 
@@ -463,7 +490,7 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
     try {
       await invoke("toggle_pause", { tileId: id });
     } catch (e) {
-      console.error("toggle_pause failed", e);
+      logError("toggle_pause failed", e);
     }
   }
 
@@ -475,7 +502,7 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
     try {
       await invoke("seek", { tileId: id, seconds });
     } catch (e) {
-      console.error("seek failed", e);
+      logError("seek failed", e);
     }
   }
 
@@ -487,7 +514,7 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
     try {
       await invoke("seek", { tileId: id, seconds, absolute: true });
     } catch (e) {
-      console.error("seek failed", e);
+      logError("seek failed", e);
     }
   }
 
@@ -498,7 +525,7 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
     try {
       await invoke("set_mute", { tileId: id, muted: tile.muted });
     } catch (e) {
-      console.error("set_mute failed", e);
+      logError("set_mute failed", e);
     }
   }
 
@@ -524,7 +551,7 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
     try {
       await invoke("frame_consumed", { tileId: id });
     } catch (e) {
-      console.error("frame_consumed failed", id, e);
+      logError("frame_consumed failed", id, e);
     }
   }
 
@@ -573,7 +600,7 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
     try {
       await invoke("set_gpu_bounds", { tileId: id, x, y, width, height });
     } catch (e) {
-      console.error("set_gpu_bounds failed", id, e);
+      logError("set_gpu_bounds failed", id, e);
     } finally {
       boundsInFlight.delete(id);
     }

@@ -163,8 +163,14 @@ Hydra reopens with the same streams, layout and window position you left it with
 
 ## Troubleshooting
 
-**A stream won't load.** If the tile says the channel is offline, it isn't live; Hydra keeps
-checking every minute. For anything else, try the **reload** button on the tile.
+**A stream won't load.** The tile says why when Hydra knows. If the channel is offline, Hydra
+keeps checking every minute; if the connection failed, it keeps trying. Some videos can't be
+played at all, like private or age-restricted ones, as Hydra doesn't sign in to YouTube.
+
+**Something else is wrong.** Settings (the gear at the top right) has a button for the folder
+with `hydra.log`. Please attach that file to a
+[bug report](https://github.com/k0etsu/hydra/issues). It lists the channels you opened, but
+links to the streams themselves are shortened, as they contain your IP address.
 
 **YouTube streams stopped working.** YouTube changes often, and yt-dlp, the program Hydra uses
 for YouTube, has to keep up. Hydra updates it from yt-dlp's official releases at most once a
@@ -196,6 +202,7 @@ Hydra has been tested on NVIDIA and AMD. If it misbehaves on your hardware, a
 | Per-channel compressor setting | `%APPDATA%\hydra\compressor.json` |
 | Settings (default volume, updates, debug info) | `%APPDATA%\hydra\settings.json` |
 | Window size and position | `%APPDATA%\hydra\window.json` |
+| Log, and the one before it once it gets big | `%APPDATA%\hydra\hydra.log`, `hydra.old.log` |
 | Browser data for Hydra's window | `%TEMP%\hydra-webview2` |
 
 ## Building from source
@@ -231,7 +238,7 @@ app together. Debug builds load the UI from the dev server.
 | Command | What it does |
 |---|---|
 | `npm run check` | Type check, lint and unit tests. GitHub runs the same on every push. |
-| `npm run smoke` | Builds a release exe and drives it through its main features on both renderers: playback, skipping, reload, fullscreen, menus, closing. Works offline with generated videos, and leaves your own Hydra, its data and your mouse alone. |
+| `npm run smoke` | Builds a release exe and drives it through its main features on both renderers: playback, skipping, reload, fullscreen, menus, closing. Also puts it through streams that fail: offline, broken off, deleted. Works offline with generated videos, and leaves your own Hydra, its data and your mouse alone. |
 | `npm run bench` | CPU, GPU and memory use with 1, 4 and 9 tiles, to compare before and after a change (`npm run bench -- sw` for the software renderer). |
 
 ### Build a release
@@ -277,6 +284,7 @@ without publishing anything.
 | Variable | Effect |
 |---|---|
 | `HYDRA_FORCE_SW=1` | Skip the GPU renderer and use the software renderer for every tile. |
+| `HYDRA_TOOLS=<folder>` | Look for streamlink, yt-dlp and Deno in this folder instead of `tools/`. |
 | `HYDRA_HWDEC=<value>` | Use this [mpv `hwdec`](https://mpv.io/manual/stable/#options-hwdec) setting instead of the default (`nvdec,d3d11va-copy` for the GPU renderer, `nvdec-copy,d3d11va-copy,dxva2-copy` for the software renderer), e.g. `d3d11va-copy` or `no`. |
 | `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333` | Exposes the UI to Chrome DevTools at `localhost:9333`. |
 | `HYDRA_VERSION_OVERRIDE=0.1.0` | At build time (`npm start`, `npm run package`): pretend to be that version, to try the update notice. Development builds only check for updates when you click **Check now**. |
@@ -338,6 +346,8 @@ streamlink, yt-dlp and Deno are what run; copies installed on the PC are the fal
 | `src-tauri/src/gpu_video.rs` | GPU renderer |
 | `src-tauri/src/mpv.rs` | Software renderer |
 | `src-tauri/src/streamlink.rs` | Channel → stream resolution (streamlink, yt-dlp), live checks |
+| `src-tauri/src/failure.rs`, `src/failure.ts` | Explaining why a stream won't load |
+| `src-tauri/src/log.rs`, `src/log.ts` | The log file |
 | `src/useTiles.ts` | Tile state, playback lifecycle, reconnects, volume and compressor, GPU tile positions |
 | `src/links.ts` | Web links for tiles |
 | `src/useFavorites.ts` | Favorites and live checks |

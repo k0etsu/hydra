@@ -1,7 +1,9 @@
 mod bridge;
 mod commands;
+mod failure;
 mod gpu_video;
 mod host;
+mod log;
 mod mpv;
 mod streamlink;
 
@@ -11,6 +13,11 @@ use std::sync::Arc;
 use commands::AppState;
 
 pub fn run() {
+    if let Ok(dir) = commands::data_dir() {
+        log::init(&dir);
+    }
+    std::panic::set_hook(Box::new(|info| crate::log!("panic: {info}")));
+    crate::log!("--- Hydra {} starting", env!("CARGO_PKG_VERSION"));
     // Before any other thread exists: set_var isn't safe alongside them.
     let bundled_yt_dlp = use_bundled_tools();
     if !webview2_installed() {
@@ -61,7 +68,7 @@ fn shut_down(state: &AppState, code: u32) -> ! {
     }
     let left = mpv::LIVE_PLAYERS.load(Ordering::SeqCst);
     if left > 0 {
-        eprintln!("[shutdown] {left} player thread(s) still running; ending anyway");
+        crate::log!("[shutdown] {left} player thread(s) still running; ending anyway");
     }
     use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
     unsafe {
@@ -73,7 +80,7 @@ fn shut_down(state: &AppState, code: u32) -> ! {
 /// Release builds have no console, so errors that stop Hydra also get a
 /// message box.
 fn fatal(message: &str) {
-    eprintln!("fatal: {message}");
+    crate::log!("fatal: {message}");
     use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
     let text = windows::core::HSTRING::from(message);
     unsafe { MessageBoxW(None, &text, windows::core::w!("Hydra"), MB_OK | MB_ICONERROR) };
@@ -94,11 +101,13 @@ fn webview2_installed() -> bool {
 /// streamlink, yt-dlp and Deno, which yt-dlp runs for YouTube. Put first
 /// on this process's PATH, so they're what streamlink.rs, mpv's ytdl hook
 /// and yt-dlp itself find; anything installed on the PC is the fallback.
+/// HYDRA_TOOLS uses another folder instead (the smoke test's stand-ins).
 /// Returns the bundled yt-dlp, if there is one.
 fn use_bundled_tools() -> Option<PathBuf> {
     let exe_tools = std::env::current_exe().ok()?.parent()?.join("tools");
     let dev_tools = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tools");
-    let tools = [exe_tools, dev_tools].into_iter().find(|d| d.is_dir())?;
+    let own_tools = std::env::var_os("HYDRA_TOOLS").map(PathBuf::from);
+    let tools = own_tools.into_iter().chain([exe_tools, dev_tools]).find(|d| d.is_dir())?;
     let mut path = vec![tools.clone(), tools.join("streamlink").join("bin")];
     if let Some(existing) = std::env::var_os("PATH") {
         path.extend(std::env::split_paths(&existing));
@@ -132,11 +141,11 @@ fn update_yt_dlp(exe: &std::path::Path) {
     }
     match cmd.output() {
         Ok(out) if out.status.success() => {
-            eprintln!("[yt-dlp] {}", String::from_utf8_lossy(&out.stdout).trim());
+            crate::log!("[yt-dlp] {}", String::from_utf8_lossy(&out.stdout).trim());
             let _ = std::fs::write(&stamp, "");
         }
-        Ok(out) => eprintln!("[yt-dlp] update failed: {}", String::from_utf8_lossy(&out.stderr).trim()),
-        Err(e) => eprintln!("[yt-dlp] update failed to start: {e}"),
+        Ok(out) => crate::log!("[yt-dlp] update failed: {}", String::from_utf8_lossy(&out.stderr).trim()),
+        Err(e) => crate::log!("[yt-dlp] update failed to start: {e}"),
     }
 }
 

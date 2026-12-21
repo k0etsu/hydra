@@ -115,7 +115,10 @@ function onWheel(e: WheelEvent) {
 
     <div v-if="tile.status !== 'playing'" class="tile-overlay" :class="tile.status">
       <span v-if="tile.status === 'loading'">Loading {{ tileLabel(tile) }}…</span>
-      <span v-else-if="tile.status === 'reconnecting'">Reconnecting…</span>
+      <template v-else-if="tile.status === 'reconnecting'">
+        <span>Reconnecting…</span>
+        <span v-if="tile.errorMessage" class="detail">{{ tile.errorMessage }}</span>
+      </template>
       <template v-else-if="tile.status === 'offline'">
         <span class="headline">{{ tile.errorMessage }}</span>
         <span class="detail">Checking every minute</span>
@@ -124,7 +127,10 @@ function onWheel(e: WheelEvent) {
         <span class="headline">{{ tile.errorMessage }}</span>
         <span class="detail">Reload to watch again</span>
       </template>
-      <span v-else-if="tile.status === 'error'">{{ tile.errorMessage ?? "Error" }}</span>
+      <template v-else-if="tile.status === 'error'">
+        <span class="headline">{{ tileLabel(tile) }}</span>
+        <span class="detail">{{ tile.errorMessage }}</span>
+      </template>
     </div>
 
     <PlaybackOverlay :tile="tile" @play="emit('play', tile.id)" />

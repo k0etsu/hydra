@@ -9,9 +9,8 @@ export interface TileState {
   volume: number;
   // Audio compressor on (C), remembered per channel.
   compressor: boolean;
-  // Which renderer the backend actually started (see add_stream in
-  // commands.rs): GPU by default, SW if the GPU pipeline couldn't start.
-  // Unknown until add_stream returns.
+  // Which renderer the host started for the tile: GPU, or software if that
+  // couldn't start. Unknown for a moment after adding it.
   renderer?: "gpu" | "sw";
   // ended: a YouTube video link played to its end (a channel that stops
   // streaming goes "offline" instead, and is rechecked).
@@ -47,7 +46,8 @@ export interface Favorite {
 
 export type MpvEventMsg =
   | { event: "FileLoaded" }
-  | { event: "FileEnded" }
+  | { event: "Renderer"; data: { renderer: "gpu" | "sw" } }
+  | { event: "FileEnded"; data: { error: string } }
   | { event: "TimeUpdate"; data: { seconds: number } }
   | { event: "DurationChange"; data: { seconds: number } }
   | { event: "PauseChange"; data: { paused: boolean } }

@@ -17,13 +17,14 @@ use crate::gpu_video::GpuVideoInstance;
 use crate::streamlink;
 
 #[derive(Deserialize)]
-struct DebugLogArgs {
+struct LogArgs {
     message: String,
 }
 
-pub fn debug_log(_state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
-    let a: DebugLogArgs = arg(&args)?;
-    eprintln!("[js] {}", a.message);
+/// The page's errors and notable moments, for the log file.
+pub fn log(_state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
+    let a: LogArgs = arg(&args)?;
+    crate::log!("[ui] {}", a.message);
     Ok(Value::Null)
 }
 
@@ -65,6 +66,12 @@ impl Player {
         }
     }
 
+    /// Where the next file starts, in seconds. Set before every load, as mpv
+    /// keeps it.
+    fn set_start(&self, seconds: f64) {
+        self.set_property_string("start", &if seconds > 0.0 { seconds.to_string() } else { "none".into() });
+    }
+
     /// Set before every load: mpv carries its pause state from one file to
     /// the next.
     fn set_paused(&self, paused: bool) {
@@ -95,6 +102,14 @@ struct Tile {
 }
 
 /// Pushes streamlink's channel name/title (Twitch) to the tile, if any.
+/// resolve_stream, with errors the way the page wants them (failure.rs).
+fn resolve(platform: &str, channel: &str) -> Result<streamlink::Resolved, String> {
+    streamlink::resolve_stream(platform, channel).map_err(|e| {
+        crate::log!("[tile] {platform} {channel}: {e}");
+        crate::failure::describe(&e)
+    })
+}
+
 fn send_metadata(bridge: &Bridge, events: u32, resolved: &streamlink::Resolved) {
     if resolved.author.is_some() || resolved.title.is_some() || resolved.live.is_some() {
         let msg = MpvEventMsg::Metadata {
@@ -239,7 +254,7 @@ pub fn load_favorites(_state: &AppState, _bridge: &Bridge, _args: Value) -> Resu
         Err(e) => {
             // Starting empty would let the next save overwrite whatever is
             // in there; keep it aside instead.
-            eprintln!("[commands] favorites.json unreadable ({e}); kept as favorites.json.bad");
+            crate::log!("[commands] favorites.json unreadable ({e}); kept as favorites.json.bad");
             let _ = std::fs::rename(&path, path.with_extension("json.bad"));
             Ok(Value::Array(vec![]))
         }
@@ -330,13 +345,22 @@ pub fn open_url(_state: &AppState, _bridge: &Bridge, args: Value) -> Result<Valu
     if !openable(&a.url) {
         return Err(format!("refusing to open {}", a.url));
     }
+    shell_open(&a.url)
+}
+
+/// Shows Hydra's data folder, with the log file, in Explorer.
+pub fn open_data_folder(_state: &AppState, _bridge: &Bridge, _args: Value) -> Result<Value, String> {
+    shell_open(&data_dir()?.to_string_lossy())
+}
+
+fn shell_open(target: &str) -> Result<Value, String> {
     use windows::core::{w, HSTRING};
     use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    let result = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(a.url.as_str()), None, None, SW_SHOWNORMAL) };
+    let result = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(target), None, None, SW_SHOWNORMAL) };
     // ShellExecute reports success as a value above 32.
     if result.0 as isize <= 32 {
-        return Err(format!("couldn't open the browser (error {})", result.0 as isize));
+        return Err(format!("couldn't open it (error {})", result.0 as isize));
     }
     Ok(Value::Null)
 }
@@ -402,7 +426,7 @@ pub fn check_live(_state: &AppState, _bridge: &Bridge, args: Value) -> Result<Va
     let a: CheckLiveArgs = arg(&args)?;
     match streamlink::check_live(&a.platform, &a.channel) {
         Ok(r) => Ok(serde_json::json!({ "live": true, "author": r.author, "title": r.title })),
-        Err(e) if e.starts_with(streamlink::OFFLINE_PREFIX) => Ok(serde_json::json!({ "live": false })),
+        Err(e) if e.starts_with(crate::failure::OFFLINE) => Ok(serde_json::json!({ "live": false })),
         Err(e) => Err(e),
     }
 }
@@ -447,7 +471,7 @@ fn spawn_player(bridge: &Bridge, frames: u32, events: u32) -> Result<Player, Str
     if std::env::var("HYDRA_FORCE_SW").as_deref() != Ok("1") {
         match GpuVideoInstance::spawn(dll.clone(), bridge.clone(), events) {
             Ok(p) => return Ok(Player::Gpu(p)),
-            Err(e) => eprintln!("[commands] GPU renderer unavailable, falling back to SW: {e}"),
+            Err(e) => crate::log!("[commands] GPU renderer unavailable, falling back to SW: {e}"),
         }
     }
     Ok(Player::Sw(MpvInstance::spawn(dll, bridge.clone(), frames, events)?))
@@ -462,6 +486,10 @@ pub fn add_stream(state: &AppState, bridge: &Bridge, args: Value) -> Result<Valu
         Player::Gpu(_) => "gpu",
         Player::Sw(_) => "sw",
     };
+    // Told right away, not with the reply: that only comes if the channel is
+    // live, and a tile has to draw once an offline channel comes online too.
+    bridge.send_event(a.events, serde_json::to_value(MpvEventMsg::Renderer { renderer }).unwrap());
+    crate::log!("[tile] {} {} on {renderer}", a.platform, a.channel);
     // New tiles always start muted (see useTiles.ts).
     player.set_property_string("mute", "yes");
 
@@ -473,15 +501,16 @@ pub fn add_stream(state: &AppState, bridge: &Bridge, args: Value) -> Result<Valu
         Tile { player, platform: a.platform.clone(), channel: a.channel.clone(), events: a.events },
     );
 
-    let resolved = streamlink::resolve_stream(&a.platform, &a.channel)?;
+    let resolved = resolve(&a.platform, &a.channel)?;
     let guard = state.tiles.lock().unwrap();
     // Removed while streamlink was resolving — nothing left to load into.
     if let Some(tile) = guard.get(&a.tile_id) {
+        tile.player.set_start(0.0);
         tile.player.set_paused(a.paused);
         tile.player.load_url(&resolved.url)?;
         send_metadata(bridge, a.events, &resolved);
     }
-    Ok(serde_json::json!({ "renderer": renderer }))
+    Ok(Value::Null)
 }
 
 #[derive(Deserialize)]
@@ -497,6 +526,15 @@ struct PausedArgs {
     paused: bool,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReloadArgs {
+    tile_id: String,
+    paused: bool,
+    /// Where a video continues, in seconds.
+    start: f64,
+}
+
 pub fn remove_stream(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
     let a: TileIdArgs = arg(&args)?;
     if let Some(tile) = state.tiles.lock().unwrap().remove(&a.tile_id) {
@@ -509,7 +547,7 @@ pub fn remove_stream(state: &AppState, _bridge: &Bridge, args: Value) -> Result<
 /// (used both for the manual "reload" button and frontend-driven auto-retry
 /// after a stream drop / URL expiry).
 pub fn reload_stream(state: &AppState, bridge: &Bridge, args: Value) -> Result<Value, String> {
-    let a: PausedArgs = arg(&args)?;
+    let a: ReloadArgs = arg(&args)?;
     // Don't hold the tiles lock across the slow streamlink subprocess call —
     // frame_consumed() needs this same lock on every rendered SW frame, for
     // every tile, so holding it here stalls every other tile's render loop
@@ -521,11 +559,12 @@ pub fn reload_stream(state: &AppState, bridge: &Bridge, args: Value) -> Result<V
             .ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
         (tile.platform.clone(), tile.channel.clone())
     };
-    let resolved = streamlink::resolve_stream(&platform, &channel)?;
+    let resolved = resolve(&platform, &channel)?;
     let guard = state.tiles.lock().unwrap();
     let tile = guard
         .get(&a.tile_id)
         .ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
+    tile.player.set_start(a.start);
     tile.player.set_paused(a.paused);
     tile.player.load_url(&resolved.url)?;
     // Picks up a title change since the tile was added.

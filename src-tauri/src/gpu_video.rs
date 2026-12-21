@@ -68,7 +68,7 @@ use crate::bridge::Bridge;
 use crate::host;
 use crate::mpv::{
     hwdec_option, property_string, ytdl_metadata, MpvEventMsg, MpvFree, MpvGetPropertyString, MpvObserveProperty,
-    PositionThrottle,
+    LoadErrors, MpvRequestLogMessages, PositionThrottle, MPV_EVENT_LOG_MESSAGE,
 };
 
 // ─── mpv OpenGL render API (client/render.h) — stable ABI, mirrors the
@@ -153,6 +153,7 @@ struct LibMpvGl {
     set_option_string: MpvSetOptionString,
     set_property_string: MpvSetPropertyString,
     wait_event: MpvWaitEvent,
+    request_log_messages: MpvRequestLogMessages,
     command_string: MpvCommandString,
     get_property_string: MpvGetPropertyString,
     observe_property: MpvObserveProperty,
@@ -189,6 +190,7 @@ fn get_libmpv(dll_path: &PathBuf) -> Result<Arc<LibMpvGl>, String> {
         set_option_string: sym!(b"mpv_set_option_string\0"),
         set_property_string: sym!(b"mpv_set_property_string\0"),
         wait_event: sym!(b"mpv_wait_event\0"),
+        request_log_messages: sym!(b"mpv_request_log_messages\0"),
         command_string: sym!(b"mpv_command_string\0"),
         get_property_string: sym!(b"mpv_get_property_string\0"),
         observe_property: sym!(b"mpv_observe_property\0"),
@@ -446,7 +448,7 @@ impl GpuVideoInstance {
         thread::spawn(move || {
             let _alive = crate::mpv::PlayerThread::start();
             if let Err(e) = worker.run(&init_tx) {
-                eprintln!("[gpu_video] worker {} failed: {e}", worker.visual_key);
+                crate::log!("[gpu_video] worker {} failed: {e}", worker.visual_key);
                 let _ = init_tx.send(Err(e));
             }
         });
@@ -717,7 +719,7 @@ impl Worker {
                     let _ = device.Commit();
                     VISUALS.with(|v| v.borrow_mut().insert(key, visual));
                 },
-                Err(e) => eprintln!("[gpu_video] CreateVisual failed: {e}"),
+                Err(e) => crate::log!("[gpu_video] CreateVisual failed: {e}"),
             }
         });
 
@@ -786,6 +788,7 @@ impl Worker {
             return Err(format!("mpv_initialize failed: {init_err}"));
         }
         unsafe {
+            (api.request_log_messages)(mpv, cstr("error").as_ptr());
             (api.observe_property)(mpv, 1, cstr("eof-reached").as_ptr(), MPV_FORMAT_FLAG);
             (api.observe_property)(mpv, 2, cstr("hwdec-current").as_ptr(), MPV_FORMAT_STRING);
             // For videos (VODs): pause state, length and position. Live
@@ -795,6 +798,7 @@ impl Worker {
             (api.observe_property)(mpv, 5, cstr("time-pos").as_ptr(), MPV_FORMAT_DOUBLE);
         }
         let mut position_throttle = PositionThrottle::default();
+        let mut load_errors = LoadErrors::default();
 
         let mut gl_init_params = MpvOpenGlInitParams {
             get_proc_address: mpv_get_proc_address,
@@ -819,7 +823,7 @@ impl Worker {
 
         *self.handle.lock().unwrap() = RawHandle(mpv);
         let _ = init_tx.send(Ok(()));
-        eprintln!("[gpu_video] worker {key} live");
+        crate::log!("[gpu_video] worker {key} live");
 
         let mut file_opened = false;
         while self.running.load(Ordering::Relaxed) {
@@ -833,8 +837,10 @@ impl Worker {
                     break;
                 }
                 match ev.event_id {
+                    MPV_EVENT_LOG_MESSAGE => unsafe { load_errors.add(ev.data) },
                     MPV_EVENT_FILE_LOADED => {
                         file_opened = true;
+                        load_errors.clear();
                         self.bridge.send_event(self.events_channel, serde_json::to_value(MpvEventMsg::FileLoaded).unwrap());
                         if let Some(meta) = ytdl_metadata(api.get_property_string, api.free, mpv) {
                             self.bridge.send_event(self.events_channel, serde_json::to_value(meta).unwrap());
@@ -847,7 +853,7 @@ impl Worker {
                             Some(unsafe { (*(ev.data as *const MpvEventEndFile)).reason })
                         };
                         if reason == Some(MPV_END_FILE_REASON_ERROR) {
-                            self.bridge.send_event(self.events_channel, serde_json::to_value(MpvEventMsg::FileEnded).unwrap());
+                            self.bridge.send_event(self.events_channel, serde_json::to_value(MpvEventMsg::FileEnded { error: load_errors.take() }).unwrap());
                         }
                     }
                     MPV_EVENT_PROPERTY_CHANGE if !ev.data.is_null() => {
@@ -913,8 +919,8 @@ impl Worker {
                             // Fall through to the normal teardown below
                             // rather than returning early and leaking mpv
                             // and the visual.
-                            eprintln!("[gpu_video] worker {key}: {e}");
-                            self.bridge.send_event(self.events_channel, serde_json::to_value(MpvEventMsg::FileEnded).unwrap());
+                            crate::log!("[gpu_video] worker {key}: {e}");
+                            self.bridge.send_event(self.events_channel, serde_json::to_value(MpvEventMsg::FileEnded { error: load_errors.take() }).unwrap());
                             break;
                         }
                     }
@@ -975,7 +981,7 @@ impl Worker {
                 }
             }
         });
-        eprintln!("[gpu_video] worker {key} stopped");
+        crate::log!("[gpu_video] worker {key} stopped");
         Ok(())
     }
 }

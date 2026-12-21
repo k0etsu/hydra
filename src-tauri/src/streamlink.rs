@@ -4,6 +4,8 @@
 
 use std::process::Command;
 
+use crate::failure::{FATAL, OFFLINE};
+
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
@@ -21,11 +23,6 @@ pub fn channel_url(platform: &str, channel: &str) -> Result<String, String> {
         other => Err(format!("unsupported platform: {other}")),
     }
 }
-
-/// Prefix of the error returned when the channel simply isn't live, so the
-/// frontend can tell "offline" apart from a real failure (see isOffline in
-/// useTiles.ts).
-pub const OFFLINE_PREFIX: &str = "offline: ";
 
 /// What mpv should load, plus the channel name/title when they're known up
 /// front (Twitch, from streamlink). YouTube's arrive later, from mpv's ytdl
@@ -94,7 +91,10 @@ fn parse_streamlink(channel: &str, success: bool, stdout: &[u8], stderr: &[u8]) 
             })
             .unwrap_or_else(|| "channel is likely offline".to_string());
         if msg.contains("No playable streams found") {
-            return Err(format!("{OFFLINE_PREFIX}{channel} is offline"));
+            if channel.starts_with("http") {
+                return Err(format!("{FATAL}This video isn't available"));
+            }
+            return Err(format!("{OFFLINE}{channel} is offline"));
         }
         return Err(format!("streamlink couldn't resolve {channel}: {msg}"));
     }
@@ -154,7 +154,7 @@ fn parse_youtube_live(channel: &str, success: bool, stdout: &[u8], stderr: &[u8]
         // Not live yet also counts as offline: once a stream ends, /live
         // often points at the channel's next *scheduled* stream instead.
         if ["not currently live", "will begin in", "Premieres in"].iter().any(|m| msg.contains(m)) {
-            return Err(format!("{OFFLINE_PREFIX}{channel} is offline"));
+            return Err(format!("{OFFLINE}{channel} is offline"));
         }
         return Err(format!("yt-dlp couldn't resolve {channel}: {msg}"));
     }
@@ -223,6 +223,8 @@ mod tests {
     fn streamlink_errors() {
         let offline = br#"{"error": "No playable streams found on this URL: https://twitch.tv/x"}"#;
         assert_eq!(err(parse_streamlink("x", false, offline, b"")), "offline: x is offline");
+        let gone = err(parse_streamlink("https://www.twitch.tv/videos/1", false, offline, b""));
+        assert_eq!(gone, "fatal: This video isn't available");
         let other = err(parse_streamlink("x", false, b"not json", b"first\nUnable to open URL\n\n"));
         assert_eq!(other, "streamlink couldn't resolve x: Unable to open URL");
         assert!(err(parse_streamlink("x", true, b"{}", b"")).contains("no URL"));
@@ -251,6 +253,6 @@ mod tests {
         ] {
             assert_eq!(err(parse_youtube_live("@x", false, b"", msg.as_bytes())), "offline: @x is offline");
         }
-        assert!(!err(parse_youtube_live("@x", false, b"", b"ERROR: Sign in")).starts_with(OFFLINE_PREFIX));
+        assert!(!err(parse_youtube_live("@x", false, b"", b"ERROR: Sign in")).starts_with(OFFLINE));
     }
 }

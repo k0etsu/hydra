@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { logError } from "../log";
 import { onMounted, ref } from "vue";
 import { invoke, onWindowChange } from "../bridge";
 import { parseInput } from "../links";
@@ -24,7 +25,7 @@ onMounted(async () => {
 });
 
 function windowAction(action: "minimize" | "toggleMaximize" | "close") {
-  void invoke("window_control", { action }).catch((e) => console.error("window_control failed", e));
+  void invoke("window_control", { action }).catch((e) => logError("window_control failed", e));
 }
 
 function submit() {

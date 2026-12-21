@@ -1,3 +1,4 @@
+import { logError } from "./log";
 import { computed, ref } from "vue";
 import { invoke } from "./bridge";
 import type { Settings } from "./useSettings";
@@ -48,7 +49,7 @@ export function useUpdates(
         latestUrl: release.html_url,
       });
     } catch (e) {
-      console.error("update check failed", e);
+      logError("update check failed", e);
       failed.value = true;
     } finally {
       checking.value = false;
@@ -71,7 +72,7 @@ export function useUpdates(
 
   function openRelease() {
     const url = settings.latestUrl ?? RELEASES_PAGE;
-    invoke("open_url", { url }).catch((e) => console.error("open_url failed", e));
+    invoke("open_url", { url }).catch((e) => logError("open_url failed", e));
   }
 
   function skip() {

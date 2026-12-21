@@ -591,7 +591,7 @@ fn save_window_state(hwnd: HWND) {
         commands::write_data_file(&path, &json)
     });
     if let Err(e) = result {
-        eprintln!("[host] couldn't save window state: {e}");
+        crate::log!("[host] couldn't save window state: {e}");
     }
 }
 
@@ -784,7 +784,8 @@ type CommandFn = fn(&AppState, &Bridge, serde_json::Value) -> std::result::Resul
 
 fn lookup_command(cmd: &str) -> Option<CommandFn> {
     Some(match cmd {
-        "debug_log" => commands::debug_log,
+        "log" => commands::log,
+        "open_data_folder" => commands::open_data_folder,
         "save_layout" => commands::save_layout,
         "load_layout" => commands::load_layout,
         "reset_streams" => commands::reset_streams,
@@ -818,15 +819,21 @@ fn lookup_command(cmd: &str) -> Option<CommandFn> {
     })
 }
 
-/// Dispatches one decoded invoke message on a fresh thread — several
-/// commands block on a slow streamlink subprocess call or mpv
-/// initialization, and this handler runs on the webview's own UI thread
-/// (WebMessageReceived), so running them inline would freeze the whole
-/// window's message pump (and every other tile's playback) for as long as
-/// that takes. Tauri used to do this thread dispatch for us automatically;
-/// nothing here does it unless we do it ourselves.
+/// Commands that wait on another program (streamlink, yt-dlp, the shell).
+fn is_slow(cmd: &str) -> bool {
+    matches!(cmd, "add_stream" | "reload_stream" | "check_live" | "open_url" | "open_data_folder")
+}
+
+/// Runs a command from the page off this thread, which has the window to
+/// look after. Quick ones share one worker, in the order they were sent, so
+/// the last of several volume changes also lands last; slow ones each get a
+/// thread, so they don't hold up the rest.
 fn dispatch_ipc_command(state: Arc<AppState>, bridge: Bridge, msg: InvokeMessage) {
-    std::thread::spawn(move || {
+    type Job = Box<dyn FnOnce() + Send>;
+    static WORKER: std::sync::OnceLock<mpsc::Sender<Job>> = std::sync::OnceLock::new();
+
+    let slow = is_slow(&msg.cmd);
+    let job: Job = Box::new(move || {
         let result = match lookup_command(&msg.cmd) {
             Some(f) => f(&state, &bridge, msg.args),
             None => Err(format!("unknown command: {}", msg.cmd)),
@@ -836,6 +843,16 @@ fn dispatch_ipc_command(state: Arc<AppState>, bridge: Bridge, msg: InvokeMessage
             Err(e) => bridge.reply_err(msg.id, e),
         }
     });
+    if slow {
+        std::thread::spawn(job);
+        return;
+    }
+    let worker = WORKER.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<Job>();
+        std::thread::spawn(move || rx.into_iter().for_each(|job| job()));
+        tx
+    });
+    let _ = worker.send(job);
 }
 
 fn setup_ipc_bridge(webview: &ICoreWebView2, state: Arc<AppState>, bridge: Bridge) -> webview2_com::Result<()> {
@@ -864,7 +881,7 @@ fn setup_ipc_bridge(webview: &ICoreWebView2, state: Arc<AppState>, bridge: Bridg
                             dispatch_ipc_command(state.clone(), bridge.clone(), msg);
                         }
                         Ok(_) => {}
-                        Err(e) => eprintln!("[host] bad IPC message from JS: {e}"),
+                        Err(e) => crate::log!("[host] bad IPC message from JS: {e}"),
                     }
                 }
                 Ok(())
@@ -985,7 +1002,7 @@ pub fn run(ui: Ui, state: Arc<AppState>) -> windows::core::Result<()> {
     let url = HSTRING::from(navigate_url);
     unsafe { webview.Navigate(&url)? };
 
-    eprintln!("[host] main window is live");
+    crate::log!("[host] main window is live");
 
     let mut msg = MSG::default();
     unsafe {

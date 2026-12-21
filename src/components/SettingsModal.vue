@@ -9,6 +9,7 @@ const emit = defineEmits<{
   change: [changes: Partial<Settings>];
   close: [];
   showShortcuts: [];
+  openLog: [];
 }>();
 
 // Matches volume-max in the players' mpv options.
@@ -102,6 +103,15 @@ const MAX_VOLUME = 150;
           @change="emit('change', { debugInfo: ($event.target as HTMLInputElement).checked })"
         />
       </label>
+      <div class="row">
+        <div class="text">
+          <span class="label">Log file</span>
+          <p>hydra.log says what went wrong; attach it to a bug report.</p>
+        </div>
+        <div class="actions">
+          <button class="button" @click="emit('openLog')">Open folder</button>
+        </div>
+      </div>
     </div>
 
     <h3>Help</h3>

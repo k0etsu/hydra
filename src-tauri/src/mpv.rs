@@ -81,6 +81,48 @@ pub type MpvObserveProperty =
     unsafe extern "C" fn(*mut c_void, u64, *const c_char, c_int) -> c_int;
 type MpvWaitEvent = unsafe extern "C" fn(*mut c_void, c_double) -> *mut MpvEvent;
 type MpvCommandString = unsafe extern "C" fn(*mut c_void, *const c_char) -> c_int;
+pub type MpvRequestLogMessages = unsafe extern "C" fn(*mut c_void, *const c_char) -> c_int;
+pub(crate) const MPV_EVENT_LOG_MESSAGE: c_int = 2;
+
+#[repr(C)]
+struct MpvEventLogMessage {
+    prefix: *const c_char,
+    level: *const c_char,
+    text: *const c_char,
+    log_level: c_int,
+}
+
+/// Collects mpv's error messages while a file loads, as END_FILE itself only
+/// says "loading failed". yt-dlp's own explanation is among them.
+#[derive(Default)]
+pub(crate) struct LoadErrors(String);
+
+impl LoadErrors {
+    /// data: a LOG_MESSAGE event's (requested at level "error").
+    pub(crate) unsafe fn add(&mut self, data: *const c_void) {
+        if data.is_null() {
+            return;
+        }
+        let msg = unsafe { &*(data as *const MpvEventLogMessage) };
+        let text = |p: *const c_char| unsafe { std::ffi::CStr::from_ptr(p) }.to_string_lossy();
+        let line = format!("{}: {}", text(msg.prefix), text(msg.text).trim_end());
+        crate::log!("[mpv] {line}");
+        if self.0.len() < 4000 {
+            self.0.push_str(&line);
+            self.0.push('\n');
+        }
+    }
+
+    /// The failure for the page; starts over for the next file.
+    pub(crate) fn take(&mut self) -> String {
+        crate::failure::describe(&std::mem::take(&mut self.0))
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
 /// Limits playback-position events (time-pos changes every frame) to about
 /// two a second, plus one right after a jump (a seek), per player.
 #[derive(Default)]
@@ -151,6 +193,7 @@ struct LibMpv {
     set_property_string: MpvSetPropertyString,
     observe_property: MpvObserveProperty,
     wait_event: MpvWaitEvent,
+    request_log_messages: MpvRequestLogMessages,
     command_string: MpvCommandString,
     get_property_string: MpvGetPropertyString,
     free: MpvFree,
@@ -190,6 +233,7 @@ unsafe fn load_libmpv(dll_path: &PathBuf) -> Result<LibMpv, String> {
         set_property_string: sym!(b"mpv_set_property_string\0"),
         observe_property: sym!(b"mpv_observe_property\0"),
         wait_event: sym!(b"mpv_wait_event\0"),
+        request_log_messages: sym!(b"mpv_request_log_messages\0"),
         command_string: sym!(b"mpv_command_string\0"),
         get_property_string: sym!(b"mpv_get_property_string\0"),
         free: sym!(b"mpv_free\0"),
@@ -247,8 +291,11 @@ fn encode_frame(width: u32, height: u32, pixels: &[u8]) -> serde_json::Value {
 #[derive(Clone, serde::Serialize)]
 #[serde(tag = "event", content = "data")]
 pub enum MpvEventMsg {
+    /// Which renderer the tile got ("gpu" or "sw"), as soon as it's known.
+    Renderer { renderer: &'static str },
     FileLoaded,
-    FileEnded,
+    /// Loading failed or the stream broke off. error: see failure.rs.
+    FileEnded { error: String },
     TimeUpdate { seconds: f64 },
     DurationChange { seconds: f64 },
     PauseChange { paused: bool },
@@ -437,6 +484,7 @@ impl MpvInstance {
             }
 
             unsafe {
+                (api.request_log_messages)(mpv, cstr("error").as_ptr());
                 (api.observe_property)(mpv, 1, cstr("time-pos").as_ptr(), MPV_FORMAT_DOUBLE);
                 (api.observe_property)(mpv, 2, cstr("duration").as_ptr(), MPV_FORMAT_DOUBLE);
                 (api.observe_property)(mpv, 3, cstr("pause").as_ptr(), MPV_FORMAT_FLAG);
@@ -477,6 +525,7 @@ impl MpvInstance {
             let mut pending_since: Option<Instant> = None;
 
             let mut position_throttle = PositionThrottle::default();
+            let mut load_errors = LoadErrors::default();
             while running_for_thread.load(Ordering::Relaxed) {
                 for _ in 0..64 {
                     let ev_ptr = unsafe { (api.wait_event)(mpv, 0.0) };
@@ -488,8 +537,10 @@ impl MpvInstance {
                         break;
                     }
                     match ev.event_id {
+                        MPV_EVENT_LOG_MESSAGE => unsafe { load_errors.add(ev.data) },
                         MPV_EVENT_FILE_LOADED => {
                             file_opened = true;
+                            load_errors.clear();
                             bridge_for_thread.send_event(
                                 events_channel,
                                 serde_json::to_value(MpvEventMsg::FileLoaded).unwrap(),
@@ -517,7 +568,7 @@ impl MpvInstance {
                             if reason == Some(MPV_END_FILE_REASON_ERROR) {
                                 bridge_for_thread.send_event(
                                     events_channel,
-                                    serde_json::to_value(MpvEventMsg::FileEnded).unwrap(),
+                                    serde_json::to_value(MpvEventMsg::FileEnded { error: load_errors.take() }).unwrap(),
                                 );
                             }
                         }
@@ -706,7 +757,6 @@ impl MpvInstance {
     }
 
     pub fn load_url(&self, url: &str) -> Result<(), String> {
-        eprintln!("[mpv] load_url called at {:?}: {url}", std::time::Instant::now());
         let api = get_libmpv(&self.dll_path)?;
         let escaped = url.replace('"', "\\\"");
         let cmd = format!("loadfile \"{escaped}\"");
