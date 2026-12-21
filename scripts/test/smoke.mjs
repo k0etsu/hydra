@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fakeTools, launch, segments, serve, sleep, testVideo } from "./app.mjs";
+import { fakeTools, launch, segments, serve, sleep, testVideo, windowState } from "./app.mjs";
 
 const LENGTH = 90;
 const spec = { size: "1280x720", fps: 30, seconds: LENGTH, bitrate: "2M" };
@@ -282,9 +282,66 @@ async function runFailures() {
   }
 }
 
+async function runWindow() {
+  const PLACE = [140, 120, 1100, 760];
+  let saved;
+  const first = await launch({ tiles: [] });
+  const failed = await report("Window", first, {
+    async "has Windows' edges and the page's title bar"() {
+      const { rect, client, scale } = await windowState(first, "-Do", "move", "-Rect", PLACE.join());
+      assert.deepEqual(rect, PLACE);
+      // No caption above the page, only the frame at the sides and bottom.
+      assert.ok(rect[3] - client[1] < 12 * scale, `${rect} ${client}`);
+      const [w, h] = PLACE.slice(2);
+      const bar = Math.round(18 * scale);
+      const menu = await first.evaluate(`(() => { const r = document.querySelector("button.menu").getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+      const side = (rect[2] - client[0]) / 2;
+      const points = [[w / 2, 2], [2, h / 2], [w - 2, h / 2], [w / 2, h - 2], [2, 2], [side + 140 * scale, bar], [side + menu[0] * scale, menu[1] * scale], [w / 2, h / 2]];
+      const { hits } = await windowState(first, "-Hit", points.map((p) => p.map(Math.round).join()).join(" "));
+      // Top, left, right, bottom, top left, caption, a button, the page.
+      assert.deepEqual(hits, [12, 10, 11, 15, 13, 2, 1, 1]);
+    },
+    async "the page follows its size"() {
+      const { client, scale } = await windowState(first);
+      const size = await first.evaluate("[innerWidth, innerHeight]");
+      assert.deepEqual(size.map((n) => Math.round(n * scale)), client);
+    },
+    async "maximizes, and restores"() {
+      const max = await windowState(first, "-Do", "maximize");
+      assert.ok(max.maximized);
+      const size = await first.evaluate("[innerWidth, innerHeight]");
+      assert.deepEqual(size.map((n) => Math.round(n * max.scale)), max.client);
+      assert.deepEqual((await windowState(first, "-Do", "restore")).rect, PLACE);
+    },
+    async "comes back from fullscreen where it was"() {
+      const set = (on) => first.evaluate(`window.__hostBridge.invoke("set_fullscreen", { on: ${on} })`);
+      await set(true);
+      const { rect, client } = await windowState(first);
+      assert.deepEqual(client, rect.slice(2), "no frame");
+      await set(false);
+      assert.deepEqual((await windowState(first)).rect, PLACE);
+    },
+    async "is saved when closing"() {
+      await windowState(first, "-Do", "maximize");
+      assert.equal((await first.close()).code, 0);
+      saved = first.dataFile("window.json");
+      assert.equal(saved.maximized, true);
+    },
+  });
+  if (!saved) return failed;
+  const second = await launch({ tiles: [], savedWindow: saved });
+  return failed + (await report("Window, next start", second, {
+    async "is maximized again, over its old place"() {
+      assert.ok((await windowState(second)).maximized);
+      assert.deepEqual((await windowState(second, "-Do", "restore")).rect, PLACE);
+    },
+  }));
+}
+
 const results = await Promise.allSettled([
   run("GPU renderer", {}), run("Software renderer", { HYDRA_FORCE_SW: "1" }),
   runFailures(),
+  runWindow(),
 ]);
 server.close();
 for (const r of results) if (r.status === "rejected") console.error(r.reason);

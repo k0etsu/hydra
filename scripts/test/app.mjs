@@ -3,7 +3,7 @@
 // its own data and temp folders, local test videos instead of the network,
 // and input over the DevTools protocol, so it doesn't touch your own Hydra,
 // mouse or keyboard.
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createServer as createSocket } from "node:net";
@@ -12,8 +12,8 @@ import { basename, join } from "node:path";
 
 const root = join(import.meta.dirname, "..", "..");
 // HYDRA_EXE: another build, e.g. an older release to compare with.
-const exe = process.env.HYDRA_EXE ?? join(root, "src-tauri", "target", "release", "hydra.exe");
-const ffmpeg = join(root, "src-tauri", "tools", "streamlink", "ffmpeg", "ffmpeg.exe");
+const exe = process.env.HYDRA_EXE ?? join(root, "host", "target", "release", "hydra.exe");
+const ffmpeg = join(root, "host", "tools", "streamlink", "ffmpeg", "ffmpeg.exe");
 const cache = join(root, "node_modules", ".cache", "hydra-test");
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -112,7 +112,18 @@ const KEYS = {
 };
 
 /** tiles to restore at startup: [{id, url}], or {id, platform, channel}. */
-export async function launch({ tiles, env = {}, settings = {} }) {
+/** What Windows says about a test copy's window (window.ps1). */
+export function windowState(app, ...args) {
+  const script = join(root, "scripts", "test", "window.ps1");
+  return new Promise((resolve, reject) =>
+    execFile("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-Id", app.pid, ...args], (e, out) =>
+      e ? reject(e) : resolve(JSON.parse(out))
+    )
+  );
+}
+
+/** savedWindow: a window.json from an earlier run. */
+export async function launch({ tiles, env = {}, settings = {}, savedWindow }) {
   if (!existsSync(exe)) throw new Error("no release build: run npm run build:release first");
   const dir = mkdtempSync(join(tmpdir(), "hydra-test-"));
   const data = join(dir, "appdata", "hydra");
@@ -120,6 +131,7 @@ export async function launch({ tiles, env = {}, settings = {} }) {
   mkdirSync(join(dir, "temp"));
   writeFileSync(join(data, "layout.json"), JSON.stringify(tiles.map((t) => ({ id: t.id, platform: t.platform ?? "youtube", channel: t.channel ?? t.url }))));
   writeFileSync(join(data, "settings.json"), JSON.stringify({ checkUpdates: false, debugInfo: true, ...settings }));
+  if (savedWindow) writeFileSync(join(data, "window.json"), JSON.stringify(savedWindow));
   writeFileSync(join(data, "yt-dlp-updated"), ""); // no yt-dlp update either
 
   const port = await freePort();
