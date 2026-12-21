@@ -81,6 +81,26 @@ pub type MpvObserveProperty =
     unsafe extern "C" fn(*mut c_void, u64, *const c_char, c_int) -> c_int;
 type MpvWaitEvent = unsafe extern "C" fn(*mut c_void, c_double) -> *mut MpvEvent;
 type MpvCommandString = unsafe extern "C" fn(*mut c_void, *const c_char) -> c_int;
+/// Player threads (both renderers) still running, so shutdown can wait for
+/// them to release mpv and the GPU before the process ends (see lib.rs).
+pub(crate) static LIVE_PLAYERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Counts its thread in LIVE_PLAYERS for as long as it's alive.
+pub(crate) struct PlayerThread;
+
+impl PlayerThread {
+    pub(crate) fn start() -> Self {
+        LIVE_PLAYERS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        PlayerThread
+    }
+}
+
+impl Drop for PlayerThread {
+    fn drop(&mut self) {
+        LIVE_PLAYERS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 /// mpv's hwdec setting: `HYDRA_HWDEC` if set (to try a specific decoder),
 /// else `default`.
 pub(crate) fn hwdec_option(default: &str) -> String {
@@ -291,6 +311,7 @@ impl MpvInstance {
         let dll_path_for_instance = dll_path.clone();
 
         thread::spawn(move || {
+            let _alive = PlayerThread::start();
             let api = match get_libmpv(&dll_path) {
                 Ok(a) => a,
                 Err(e) => {

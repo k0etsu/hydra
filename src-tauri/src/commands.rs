@@ -380,6 +380,14 @@ pub fn check_live(_state: &AppState, _bridge: &Bridge, args: Value) -> Result<Va
 /// previous page would otherwise keep running — SW tiles decoding unseen,
 /// and GPU tiles' visuals still painting over the fresh page with no DOM
 /// tile left to remove them from.
+/// Asks every player to stop (app shutdown). Returns at once; their threads
+/// finish on their own (mpv::LIVE_PLAYERS).
+pub(crate) fn stop_all_players(state: &AppState) {
+    for (_, tile) in state.tiles.lock().unwrap().drain() {
+        tile.player.quit();
+    }
+}
+
 pub fn reset_streams(state: &AppState, _bridge: &Bridge, _args: Value) -> Result<Value, String> {
     for (_, tile) in state.tiles.lock().unwrap().drain() {
         tile.player.quit();

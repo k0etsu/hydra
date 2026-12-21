@@ -440,6 +440,7 @@ impl GpuVideoInstance {
             pending_size: pending_size.clone(),
         };
         thread::spawn(move || {
+            let _alive = crate::mpv::PlayerThread::start();
             if let Err(e) = worker.run(&init_tx) {
                 eprintln!("[gpu_video] worker {} failed: {e}", worker.visual_key);
                 let _ = init_tx.send(Err(e));

@@ -39,9 +39,35 @@ pub fn run() {
             }
         }
     };
-    if let Err(e) = host::run(ui, state) {
+    let result = host::run(ui, state.clone());
+    if let Err(e) = &result {
         fatal(&format!("Hydra couldn't start: {e}"));
     }
+    shut_down(&state, if result.is_ok() { 0 } else { 1 });
+}
+
+/// Ends the process once the window has closed. Players are stopped first,
+/// and their threads get a few seconds to release mpv and their OpenGL
+/// contexts. Then the process ends outright, skipping the DLL unload step
+/// of a normal exit: there, with player threads killed mid-flight, AMD's
+/// OpenGL driver could deadlock, leaving hydra.exe running with no window
+/// (and its files locked) after the window was closed.
+fn shut_down(state: &AppState, code: u32) -> ! {
+    use std::sync::atomic::Ordering;
+    commands::stop_all_players(state);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while mpv::LIVE_PLAYERS.load(Ordering::SeqCst) > 0 && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let left = mpv::LIVE_PLAYERS.load(Ordering::SeqCst);
+    if left > 0 {
+        eprintln!("[shutdown] {left} player thread(s) still running; ending anyway");
+    }
+    use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+    unsafe {
+        let _ = TerminateProcess(GetCurrentProcess(), code);
+    }
+    std::process::exit(code as i32)
 }
 
 /// Release builds have no console, so errors that stop Hydra also get a
