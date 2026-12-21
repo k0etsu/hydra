@@ -115,8 +115,8 @@ watch(
 );
 
 /** M: mute/unmute the selected tile. C: toggle its compressor. F:
- * fullscreen it. Space: pause it. ← / →, Ctrl+← / →, ↑ / ↓: skip a video
- * 5, 30, 60 s. ?: the shortcuts panel. Esc: leave fullscreen, else close
+ * fullscreen it. On videos, not live streams: Space pauses, ← / →,
+ * Ctrl+← / → and ↑ / ↓ skip 5, 30 and 60 s. ?: the shortcuts panel. Esc: leave fullscreen, else close
  * the favorites panel, else deselect and mute all. Ignored while typing in a
  * text field (Esc there just leaves the field). Keep ShortcutsModal.vue in
  * sync. */

@@ -1,6 +1,6 @@
 import { reactive, ref, shallowReactive } from "vue";
 import { invoke, Channel, onWindowChange, serializedSave } from "./bridge";
-import { isVod, tileLabel, type MpvEventMsg, type Platform, type TileState } from "./types";
+import { tileLabel, type MpvEventMsg, type Platform, type TileState } from "./types";
 
 // Frame payload shape over the bridge (see mpv.rs's encode_frame): unlike
 // Tauri's old Channel<Response>, which could ship this as a raw binary
@@ -449,10 +449,14 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
     tile.flash = { text, n: (tile.flash?.n ?? 0) + 1 };
   }
 
-  /** Space: pause or play the tile (live streams too). */
+  // Both only work on videos: a live stream isn't pausable, and could only
+  // skip within the few seconds Hydra has buffered. They check tile.live
+  // rather than isVod, as mpv can lose the duration for a moment mid-skip.
+
+  /** Space: pause or play a video. */
   async function togglePause(id: string) {
     const tile = findTile(id);
-    if (!tile || tile.status !== "playing") return;
+    if (!tile || tile.status !== "playing" || tile.live !== false) return;
     try {
       await invoke("toggle_pause", { tileId: id });
     } catch (e) {
@@ -460,11 +464,10 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
     }
   }
 
-  /** Arrow keys: skip a video (VOD) forward or back. Live streams can only
-   * move within the few seconds Hydra has buffered, so they don't. */
+  /** Arrow keys: skip a video forward or back. */
   async function seek(id: string, seconds: number) {
     const tile = findTile(id);
-    if (!tile || tile.status !== "playing" || !isVod(tile)) return;
+    if (!tile || tile.status !== "playing" || tile.live !== false) return;
     flash(tile, `${seconds > 0 ? "+" : "−"}${Math.abs(seconds)} s`);
     try {
       await invoke("seek", { tileId: id, seconds });

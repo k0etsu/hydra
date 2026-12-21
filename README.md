@@ -88,7 +88,7 @@ skipped with the keyboard once selected: **Space** pauses or plays, **← / →*
 length. When a video ends, its tile says so; **reload** plays it again. ♡ on a video saves the
 channel it belongs to.
 
-Live streams can be paused too, but not skipped.
+Live streams can't be paused or skipped.
 
 ### Sound
 
@@ -115,7 +115,7 @@ Press `?` in Hydra to see them all, mouse actions included.
 | `M` | Mute or unmute the selected tile (it stays selected) |
 | `C` | Turn the selected tile's audio compressor on or off |
 | `F` | Fullscreen the selected tile (fills the monitor); `F` again to go back |
-| `Space` | Pause or play the selected tile |
+| `Space` | Pause or play a video |
 | `←` / `→` | Skip a video back or forward 5 seconds |
 | `Ctrl`+`←` / `→` | Skip a video back or forward 30 seconds |
 | `↓` / `↑` | Skip a video back or forward 60 seconds |
