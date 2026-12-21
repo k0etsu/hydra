@@ -81,6 +81,18 @@ pub type MpvObserveProperty =
     unsafe extern "C" fn(*mut c_void, u64, *const c_char, c_int) -> c_int;
 type MpvWaitEvent = unsafe extern "C" fn(*mut c_void, c_double) -> *mut MpvEvent;
 type MpvCommandString = unsafe extern "C" fn(*mut c_void, *const c_char) -> c_int;
+/// mpv's hwdec setting: `HYDRA_HWDEC` if set (to try a specific decoder),
+/// else `default`.
+pub(crate) fn hwdec_option(default: &str) -> String {
+    std::env::var("HYDRA_HWDEC").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| default.to_string())
+}
+
+/// MPV_FORMAT_STRING property data: a pointer to a C string.
+pub(crate) unsafe fn property_string(data: *mut c_void) -> Option<String> {
+    let s = unsafe { *(data as *const *const c_char) };
+    (!s.is_null()).then(|| unsafe { std::ffi::CStr::from_ptr(s) }.to_string_lossy().into_owned())
+}
+
 pub type MpvGetPropertyString = unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_char;
 pub type MpvFree = unsafe extern "C" fn(*mut c_void);
 type MpvRenderContextCreate =
@@ -200,6 +212,9 @@ pub enum MpvEventMsg {
     TimeUpdate { seconds: f64 },
     DurationChange { seconds: f64 },
     PauseChange { paused: bool },
+    /// The decoder mpv is using: a hwdec name like "nvdec" or
+    /// "d3d11va-copy", or "no" for software decoding.
+    Decoder { hwdec: String },
     /// Played to the end. With keep-open, mpv just holds the last frame
     /// when a live stream finishes (no END_FILE), so this is the only sign.
     Ended,
@@ -290,6 +305,10 @@ impl MpvInstance {
                 return;
             }
 
+            // Hardware decoders that copy frames back to system memory,
+            // which the sw render API needs (see the hwdec comment below):
+            // NVIDIA's first, then the ones every modern GPU has.
+            let hwdec = hwdec_option("nvdec-copy,d3d11va-copy,dxva2-copy");
             let opts: &[(&str, &str)] = &[
                 ("keep-open", "yes"),
                 ("idle", "yes"),
@@ -316,7 +335,7 @@ impl MpvInstance {
                 // frame back to system memory, which the sw render API
                 // needs — cuts CPU decode load a lot with several
                 // concurrent tiles, vs. hwdec=no (fully CPU-bound decode).
-                ("hwdec", "auto-copy"),
+                ("hwdec", hwdec.as_str()),
                 ("vo", "libmpv"),
                 // xivod-local never needed these: it plays one local file at
                 // a time, decoded from disk with no other instance competing
@@ -369,6 +388,7 @@ impl MpvInstance {
                 (api.observe_property)(mpv, 2, cstr("duration").as_ptr(), MPV_FORMAT_DOUBLE);
                 (api.observe_property)(mpv, 3, cstr("pause").as_ptr(), MPV_FORMAT_FLAG);
                 (api.observe_property)(mpv, 4, cstr("eof-reached").as_ptr(), MPV_FORMAT_FLAG);
+                (api.observe_property)(mpv, 5, cstr("hwdec-current").as_ptr(), MPV_FORMAT_STRING);
             }
 
             let api_type = cstr("sw");
@@ -474,6 +494,14 @@ impl MpvInstance {
                                         serde_json::to_value(MpvEventMsg::DurationChange { seconds: v })
                                             .unwrap(),
                                     );
+                                }
+                                ("hwdec-current", MPV_FORMAT_STRING) => {
+                                    if let Some(hwdec) = unsafe { property_string(prop.data) } {
+                                        bridge_for_thread.send_event(
+                                            events_channel,
+                                            serde_json::to_value(MpvEventMsg::Decoder { hwdec }).unwrap(),
+                                        );
+                                    }
                                 }
                                 ("eof-reached", MPV_FORMAT_FLAG) => {
                                     if unsafe { *(prop.data as *const c_int) } != 0 {

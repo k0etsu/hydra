@@ -13,6 +13,8 @@ const props = defineProps<{
   selectedId: string | null;
   // When set, only this tile shows, filling the grid (F in App.vue).
   fullscreenId: string | null;
+  // Show each tile's renderer and decoder (sidebar checkbox).
+  debug: boolean;
 }>();
 const emit = defineEmits<{
   remove: [id: string];
@@ -121,6 +123,7 @@ const rows = computed(() => Math.max(1, Math.ceil(visibleCount.value / cols.valu
           'fs-hidden': fullscreenId !== null && fullscreenId !== tile.id,
         }"
         :selected="selectedId === tile.id"
+        :debug="debug"
         @remove="(id) => emit('remove', id)"
         @reload="(id) => emit('reload', id)"
         @focus="(id) => emit('focus', id)"
@@ -143,6 +146,7 @@ const rows = computed(() => Math.max(1, Math.ceil(visibleCount.value / cols.valu
           'fs-hidden': fullscreenId !== null && fullscreenId !== tile.id,
         }"
         :selected="selectedId === tile.id"
+        :debug="debug"
         @remove="(id) => emit('remove', id)"
         @reload="(id) => emit('reload', id)"
         @focus="(id) => emit('focus', id)"

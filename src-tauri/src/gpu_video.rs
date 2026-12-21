@@ -66,7 +66,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::bridge::Bridge;
 use crate::host;
-use crate::mpv::{ytdl_metadata, MpvEventMsg, MpvFree, MpvGetPropertyString, MpvObserveProperty};
+use crate::mpv::{hwdec_option, property_string, ytdl_metadata, MpvEventMsg, MpvFree, MpvGetPropertyString, MpvObserveProperty};
 
 // ─── mpv OpenGL render API (client/render.h) — stable ABI, mirrors the
 // MPV_RENDER_PARAM_SW_* constants already hand-declared in mpv.rs ───────────
@@ -77,11 +77,14 @@ const MPV_RENDER_PARAM_OPENGL_INIT_PARAMS: c_int = 2;
 const MPV_RENDER_PARAM_OPENGL_FBO: c_int = 3;
 const MPV_RENDER_UPDATE_FRAME: u64 = 1;
 
+const DEFAULT_HWDEC: &str = "nvdec,d3d11va-copy";
+
 const MPV_EVENT_NONE: c_int = 0;
 const MPV_EVENT_END_FILE: c_int = 7;
 const MPV_EVENT_FILE_LOADED: c_int = 8;
 const MPV_EVENT_PROPERTY_CHANGE: c_int = 22;
 const MPV_END_FILE_REASON_ERROR: c_int = 4;
+const MPV_FORMAT_STRING: c_int = 1;
 const MPV_FORMAT_FLAG: c_int = 3;
 
 #[repr(C)]
@@ -720,6 +723,13 @@ impl Worker {
             return Err("mpv_create failed".into());
         }
 
+        // Hardware decoders, tried in order: nvdec (NVIDIA, straight to
+        // OpenGL), then d3d11va-copy, which decodes on any modern GPU (AMD,
+        // Intel) and copies frames back. The direct d3d11va and dxva2 modes
+        // don't work with this OpenGL context (tested: CPU decoding even on
+        // NVIDIA), so plain "auto" left other GPUs decoding on the CPU.
+        // HYDRA_HWDEC overrides this to try a specific decoder.
+        let hwdec = hwdec_option(DEFAULT_HWDEC);
         let opts: &[(&str, &str)] = &[
             ("keep-open", "yes"),
             ("idle", "yes"),
@@ -742,7 +752,7 @@ impl Worker {
             // reject them.
             ("input-media-keys", "no"),
             ("media-controls", "no"),
-            ("hwdec", "auto"),
+            ("hwdec", hwdec.as_str()),
             ("vo", "libmpv"),
             // Only matters when hwdec can't handle a stream and mpv falls
             // back to CPU decode — same N-concurrent-decodes reasoning as
@@ -767,7 +777,10 @@ impl Worker {
             unsafe { (api.terminate_destroy)(mpv) };
             return Err(format!("mpv_initialize failed: {init_err}"));
         }
-        unsafe { (api.observe_property)(mpv, 1, cstr("eof-reached").as_ptr(), MPV_FORMAT_FLAG) };
+        unsafe {
+            (api.observe_property)(mpv, 1, cstr("eof-reached").as_ptr(), MPV_FORMAT_FLAG);
+            (api.observe_property)(mpv, 2, cstr("hwdec-current").as_ptr(), MPV_FORMAT_STRING);
+        }
 
         let mut gl_init_params = MpvOpenGlInitParams {
             get_proc_address: mpv_get_proc_address,
@@ -823,10 +836,15 @@ impl Worker {
                             self.bridge.send_event(self.events_channel, serde_json::to_value(MpvEventMsg::FileEnded).unwrap());
                         }
                     }
-                    // See MpvEventMsg::Ended.
                     MPV_EVENT_PROPERTY_CHANGE if !ev.data.is_null() => {
                         let prop = unsafe { &*(ev.data as *const MpvEventProperty) };
                         let name = unsafe { std::ffi::CStr::from_ptr(prop.name) };
+                        if name.to_bytes() == b"hwdec-current" && prop.format == MPV_FORMAT_STRING && !prop.data.is_null() {
+                            if let Some(hwdec) = unsafe { property_string(prop.data) } {
+                                self.bridge.send_event(self.events_channel, serde_json::to_value(MpvEventMsg::Decoder { hwdec }).unwrap());
+                            }
+                        }
+                        // See MpvEventMsg::Ended.
                         if name.to_bytes() == b"eof-reached"
                             && prop.format == MPV_FORMAT_FLAG
                             && !prop.data.is_null()

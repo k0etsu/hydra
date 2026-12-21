@@ -32,6 +32,9 @@ const {
 
 const favs = useFavorites();
 const favoritesOpen = ref(false);
+// Renderer/decoder info on tiles; the checkbox at the bottom of the sidebar.
+const debugInfo = ref(localStorage.getItem("hydra.debugInfo") === "1");
+watch(debugInfo, (on) => localStorage.setItem("hydra.debugInfo", on ? "1" : "0"));
 const LIVE_RECHECK_MS = 120_000;
 let lastChecked = 0;
 let recheckTimer: ReturnType<typeof setInterval> | undefined;
@@ -173,6 +176,7 @@ watch(
         :favorites="favs.favorites"
         :live="favs.live"
         :open-keys="openKeys"
+        v-model:debug="debugInfo"
         @open="openFavorite"
         @remove="favs.remove"
         @refresh="refreshFavorites"
@@ -185,6 +189,7 @@ watch(
         :tiles="tiles"
         :selected-id="selectedId"
         :fullscreen-id="fullscreenId"
+        :debug="debugInfo"
         :is-favorite="favs.isFavorite"
         @toggle-favorite="toggleFavorite"
         @remove="removeStream"

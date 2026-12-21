@@ -300,6 +300,8 @@ export function useTiles() {
       if (msg.data.author) tile.author = msg.data.author;
       if (msg.data.title) tile.title = msg.data.title;
       if (msg.data.channel_url) tile.channelUrl = msg.data.channel_url;
+    } else if (msg.event === "Decoder") {
+      tile.decoder = msg.data.hwdec;
     } else if (msg.event === "Ended") {
       // The stream finished; mpv is holding its last frame.
       if (tile.status !== "playing") return;

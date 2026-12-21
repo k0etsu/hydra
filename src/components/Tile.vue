@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, ref } from "vue";
-import { tileLabel, type TileState } from "../types";
+import { debugText, tileLabel, type TileState } from "../types";
 import TileControls from "./TileControls.vue";
 import type { FramePayload } from "../useTiles";
 
 // favorite: null while the tile's channel isn't known yet (a YouTube video
 // link, until mpv reports its channel) — see favoriteFor in useFavorites.ts.
-const props = defineProps<{ tile: TileState; favorite: boolean | null; selected: boolean }>();
+const props = defineProps<{ tile: TileState; favorite: boolean | null; selected: boolean; debug: boolean }>();
 const emit = defineEmits<{
   remove: [id: string];
   reload: [id: string];
@@ -115,6 +115,8 @@ function onWheel(e: WheelEvent) {
       <span v-else-if="tile.status === 'error'">{{ tile.errorMessage ?? "Error" }}</span>
     </div>
 
+    <div v-if="debug" class="debug-info">{{ debugText(tile) }}</div>
+
     <div class="tile-bar" @click.stop>
       <span class="tile-label">
         <span class="tile-name">{{ tileLabel(tile) }}</span>
@@ -211,8 +213,24 @@ function onWheel(e: WheelEvent) {
   transition: opacity 0.15s;
 }
 
-.tile:hover .tile-bar {
+.tile:hover .tile-bar,
+.tile:hover .debug-info {
   opacity: 1;
+}
+
+/* Debug info (sidebar checkbox): renderer and decoder, on hover. */
+.debug-info {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.7);
+  color: #ddd;
+  font: 0.7em ui-monospace, Consolas, monospace;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s;
 }
 
 .tile-label {

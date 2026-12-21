@@ -111,6 +111,8 @@ release/hydra/
 ```
 
 Copy the whole folder anywhere and run `hydra.exe`; it needs nothing else installed.
+Release builds serve `ui/` to the page as `https://hydra.example/` through WebView2's
+virtual host mapping, so no dev server is needed.
 
 Pushing a `v*` tag (e.g. `v0.2.0`) runs the [Release workflow](.github/workflows/release.yml), which
 does the same on GitHub Actions and publishes `hydra-<tag>-windows-x64.zip` as a GitHub release.
@@ -122,14 +124,20 @@ The build comes from [zhongfly/mpv-winbuild](https://github.com/zhongfly/mpv-win
 builds, so the release workflow mirrors the pinned archive as a release of this repo the first
 time it runs. To move to a newer build, update every field in `libmpv.json` from the new
 zhongfly release (its `sha256.txt` has the checksum), run `npm run fetch-libmpv`, and test.
-Release builds serve `ui/` to the page as `https://hydra.example/` through WebView2's
-virtual host mapping, so no dev server is needed.
+
+### Debug info
+
+**Show debug info** at the bottom of the favorites sidebar adds a line to each tile, shown on
+hover: which renderer draws it (GPU or software) and which decoder mpv uses (`nvdec`,
+`d3d11va-copy`, or "software decode" when nothing on the GPU could decode it). It's remembered
+between launches.
 
 ### Environment variables
 
 | Variable | Effect |
 |---|---|
 | `HYDRA_FORCE_SW=1` | Skip the GPU renderer and use software rendering for every tile. |
+| `HYDRA_HWDEC=<mpv hwdec value>` | Use this decoder setting instead of the default (`nvdec,d3d11va-copy` for the GPU renderer, `nvdec-copy,d3d11va-copy,dxva2-copy` for software rendering), e.g. `d3d11va-copy` or `no`. |
 | `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333` | Exposes the page to Chrome DevTools at `localhost:9333`. Handy for debugging. |
 
 ## How it works

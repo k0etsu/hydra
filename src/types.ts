@@ -22,6 +22,9 @@ export interface TileState {
   title?: string;
   // YouTube only: the channel behind a tile opened from a video link.
   channelUrl?: string;
+  // mpv's current decoder ("nvdec", "d3d11va-copy", ... or "no" for
+  // software), shown with debug info on.
+  decoder?: string;
 }
 
 /** A saved channel. `channel` is in the same form typing it would produce
@@ -40,7 +43,18 @@ export type MpvEventMsg =
   | { event: "DurationChange"; data: { seconds: number } }
   | { event: "PauseChange"; data: { paused: boolean } }
   | { event: "Ended" }
+  | { event: "Decoder"; data: { hwdec: string } }
   | { event: "Metadata"; data: { author: string | null; title: string | null; channel_url: string | null } };
+
+/** Debug info line: which renderer draws the tile and which decoder mpv uses. */
+export function debugText(tile: TileState): string {
+  const renderer = tile.renderer === "gpu" ? "GPU" : tile.renderer === "sw" ? "software render" : "renderer ?";
+  const decoder =
+    tile.decoder === undefined
+      ? tile.status === "playing" ? "decoder ?" : "not playing"
+      : tile.decoder === "no" ? "software decode" : tile.decoder;
+  return `${renderer} · ${decoder}`;
+}
 
 /** Short display name: the channel's own name once known, otherwise what
  * was typed (YouTube tiles can hold a full URL, shortened here). */
