@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import Tile from "./Tile.vue";
+import { gridColumns } from "../grid";
 import type { TileState } from "../types";
 
 const props = defineProps<{
@@ -80,9 +81,8 @@ function onPointerUpCapture() {
   setTimeout(() => (justDragged = false));
 }
 
-// Near-square auto layout, same default behavior as Holodex multiview.
 const visibleCount = computed(() => (props.fullscreenId ? 1 : props.tiles.length));
-const cols = computed(() => Math.max(1, Math.ceil(Math.sqrt(visibleCount.value))));
+const cols = computed(() => gridColumns(visibleCount.value));
 const rows = computed(() => Math.max(1, Math.ceil(visibleCount.value / cols.value)));
 </script>
 

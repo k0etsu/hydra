@@ -219,9 +219,9 @@ export async function launch({ tiles, env = {}, settings = {}, files = {} }) {
         );
         for (let i = 0; i < Math.abs(notches); i++) await mouse("mouseWheel", ...p, { deltaX: 0, deltaY: notches < 0 ? 100 : -100 });
       },
-      async key(key, { ctrl = false } = {}) {
+      async key(key, { ctrl = false, shift = false } = {}) {
         const code = KEYS[key] ?? key.toUpperCase().charCodeAt(0);
-        const event = { key, windowsVirtualKeyCode: code, modifiers: ctrl ? 2 : 0 };
+        const event = { key, windowsVirtualKeyCode: code, modifiers: (ctrl ? 2 : 0) | (shift ? 8 : 0) };
         await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...event });
         await send("Input.dispatchKeyEvent", { type: "keyUp", ...event });
       },

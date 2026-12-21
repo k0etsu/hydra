@@ -2,7 +2,7 @@
 import Modal from "./Modal.vue";
 
 // "?" toggles this (App.vue); also opened from Settings. Keep in sync with
-// onKeydown in App.vue and the shortcuts table in the README.
+// onKeydown in useShortcuts.ts and the shortcuts table in the README.
 const emit = defineEmits<{ close: [] }>();
 
 const groups: { title: string; note?: string; items: { keys: string[]; action: string }[] }[] = [
@@ -13,6 +13,8 @@ const groups: { title: string; note?: string; items: { keys: string[]; action: s
       { keys: ["M"], action: "Mute or unmute" },
       { keys: ["C"], action: "Audio compressor on or off" },
       { keys: ["F"], action: "Fullscreen, or back" },
+      { keys: ["Ctrl", "Arrows"], action: "Select the next tile that way" },
+      { keys: ["Ctrl", "Shift", "Arrows"], action: "Move it that way, swapping places" },
     ],
   },
   {
@@ -21,7 +23,6 @@ const groups: { title: string; note?: string; items: { keys: string[]; action: s
     items: [
       { keys: ["Space"], action: "Pause or play" },
       { keys: ["←", "→"], action: "Skip back or forward 5 s" },
-      { keys: ["Ctrl", "←", "→"], action: "Skip back or forward 30 s" },
       { keys: ["↓", "↑"], action: "Skip back or forward 60 s" },
     ],
   },

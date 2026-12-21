@@ -79,9 +79,9 @@ async function run(name, env) {
     },
     async "arrow keys skip"() {
       let at = await position();
-      for (const [key, by, ctrl] of [["ArrowRight", 5], ["ArrowRight", 30, true], ["ArrowLeft", -5], ["ArrowLeft", -30, true], ["ArrowUp", 60], ["ArrowDown", -60]]) {
-        await app.key(key, { ctrl });
-        await near((at = Math.max(0, at + by)), `${ctrl ? "Ctrl+" : ""}${key}`);
+      for (const [key, by] of [["ArrowRight", 5], ["ArrowLeft", -5], ["ArrowUp", 60], ["ArrowDown", -60]]) {
+        await app.key(key);
+        await near((at = Math.max(0, at + by)), key);
       }
     },
     async "timeline click jumps"() {
@@ -143,6 +143,22 @@ async function run(name, env) {
       await app.until(q(".dialog"), "the shortcuts");
       await app.key("?");
       await app.until(`!${q(".dialog")}`, "the shortcuts to close");
+    },
+    async "ctrl+arrows select tiles, with shift they move"() {
+      const order = () => app.evaluate(`[...document.querySelectorAll("[data-tile-id]")].map((t) => t.dataset.tileId).join()`);
+      const selected = () => app.evaluate(`document.querySelector(".tile.focused")?.dataset.tileId`);
+      await app.key("ArrowLeft", { ctrl: true });
+      assert.equal(await selected(), "video");
+      await app.key("ArrowRight", { ctrl: true });
+      assert.equal(await selected(), "live");
+      await app.key("ArrowLeft", { ctrl: true, shift: true });
+      await app.until(`${JSON.stringify("live,video")} === [...document.querySelectorAll("[data-tile-id]")].map((t) => t.dataset.tileId).join()`, "the swap");
+      assert.equal(await selected(), "live");
+      await sleep(300);
+      assert.deepEqual(app.dataFile("layout.json").map((t) => t.id), ["live", "video"]);
+      await app.key("ArrowLeft", { ctrl: true, shift: true });
+      await sleep(200);
+      assert.equal(await order(), "live,video", "nothing further left");
     },
     async "removing a tile saves the layout"() {
       await app.click(`${L} [title="Remove tile"]`);

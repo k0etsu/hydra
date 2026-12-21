@@ -57,7 +57,7 @@ type decides what plays:
 | A YouTube video link (`watch?v=…`, `youtu.be/…`) | That video, past stream or live stream |
 
 Each stream becomes a tile, and the grid rearranges itself to fit. Drag a tile onto another
-to swap their places.
+to swap their places, or use `Ctrl`+`Shift`+arrows.
 
 A channel that isn't live shows as **offline**. Hydra checks again every minute and starts
 playing by itself as soon as the stream begins. When a live stream ends, its tile fades out
@@ -88,8 +88,7 @@ away, like in a video player; move it to bring them back. Resting on the hover b
 
 Past broadcasts, clips and YouTube videos load paused; click **▶** to play. Clicking a video
 that's already selected pauses or plays it. The keyboard works on the selected video too:
-**Space** pauses or plays, **← / →** skip 5 seconds, **Ctrl+← / →** 30 seconds and **↓ / ↑**
-60 seconds.
+**Space** pauses or plays, **← / →** skip 5 seconds and **↓ / ↑** 60 seconds.
 
 The line along the bottom of a tile marks it as a video and shows how far in you are; live
 streams don't have one. Point at it to see times, and click or drag to jump. A paused video
@@ -129,9 +128,10 @@ Press `?` in Hydra to see them all, mouse actions included.
 | `M` | Mute or unmute the selected tile (it stays selected) |
 | `C` | Turn the selected tile's audio compressor on or off |
 | `F` | Fullscreen the selected tile (fills the monitor); `F` again to go back |
+| `Ctrl`+arrow | Select the tile to the left, right, above or below (in fullscreen: show it) |
+| `Ctrl`+`Shift`+arrow | Move the selected tile that way, swapping places with the tile there |
 | `Space` | Pause or play a video |
 | `←` / `→` | Skip a video back or forward 5 seconds |
-| `Ctrl`+`←` / `→` | Skip a video back or forward 30 seconds |
 | `↓` / `↑` | Skip a video back or forward 60 seconds |
 | `?` | Show or hide the shortcuts panel (also under **Help** in Settings) |
 | `Esc` | Close a dialog; otherwise leave fullscreen; otherwise close the favorites panel; otherwise deselect and mute everything |

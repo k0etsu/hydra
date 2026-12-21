@@ -1,13 +1,9 @@
 import { onMounted, onUnmounted, type Ref } from "vue";
+import { neighbor, type Direction } from "./grid";
 import type { useTiles } from "./useTiles";
 
-// Arrow keys skip a video by this many seconds; Ctrl+← / → by the second.
-const SKIP: Record<string, [number, number]> = {
-  arrowleft: [-5, -30],
-  arrowright: [5, 30],
-  arrowdown: [-60, -60],
-  arrowup: [60, 60],
-};
+// Arrow keys skip a video by this many seconds.
+const SKIP: Record<string, number> = { arrowleft: -5, arrowright: 5, arrowdown: -60, arrowup: 60 };
 
 /** The keyboard shortcuts, as ShortcutsModal.vue lists them. They're for the
  * selected tile, and off while typing in a text field (Esc just leaves it).
@@ -23,6 +19,23 @@ export function useShortcuts(
     setFullscreen: (id: string | null) => void;
   }
 ) {
+  /** Ctrl+arrow: select the tile in that direction (in fullscreen, show it
+   * instead); with Shift, the selected tile trades places with it. With
+   * nothing selected, the first tile gets selected. */
+  function toNeighbor(direction: Direction, move: boolean) {
+    const list = tiles.tiles;
+    const index = list.findIndex((t) => t.id === tiles.selectedId.value);
+    if (index === -1) {
+      if (list.length && !move) void tiles.focus(list[0].id);
+      return;
+    }
+    const next = neighbor(index, list.length, direction);
+    if (next === null) return;
+    if (move) return tiles.swap(list[index].id, list[next].id);
+    void tiles.focus(list[next].id);
+    if (app.fullscreenId.value) app.setFullscreen(list[next].id);
+  }
+
   function onKeydown(e: KeyboardEvent) {
     // The right-click menu: any key closes it; Esc does nothing else.
     if (app.menu.value) {
@@ -32,9 +45,9 @@ export function useShortcuts(
         return;
       }
     }
-    // Ctrl only goes with ← / → (30 s skips).
-    const ctrlArrow = e.ctrlKey && (e.key === "ArrowLeft" || e.key === "ArrowRight");
-    if ((e.ctrlKey && !ctrlArrow) || e.altKey || e.metaKey) return;
+    // Ctrl only goes with the arrows (other tiles).
+    const arrow = e.key.toLowerCase() in SKIP;
+    if ((e.ctrlKey && !arrow) || e.altKey || e.metaKey) return;
     // A dialog open: Esc (or ? for the shortcuts panel) closes it, and the
     // tile shortcuts wait.
     if (app.shortcutsOpen.value) {
@@ -78,7 +91,8 @@ export function useShortcuts(
       case "arrowright":
       case "arrowup":
       case "arrowdown":
-        if (selected) void tiles.seek(selected, SKIP[e.key.toLowerCase()][e.ctrlKey ? 1 : 0]);
+        if (e.ctrlKey) toNeighbor(e.key.slice(5).toLowerCase() as Direction, e.shiftKey);
+        else if (selected) void tiles.seek(selected, SKIP[e.key.toLowerCase()]);
         break;
       case "escape":
         if (app.fullscreenId.value) app.setFullscreen(null);
