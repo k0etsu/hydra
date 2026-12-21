@@ -1,14 +1,28 @@
 // npm run smoke: builds a release exe and drives it through its main
-// features, on both renderers at once. Works offline; about half a minute
-// plus the build. See app.mjs.
+// features on both renderers, and through streams that fail, all at once.
+// Works offline; about half a minute plus the build. See app.mjs.
 import assert from "node:assert/strict";
-import { launch, serve, sleep, testVideo } from "./app.mjs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fakeTools, launch, segments, serve, sleep, testVideo } from "./app.mjs";
 
 const LENGTH = 90;
 const spec = { size: "1280x720", fps: 30, seconds: LENGTH, bitrate: "2M" };
 const video = testVideo({ name: "smoke-video", ...spec });
 const live = testVideo({ name: "smoke-live", live: true, ...spec });
-const server = await serve([video, live]);
+const liveSegments = segments(live, 12);
+
+// A live stream that quietly stops: after a few seconds its playlist no
+// longer grows, with nothing else to say so.
+let liveStart = null;
+function livePlaylist() {
+  liveStart ??= Date.now();
+  const first = Math.min(Math.floor((Date.now() - liveStart) / 1000), liveSegments.length - 4);
+  const pieces = liveSegments.slice(first, first + 4).map((f) => `#EXTINF:1.0,\n${f.split(/[\\/]/).pop()}`);
+  return `#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:${first}\n${pieces.join("\n")}\n`;
+}
+const server = await serve([video, live, ...liveSegments], { "/live.m3u8": livePlaylist });
 
 const V = '[data-tile-id="video"]';
 const L = '[data-tile-id="live"]';
@@ -90,6 +104,14 @@ async function run(name, env) {
       assert.equal(await app.evaluate(`!!${q(L + " button.paused")}`), false);
       assert.equal(await app.evaluate(`!!${q(V + ' [title="Unmute"]')}`), true, "the video should be muted now");
     },
+    async "rapid commands land in the order they were sent"() {
+      for (let round = 1; round <= 5; round++) {
+        await app.evaluate(
+          `Promise.all(Array.from({ length: 40 }, (_, i) => window.__hostBridge.invoke("save_volumes", { volumes: { x: i } })))`
+        );
+        assert.deepEqual(app.dataFile("volumes.json"), { x: 39 });
+      }
+    },
     async "scrolling sets and saves the volume"() {
       await app.wheel(V, -5);
       await app.until(`${q(V + " .volume")}.title.startsWith("Volume 90%")`, "volume 90%");
@@ -134,6 +156,10 @@ async function run(name, env) {
       assert.ok(app.dataFile("window.json").right > 0);
     },
   };
+  return report(name, app, steps);
+}
+
+async function report(name, app, steps) {
   const lines = [];
   let failed = 0;
   try {
@@ -153,7 +179,78 @@ async function run(name, env) {
   return failed;
 }
 
-const results = await Promise.allSettled([run("GPU renderer", {}), run("Software renderer", { HYDRA_FORCE_SW: "1" })]);
+/** Streams that don't play: offline, broken off, gone. */
+async function runFailures() {
+  const streams = mkdtempSync(join(tmpdir(), "hydra-streams-"));
+  const answer = (channel, json) => writeFileSync(join(streams, `${channel}.json`), JSON.stringify(json));
+  const goLive = (channel, url) => answer(channel, { url, metadata: { author: channel, title: "Live now" } });
+  answer("nonet", { error: "Unable to open URL: getaddrinfo failed https://media.example.com/ip/1.2.3.4/x" });
+  goLive("quiet", `${server.origin}/live.m3u8`);
+  const app = await launch({
+    env: { HYDRA_TOOLS: fakeTools(), HYDRA_FAKE_STREAMS: streams },
+    tiles: [
+      { id: "later", platform: "twitch", channel: "later" },
+      { id: "nonet", platform: "twitch", channel: "nonet" },
+      { id: "gone", platform: "twitch", channel: "https://www.twitch.tv/videos/404" },
+      { id: "quiet", platform: "twitch", channel: "quiet" },
+    ],
+  });
+  await app.evaluate(`(() => {
+    const bridge = window.__hostBridge, invoke = bridge.invoke;
+    window.__bounds = [];
+    bridge.invoke = (cmd, args) => (cmd === "set_gpu_bounds" && window.__bounds.push(args.tileId), invoke(cmd, args));
+  })()`);
+  const tile = (id) => `[data-tile-id="${id}"]`;
+  const overlay = (id) => `(${q(tile(id) + " .tile-overlay")}?.innerText ?? "playing")`;
+  const says = (id, text, ms) => app.until(`${overlay(id)}.includes(${JSON.stringify(text)})`, `${id} to say "${text}"`, ms);
+  try {
+    return await report("Failing streams", app, {
+      async "an offline channel says so"() {
+        await says("later", "later is offline");
+      },
+      async "and shows its picture once it's live"() {
+        goLive("later", server.url(live));
+        await app.click(`${tile("later")} [title="Reload stream"]`);
+        await says("later", "playing");
+        // The picture is placed by the host, outside the page. Fullscreen
+        // moves it, so the page has to say where to.
+        await app.evaluate("window.__bounds.length = 0");
+        await app.click(tile("later"), { fx: 0.25, fy: 0.3 });
+        await app.key("f");
+        await app.until(`window.__bounds.includes("later")`, "the video to be placed", 3000);
+        await app.key("Escape");
+        await app.until("innerHeight < screen.height", "the window's old size");
+      },
+      async "a lost connection is explained and retried"() {
+        await says("nonet", "Reconnecting");
+        await says("nonet", "No connection");
+        goLive("nonet", server.url(live));
+        await says("nonet", "playing", 20000);
+      },
+      async "a deleted video says so"() {
+        await says("gone", "This video isn't available");
+      },
+      async "a stream that quietly stops is noticed"() {
+        await says("quiet", "playing");
+        writeFileSync(join(streams, "quiet.json"), JSON.stringify({ error: "No playable streams found on this URL" }));
+        await says("quiet", "quiet is offline", 45000);
+      },
+      async "the log tells the story without private links"() {
+        const log = app.log();
+        for (const part of [/Hydra \S+ starting/, /twitch later on gpu/, /quiet: stalled at/, /nonet: reconnecting/])
+          assert.match(log, part);
+        assert.ok(!log.includes("1.2.3.4"), "links should be cut");
+      },
+    });
+  } finally {
+    rmSync(streams, { recursive: true, force: true });
+  }
+}
+
+const results = await Promise.allSettled([
+  run("GPU renderer", {}), run("Software renderer", { HYDRA_FORCE_SW: "1" }),
+  runFailures(),
+]);
 server.close();
 for (const r of results) if (r.status === "rejected") console.error(r.reason);
 process.exitCode = results.every((r) => r.status === "fulfilled" && r.value === 0) ? 0 : 1;

@@ -11,7 +11,9 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 
 const root = join(import.meta.dirname, "..", "..");
-const exe = join(root, "src-tauri", "target", "release", "hydra.exe");
+// HYDRA_EXE: another build, e.g. an older release to compare with.
+const exe = process.env.HYDRA_EXE ?? join(root, "src-tauri", "target", "release", "hydra.exe");
+const ffmpeg = join(root, "src-tauri", "tools", "streamlink", "ffmpeg", "ffmpeg.exe");
 const cache = join(root, "node_modules", ".cache", "hydra-test");
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -23,7 +25,6 @@ export function testVideo({ name, size, fps, seconds, bitrate, live = false }) {
   const file = join(cache, `${name}.mkv`);
   if (existsSync(file)) return file;
   mkdirSync(cache, { recursive: true });
-  const ffmpeg = join(root, "src-tauri", "tools", "streamlink", "ffmpeg", "ffmpeg.exe");
   const partial = join(cache, `${name}.partial.mkv`);
   execFileSync(ffmpeg, [
     "-loglevel", "error", "-y",
@@ -40,11 +41,38 @@ export function testVideo({ name, size, fps, seconds, bitrate, live = false }) {
   return file;
 }
 
-/** Serves files with range requests, so mpv can seek. */
-export async function serve(files) {
+/** One-second pieces of a video, for a live playlist. */
+export function segments(video, count) {
+  const dir = join(cache, `${basename(video, ".mkv")}-${count}-segments`);
+  if (!existsSync(dir)) {
+    const partial = mkdtempSync(join(cache, "partial-"));
+    execFileSync(ffmpeg, ["-loglevel", "error", "-i", video, "-t", String(count), "-c", "copy", "-f", "segment",
+      "-segment_time", "1", "-segment_format", "mpegts", join(partial, "seg%03d.ts")]);
+    renameSync(partial, dir);
+  }
+  return Array.from({ length: count }, (_, i) => join(dir, `seg${String(i).padStart(3, "0")}.ts`));
+}
+
+/** The stand-in tools folder with fake-streamlink.rs. */
+export function fakeTools() {
+  const dir = join(cache, "tools");
+  const source = join(import.meta.dirname, "fake-streamlink.rs");
+  const out = join(dir, "streamlink.exe");
+  if (!existsSync(out) || statSync(out).mtimeMs < statSync(source).mtimeMs) {
+    mkdirSync(dir, { recursive: true });
+    execFileSync("rustc", ["-O", "-o", out, source], { cwd: dir });
+  }
+  return dir;
+}
+
+/** Serves files with range requests, so mpv can seek. pages: path -> function
+ * returning a text body. */
+export async function serve(files, pages = {}) {
   const byName = new Map(files.map((f) => [`/${basename(f)}`, f]));
   const server = createServer((req, res) => {
-    const file = byName.get(new URL(req.url, "http://x").pathname);
+    const path = new URL(req.url, "http://x").pathname;
+    if (pages[path]) return res.writeHead(200, { "Content-Type": "application/vnd.apple.mpegurl" }).end(pages[path]());
+    const file = byName.get(path);
     if (!file) return res.writeHead(404).end();
     const { size } = statSync(file);
     const range = req.headers.range?.match(/bytes=(\d+)-(\d*)/);
@@ -65,6 +93,7 @@ export async function serve(files) {
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const { port } = server.address();
   return {
+    origin: `http://127.0.0.1:${port}`,
     url: (file, query = "") => `http://127.0.0.1:${port}/${basename(file)}${query}`,
     close: () => (server.closeAllConnections(), server.close()),
   };
@@ -82,14 +111,14 @@ const KEYS = {
   Escape: 27, " ": 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40,
 };
 
-/** tiles: [{id, url}] to restore at startup. */
+/** tiles to restore at startup: [{id, url}], or {id, platform, channel}. */
 export async function launch({ tiles, env = {}, settings = {} }) {
   if (!existsSync(exe)) throw new Error("no release build: run npm run build:release first");
   const dir = mkdtempSync(join(tmpdir(), "hydra-test-"));
   const data = join(dir, "appdata", "hydra");
   mkdirSync(data, { recursive: true });
   mkdirSync(join(dir, "temp"));
-  writeFileSync(join(data, "layout.json"), JSON.stringify(tiles.map((t) => ({ id: t.id, platform: "youtube", channel: t.url }))));
+  writeFileSync(join(data, "layout.json"), JSON.stringify(tiles.map((t) => ({ id: t.id, platform: t.platform ?? "youtube", channel: t.channel ?? t.url }))));
   writeFileSync(join(data, "settings.json"), JSON.stringify({ checkUpdates: false, debugInfo: true, ...settings }));
   writeFileSync(join(data, "yt-dlp-updated"), ""); // no yt-dlp update either
 
@@ -184,6 +213,7 @@ export async function launch({ tiles, env = {}, settings = {} }) {
         await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...event });
         await send("Input.dispatchKeyEvent", { type: "keyUp", ...event });
       },
+      log: () => readFileSync(join(data, "hydra.log"), "utf8"),
       dataFile: (name) => JSON.parse(readFileSync(join(data, name), "utf8")),
       /** Closes the window like its ✕ does; returns {code, ms}. */
       async close() {
