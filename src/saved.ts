@@ -43,10 +43,18 @@ function saved<T, Raw>(name: string, parse: (raw: Raw | null) => T, args: (value
   return { get, save: serializedSave(async () => invoke(`save_${name}`, args(await get()))) };
 }
 
-// What's remembered per channel. Keys: volumeKey in links.ts.
+// What's remembered per channel (keys: volumeKey in links.ts) or per video.
 const numbers = (raw: Record<string, number> | null) => new Map(Object.entries(raw ?? {}));
 export const savedVolumes = saved("volumes", numbers, (volumes) => ({ volumes: Object.fromEntries(volumes) }));
 export const savedQualities = saved("qualities", numbers, (q) => ({ qualities: Object.fromEntries(q) }));
+const POSITIONS_KEPT = 500;
+/** Where videos were left, in seconds, the last watched one last. Keys:
+ * videoKey in links.ts. */
+export const savedPositions = saved(
+  "positions",
+  (raw: [string, number][] | null) => new Map(raw ?? []),
+  (positions) => ({ positions: [...positions].slice(-POSITIONS_KEPT) })
+);
 /** Channels with the compressor on. */
 export const savedCompressed = saved(
   "compressed",

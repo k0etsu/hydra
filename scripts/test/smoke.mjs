@@ -282,6 +282,83 @@ async function runFailures() {
   }
 }
 
+/** Videos continue where you left them. */
+async function runPositions() {
+  const streams = mkdtempSync(join(tmpdir(), "hydra-streams-"));
+  const best = { url: server.url(video) };
+  writeFileSync(join(streams, "7.json"), JSON.stringify({ streams: { best }, metadata: { author: "vod", title: "A video" } }));
+  const env = { HYDRA_TOOLS: fakeTools(), HYDRA_FAKE_STREAMS: streams };
+  const link = "https://www.twitch.tv/videos/7";
+  const tiles = [
+    { id: "vod", platform: "twitch", channel: link },
+    { id: "video", url: server.url(video) },
+  ];
+  const time = (tile) => `${q(tile + " .tile-time")}?.textContent.split(" ")[0]`;
+  const D = '[data-tile-id="vod"]';
+  const isAt = (app, tile, from, to) =>
+    app.until(`((t) => t && t >= "${from}" && t <= "${to}")(${time(tile)})`, `${from} to ${to}`).catch(async (e) => {
+      throw new Error(`${e.message}, at ${await app.evaluate(time(tile))}`);
+    });
+  const loadsPaused = (app, tile) => app.until(`${q(tile + " button.paused")} && ${q(tile + " .timeline")}`, "the paused video");
+  const add = async (app, input) => {
+    await app.click(`[data-tile-id] [title="Remove tile"]`);
+    await app.until("!document.querySelector('[data-tile-id]')", "the tile to go");
+    await app.evaluate(`(() => { const i = document.querySelector(".add-bar input"); i.value = ${JSON.stringify(input)}; i.dispatchEvent(new Event("input")); i.closest("form").requestSubmit(); })()`);
+  };
+  let saved;
+  try {
+    const first = await launch({ env, tiles });
+    const failed = await report("Positions", first, {
+      async "are saved"() {
+        for (const tile of [D, V]) {
+          await loadsPaused(first, tile);
+          await first.click(`${tile} .timeline`, { fx: 0.75 });
+          await isAt(first, tile, "1:06", "1:08");
+        }
+        await sleep(5500);
+        saved = first.dataFile("positions.json");
+        assert.deepEqual(saved.map(([key]) => key), ["twitch:7", `youtube:${server.url(video)}`]);
+        for (const [, at] of saved) assert.ok(Math.abs(at - 67.5) < 2, `${at}`);
+      },
+    });
+    if (!saved) return failed;
+    const second = await launch({ env, tiles, files: { "positions.json": saved } });
+    return failed + (await report("Positions, next start", second, {
+      async "videos are back where they were, paused"() {
+        for (const tile of [D, V]) {
+          await loadsPaused(second, tile);
+          await isAt(second, tile, "1:06", "1:08");
+        }
+        await sleep(1000);
+        for (const tile of [D, V]) await isAt(second, tile, "1:06", "1:08");
+      },
+      async "reload starts over"() {
+        await second.click(`${V} [title="Reload stream"]`);
+        await isAt(second, V, "0:00", "0:05");
+        await second.click(`${V} [title="Remove tile"]`);
+      },
+      async "the same video added again continues"() {
+        await add(second, "https://m.twitch.tv/videos/7");
+        await loadsPaused(second, "[data-tile-id]");
+        await isAt(second, "[data-tile-id]", "1:06", "1:08");
+      },
+      async "a link's own time counts first"() {
+        await add(second, `${link}?t=1m2s`);
+        await loadsPaused(second, "[data-tile-id]");
+        await isAt(second, "[data-tile-id]", "1:01", "1:03");
+      },
+      async "a video that's over is forgotten"() {
+        await second.click("[data-tile-id] .timeline", { fx: 0.95 });
+        await isAt(second, "[data-tile-id]", "1:24", "1:27");
+        await sleep(5500);
+        assert.deepEqual(second.dataFile("positions.json"), []);
+      },
+    }));
+  } finally {
+    rmSync(streams, { recursive: true, force: true });
+  }
+}
+
 async function runWindow() {
   const PLACE = [140, 120, 1100, 760];
   let saved;
@@ -329,7 +406,7 @@ async function runWindow() {
     },
   });
   if (!saved) return failed;
-  const second = await launch({ tiles: [], savedWindow: saved });
+  const second = await launch({ tiles: [], files: { "window.json": saved } });
   return failed + (await report("Window, next start", second, {
     async "is maximized again, over its old place"() {
       assert.ok((await windowState(second)).maximized);
@@ -342,6 +419,7 @@ const results = await Promise.allSettled([
   run("GPU renderer", {}), run("Software renderer", { HYDRA_FORCE_SW: "1" }),
   runFailures(),
   runWindow(),
+  runPositions(),
 ]);
 server.close();
 for (const r of results) if (r.status === "rejected") console.error(r.reason);

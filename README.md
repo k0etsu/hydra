@@ -94,7 +94,12 @@ The line along the bottom of a tile marks it as a video and shows how far in you
 streams don't have one. Point at it to see times, and click or drag to jump. A paused video
 shows its length in the corner, and the hover bar shows the position and length.
 
-When a video ends, its tile says so; **reload** plays it again. ♡ on a video saves the channel
+Hydra remembers where you were in a video. After a restart, or when you add the same video
+again, it's back at that point, paused. One you watched for less than a minute, or to the end,
+starts from the beginning. If the link you add has a time in it (`t=1h2m5s`), it starts there.
+
+When a video ends, its tile says so; **reload** plays it again. On a video that's still playing,
+**reload** starts it over. ♡ on a video saves the channel
 it belongs to.
 
 Live streams can't be paused or skipped.
@@ -204,6 +209,7 @@ Hydra has been tested on NVIDIA and AMD. If it misbehaves on your hardware, a
 | Favorites | `%APPDATA%\hydra\favorites.json` |
 | Per-channel volume | `%APPDATA%\hydra\volumes.json` |
 | Per-channel quality | `%APPDATA%\hydra\qualities.json` |
+| Where you were in the last 500 videos | `%APPDATA%\hydra\positions.json` |
 | Per-channel compressor setting | `%APPDATA%\hydra\compressor.json` |
 | Settings (default volume and quality, updates, debug info) | `%APPDATA%\hydra\settings.json` |
 | Window size and position | `%APPDATA%\hydra\window.json` |
@@ -378,7 +384,7 @@ streamlink, yt-dlp and Deno are what run; copies installed on the PC are the fal
 | `host/src/log.rs`, `src/log.ts` | The log file |
 | `src/useTiles.ts` | The open tiles: loading, reconnecting, and everything they can do |
 | `src/video.ts` | Getting each tile's video into its place |
-| `src/saved.ts` | What's remembered per channel |
+| `src/saved.ts` | What's remembered per channel and per video |
 | `src/useTileMenu.ts`, `src/useShortcuts.ts` | Right-click menu; keyboard |
 | `src/links.ts` | Web links for tiles |
 | `src/useFavorites.ts` | Favorites and live checks |

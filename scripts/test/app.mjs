@@ -122,8 +122,8 @@ export function windowState(app, ...args) {
   );
 }
 
-/** savedWindow: a window.json from an earlier run. */
-export async function launch({ tiles, env = {}, settings = {}, savedWindow }) {
+/** files: data files from an earlier run, by name. */
+export async function launch({ tiles, env = {}, settings = {}, files = {} }) {
   if (!existsSync(exe)) throw new Error("no release build: run npm run build:release first");
   const dir = mkdtempSync(join(tmpdir(), "hydra-test-"));
   const data = join(dir, "appdata", "hydra");
@@ -131,7 +131,7 @@ export async function launch({ tiles, env = {}, settings = {}, savedWindow }) {
   mkdirSync(join(dir, "temp"));
   writeFileSync(join(data, "layout.json"), JSON.stringify(tiles.map((t) => ({ id: t.id, platform: t.platform ?? "youtube", channel: t.channel ?? t.url }))));
   writeFileSync(join(data, "settings.json"), JSON.stringify({ checkUpdates: false, debugInfo: true, ...settings }));
-  if (savedWindow) writeFileSync(join(data, "window.json"), JSON.stringify(savedWindow));
+  for (const [name, contents] of Object.entries(files)) writeFileSync(join(data, name), JSON.stringify(contents));
   writeFileSync(join(data, "yt-dlp-updated"), ""); // no yt-dlp update either
 
   const port = await freePort();

@@ -104,6 +104,8 @@ fn lookup_command(cmd: &str) -> Option<CommandFn> {
         "save_volumes" => data::save_volumes,
         "load_qualities" => data::load_qualities,
         "save_qualities" => data::save_qualities,
+        "load_positions" => data::load_positions,
+        "save_positions" => data::save_positions,
         "load_compressed" => data::load_compressed,
         "save_compressed" => data::save_compressed,
         "set_compressor" => commands::set_compressor,

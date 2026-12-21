@@ -71,6 +71,9 @@ data_file!(load_favorites, save_favorites, "favorites.json", "favorites": Vec<Fa
 data_file!(load_volumes, save_volumes, "volumes.json", "volumes": BTreeMap<String, u8>);
 data_file!(load_qualities, save_qualities, "qualities.json", "qualities": BTreeMap<String, u32>);
 data_file!(load_compressed, save_compressed, "compressor.json", "channels": BTreeSet<String>);
+// Where videos were left, in seconds, the last watched one last (videoKey in
+// links.ts).
+data_file!(load_positions, save_positions, "positions.json", "positions": Vec<(String, f64)>);
 data_file!(load_saved_settings, save_settings, "settings.json", "settings": Settings);
 
 /// `{exists, settings}`: exists is false on first run (nothing saved yet).

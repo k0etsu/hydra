@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isVideoLink, pageUrl, pageUrlAtPosition, parseInput, volumeKey } from "./links";
+import { isVideoLink, linkTime, pageUrl, pageUrlAtPosition, parseInput, videoKey, volumeKey } from "./links";
 import type { TileState } from "./types";
 
 const tile = (t: Partial<TileState>): TileState => ({
@@ -28,6 +28,8 @@ it("tells video links from channels", () => {
   const video = (platform: "twitch" | "youtube", channel: string) => isVideoLink({ platform, channel });
   expect(video("twitch", "ludwig")).toBe(false);
   expect(video("youtube", "@ludwig")).toBe(false);
+  expect(video("twitch", "httpfan")).toBe(false);
+  expect(video("twitch", "http://")).toBe(false);
   expect(video("youtube", "https://www.youtube.com/@ludwig/live")).toBe(false);
   expect(video("twitch", "https://www.twitch.tv/videos/1")).toBe(true);
   expect(video("youtube", "https://www.youtube.com/watch?v=a")).toBe(true);
@@ -39,6 +41,26 @@ it("remembers volumes per channel, whatever the case, but not for video ids", ()
   expect(volumeKey("twitch", "ludwig")).not.toBe(volumeKey("youtube", "ludwig"));
   expect(volumeKey("youtube", "https://youtu.be/aBc")).not.toBe(volumeKey("youtube", "https://youtu.be/abc"));
 });
+
+it("knows a video by any of its links", () => {
+  const key = (platform: "twitch" | "youtube", channel: string) => videoKey({ platform, channel });
+  const youtube = key("youtube", "https://www.youtube.com/watch?v=_s1r37-31eo");
+  for (const link of ["watch?v=_s1r37-31eo&t=5s", "live/_s1r37-31eo?si=x", "shorts/_s1r37-31eo"])
+    expect(key("youtube", `https://m.youtube.com/${link}`)).toBe(youtube);
+  expect(key("youtube", "https://youtu.be/_s1r37-31eo?t=5")).toBe(youtube);
+  expect(key("youtube", "https://youtu.be/_S1r37-31eo")).not.toBe(youtube);
+  expect(key("twitch", "https://m.twitch.tv/videos/1?t=1h")).toBe(key("twitch", "https://www.twitch.tv/videos/1"));
+  expect(key("twitch", "https://clips.twitch.tv/A")).not.toBe(key("twitch", "https://clips.twitch.tv/B"));
+});
+
+it.each([
+  ["https://www.twitch.tv/videos/1?t=1h2m5s", 3725],
+  ["https://youtu.be/a?t=90", 90],
+  ["https://youtu.be/a?t=2m", 120],
+  ["https://youtu.be/a?t=0s", undefined],
+  ["https://youtu.be/a?t=soon", undefined],
+  ["https://youtu.be/a", undefined],
+])("the time in %s", (link, seconds) => expect(linkTime(link)).toBe(seconds));
 
 it("links to a tile's page", () => {
   expect(pageUrl(tile({}))).toBe("https://www.twitch.tv/ludwig");

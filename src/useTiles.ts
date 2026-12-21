@@ -1,11 +1,11 @@
 import { reactive, ref } from "vue";
 import { invoke, Channel } from "./bridge";
 import { parseFailure } from "./failure";
-import { isVideoLink, volumeKey } from "./links";
+import { isVideoLink, linkTime, videoKey, volumeKey } from "./links";
 import { log, logError, tell } from "./log";
 import { pickHeight } from "./quality";
-import { savedCompressed, savedQualities, savedVolumes, serializedSave } from "./saved";
-import { tileLabel, type PlayerEvent, type Platform, type TileState } from "./types";
+import { savedCompressed, savedPositions, savedQualities, savedVolumes, serializedSave } from "./saved";
+import { tileLabel, worthResuming, type PlayerEvent, type Platform, type TileState } from "./types";
 import { showFrame, type Frame } from "./video";
 
 const RECONNECT_BASE_DELAY_MS = 3000;
@@ -14,6 +14,8 @@ const LOADING_TIMEOUT_MS = 15000;
 const OFFLINE_RECHECK_MS = 60000;
 // A playing tile whose position hasn't moved for this long has died quietly.
 const STALL_MS = 20000;
+// How far behind the saved position of a playing video can be.
+const SAVE_POSITION_MS = 5000;
 // What a new mpv player starts at.
 const PLAYER_START_VOLUME = 100;
 // Matches volume-max in player.rs.
@@ -124,13 +126,41 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
     return tiles.find((t) => t.id === id);
   }
 
-  async function newTile(id: string, platform: Platform, channel: string): Promise<TileState> {
+  let savingPositions = false;
+  /** Remembers where a video is, for the next time it's opened. */
+  async function rememberPosition(tile: TileState) {
+    if (tile.status !== "playing" || tile.live !== false || !tile.duration || !isVideoLink(tile)) return;
+    const position = tile.position ?? 0;
+    const resume = worthResuming(position, tile.duration);
+    const key = videoKey(tile);
+    const saved = await savedPositions.get();
+    const changed = saved.delete(key) || resume; // put back as the last one
+    if (resume) saved.set(key, position);
+    if (!changed || savingPositions) return;
+    savingPositions = true;
+    setTimeout(() => {
+      savingPositions = false;
+      void savedPositions.save();
+    }, SAVE_POSITION_MS);
+  }
+
+  /** Where a video starts. The time in a link counts when you add it; after
+   * a restart, where you were does. */
+  async function startPosition(video: Pick<TileState, "platform" | "channel">, restored: boolean) {
+    if (!isVideoLink(video)) return undefined;
+    const inLink = linkTime(video.channel);
+    const left = (await savedPositions.get()).get(videoKey(video));
+    return restored ? left ?? inLink : inLink ?? left;
+  }
+
+  async function newTile(id: string, platform: Platform, channel: string, restored = false): Promise<TileState> {
     await options.settingsLoaded;
     const key = volumeKey(platform, channel);
     const volume = (await savedVolumes.get()).get(key) ?? options.defaultVolume();
     const quality = (await savedQualities.get()).get(key) ?? null;
     const compressor = (await savedCompressed.get()).has(key);
-    return { id, platform, channel, muted: true, volume, quality, compressor, status: "loading" };
+    const position = await startPosition({ platform, channel }, restored);
+    return { id, platform, channel, muted: true, volume, quality, compressor, position, status: "loading" };
   }
 
   /** Loads a tile again, right where it is, if a new cap changes what it
@@ -236,7 +266,7 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
         events,
         // Videos wait for you to start them; live streams just play.
         paused: isVideoLink(tile),
-        start: 0,
+        start: tile.position ?? 0,
         maxHeight: tile.quality ?? options.maxHeight(),
       });
       startLoadingTimeout(tileId);
@@ -288,6 +318,7 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
     } else if (msg.event === "TimeUpdate") {
       if (msg.data.seconds !== tile.position) lastMoved.set(id, Date.now());
       tile.position = msg.data.seconds;
+      void rememberPosition(tile);
     } else if (msg.event === "PauseChange") {
       tile.paused = msg.data.paused;
       if (lastMoved.has(id)) lastMoved.set(id, Date.now()); // not a stall
@@ -349,10 +380,14 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
     const tile = findTile(id);
     if (!tile) return;
     retryTimers.clear(id);
-    // The reload button plays; an automatic retry leaves a paused video paused.
-    const paused = !manual && isVideoLink(tile) && tile.paused === true;
-    // It also picks a video up where it broke off.
-    const start = !manual && tile.live === false ? tile.position ?? 0 : 0;
+    // The reload button plays; an automatic retry leaves a paused video
+    // paused, as is one that hasn't loaded yet.
+    const paused = !manual && isVideoLink(tile) && (tile.paused === true || !tile.duration);
+    // The button starts a video over, unless it isn't working: then, like a
+    // retry, it picks it up where it broke off.
+    const startOver = manual && (tile.status === "playing" || tile.status === "ended");
+    const video = tile.live === undefined ? isVideoLink(tile) : !tile.live;
+    const start = video && !startOver ? tile.position ?? 0 : 0;
     const quiet = !manual && tile.status === "offline";
     if (!quiet) {
       tile.status = "loading";
@@ -448,7 +483,7 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
   async function restore() {
     const saved =
       (await invoke<{ id: string; platform: Platform; channel: string }[]>("load_layout")) ?? [];
-    for (const s of saved) tiles.push(await newTile(s.id, s.platform, s.channel));
+    for (const s of saved) tiles.push(await newTile(s.id, s.platform, s.channel, true));
     // All at once: one after another, every tile waited for the ones before
     // it to resolve (a YouTube channel takes ~3s), so the last tiles of a
     // big layout took the longest.

@@ -32,7 +32,7 @@ export function parseInput(input: string): [Platform, string] {
 /** A single video (YouTube video, Twitch VOD or clip), not a channel:
  * nothing to recheck once it ends. Mirrors streamlink::check_live. */
 export function isVideoLink(tile: Pick<TileState, "platform" | "channel">): boolean {
-  if (!tile.channel.startsWith("http")) return false;
+  if (!/^https?:/.test(tile.channel) || !URL.canParse(tile.channel)) return false;
   return tile.platform === "twitch" || !/\/live\/?$/.test(tile.channel);
 }
 
@@ -41,6 +41,24 @@ export function isVideoLink(tile: Pick<TileState, "platform" | "channel">): bool
  * are kept as typed (YouTube video ids are case-sensitive). */
 export function volumeKey(platform: Platform, channel: string): string {
   return `${platform}:${channel.startsWith("http") ? channel : channel.toLowerCase()}`;
+}
+
+/** positions.json key: the same video, whichever way it's linked to. */
+export function videoKey({ platform, channel }: Pick<TileState, "platform" | "channel">): string {
+  const url = new URL(channel);
+  const id =
+    platform === "twitch"
+      ? url.pathname.match(/^\/videos\/(\d+)/)?.[1]
+      : url.searchParams.get("v") ?? url.pathname.match(/^\/(?:live\/|shorts\/|embed\/)?([\w-]{11})$/)?.[1];
+  return `${platform}:${id ?? channel}`;
+}
+
+/** The time a video link starts at ("t=1h2m5s", "t=90"), in seconds. */
+export function linkTime(channel: string): number | undefined {
+  const t = new URL(channel).searchParams.get("t")?.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$/);
+  if (!t) return undefined;
+  const [h, m, s] = t.slice(1).map((n) => Number(n ?? 0));
+  return h * 3600 + m * 60 + s || undefined;
 }
 
 /** The Twitch or YouTube page a tile plays from. */

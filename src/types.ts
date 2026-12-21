@@ -70,6 +70,12 @@ export function isVod(tile: TileState): boolean {
   return tile.live === false && (tile.duration ?? 0) > 0;
 }
 
+/** Whether a video left here continues here next time, rather than from the
+ * beginning: not when it was barely started, or is over. */
+export function worthResuming(position: number, duration: number): boolean {
+  return position >= 60 && position < duration - 15;
+}
+
 /** 75 -> "1:15", 3725 -> "1:02:05". */
 export function formatTime(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));

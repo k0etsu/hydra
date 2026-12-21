@@ -171,9 +171,11 @@ impl Player {
         }
         mpv.set("ytdl-format", &crate::quality::ytdl_format(how.max_height))?;
         mpv.set("hls-bitrate", &resolved.bitrate.map_or("max".into(), |b| b.to_string()))?;
-        mpv.set("start", &if how.start > 0.0 { how.start.to_string() } else { "none".into() })?;
         self.set_paused(how.paused)?;
-        mpv.command(&format!("loadfile \"{}\"", resolved.url.replace('"', "\\\"")));
+        // As an option of the file, so it also beats the time in a YouTube
+        // link, which the ytdl hook would start at.
+        let start = if how.start > 0.0 { format!(" replace -1 start={}", how.start) } else { String::new() };
+        mpv.command(&format!("loadfile \"{}\"{start}", resolved.url.replace('"', "\\\"")));
         Ok(())
     }
 
