@@ -32,30 +32,39 @@ Windows only. A personal project.
 
 ## Requirements
 
-- Windows 10/11 with the [WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/)
-  (preinstalled on current Windows).
+To run a release: Windows 10/11 (64-bit) with the
+[WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/), which current Windows
+already has. Everything else ships in the zip.
+
+To build it:
+
 - [Rust](https://rustup.rs/) and [Node.js](https://nodejs.org/) (v24 used in development).
-- [streamlink](https://streamlink.github.io/) on `PATH`. It resolves Twitch channels to
-  playable stream URLs.
-- [yt-dlp](https://github.com/yt-dlp/yt-dlp) on `PATH`, for YouTube. YouTube links go to
-  mpv as-is and its built-in ytdl hook resolves them (streamlink's YouTube support is
-  unreliable, and current YouTube live streams only offer separate video and audio tracks).
 - `libmpv-2.dll`, which isn't in git (~120 MB). `npm run fetch-libmpv` downloads the pinned
   build (see [libmpv.json](libmpv.json)), checks its SHA-256 and puts it at
   `src-tauri/resources/libmpv-2.dll`.
+- The bundled programs, also not in git: `npm run fetch-tools` downloads the versions pinned in
+  [tools.json](tools.json) into `src-tauri/tools/`:
+  - [streamlink](https://streamlink.github.io/) resolves Twitch channels to playable stream URLs.
+  - [yt-dlp](https://github.com/yt-dlp/yt-dlp), for YouTube. YouTube links go to mpv as-is and
+    its built-in ytdl hook resolves them (streamlink's YouTube support is unreliable).
+  - [Deno](https://deno.com/), the JavaScript runtime yt-dlp needs for YouTube.
+
+  Hydra puts its `tools/` folder first on its own `PATH`, so these are what it runs; copies
+  installed on the PC are the fallback. It updates the bundled yt-dlp at most once a day.
 
 ## Running
 
 ```sh
 npm install
 npm run fetch-libmpv
+npm run fetch-tools
 npm start
 ```
 
 `npm start` runs the Vite dev server (port 1420, with hot reload) and `cargo run`
 together. Debug builds load the UI from the dev server.
 
-Type into the bar at the top and press **Add stream**. What you type decides the
+Type into the bar at the top and press **Enter** (or **+**). What you type decides the
 platform:
 
 | Input | Plays |
@@ -95,10 +104,13 @@ This builds the frontend and a release exe, then assembles a self-contained fold
 release/hydra/
 ├── hydra.exe
 ├── ui/                     built frontend
-└── resources/libmpv-2.dll
+├── resources/libmpv-2.dll
+├── tools/                  streamlink, yt-dlp, Deno and their licenses
+├── LICENSE.txt
+└── THIRD_PARTY_NOTICES.md
 ```
 
-Copy the whole folder anywhere and run `hydra.exe`; streamlink and yt-dlp still have to be on `PATH`.
+Copy the whole folder anywhere and run `hydra.exe`; it needs nothing else installed.
 
 Pushing a `v*` tag (e.g. `v0.2.0`) runs the [Release workflow](.github/workflows/release.yml), which
 does the same on GitHub Actions and publishes `hydra-<tag>-windows-x64.zip` as a GitHub release.

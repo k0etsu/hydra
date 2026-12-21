@@ -1,0 +1,36 @@
+{
+  "comment": "Programs bundled in release builds' tools/ folder; see scripts/fetch-tools.mjs. sha256 is the release asset's GitHub digest. licenses: files from the repo at that tag, saved to tools/licenses/ (streamlink's build carries its own).",
+  "tools": [
+    {
+      "name": "streamlink",
+      "repo": "streamlink/windows-builds",
+      "tag": "8.6.3-1",
+      "asset": "streamlink-8.6.3-1-py315-x86_64.zip",
+      "sha256": "3b1f1470d4b135080a8107ca2917379ca3ff5acadbcdc215568b79eea1450497",
+      "install": "folder"
+    },
+    {
+      "name": "yt-dlp",
+      "repo": "yt-dlp/yt-dlp",
+      "tag": "2026.12.12",
+      "asset": "yt-dlp.exe",
+      "sha256": "4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6",
+      "install": "file",
+      "licenses": [
+        "LICENSE",
+        "THIRD_PARTY_LICENSES.txt"
+      ]
+    },
+    {
+      "name": "deno",
+      "repo": "denoland/deno",
+      "tag": "v2.9.9",
+      "asset": "deno-x86_64-pc-windows-msvc.zip",
+      "sha256": "efdeb5d780faba02b4af2dddaaae6b360c188f97f0e43774df56e0240b7aeade",
+      "install": "exe-from-zip",
+      "licenses": [
+        "LICENSE.md"
+      ]
+    }
+  ]
+}

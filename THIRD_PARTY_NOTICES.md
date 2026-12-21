@@ -34,6 +34,18 @@ those links.
 | Unlicense OR MIT | memchr |
 | (MIT OR Apache-2.0) AND Unicode-3.0 | unicode-ident |
 
+### Bundled programs (`tools/`)
+
+Pinned in [tools.json](tools.json). Hydra runs these as separate programs.
+
+| Software | License | Used for | License files in the release |
+|---|---|---|---|
+| [Streamlink](https://streamlink.github.io/) 8.6.3, [portable Windows build](https://github.com/streamlink/windows-builds) | BSD-2-Clause | Resolving Twitch streams | `tools/streamlink/LICENSE.txt`; the build's own Python (PSF-2.0), FFmpeg (GPL-3.0) and Python packages carry theirs under `tools/streamlink/` |
+| [yt-dlp](https://github.com/yt-dlp/yt-dlp) 2026.12.12 | Unlicense | YouTube streams (via mpv's ytdl hook) | `tools/licenses/yt-dlp-LICENSE`, `tools/licenses/yt-dlp-THIRD_PARTY_LICENSES.txt` (what's packed into yt-dlp.exe) |
+| [Deno](https://deno.com/) 2.9.9 | MIT | JavaScript runtime yt-dlp needs for YouTube | `tools/licenses/deno-LICENSE.md` |
+
+Hydra updates the bundled yt-dlp from yt-dlp's official releases at most once a day.
+
 ### Bundled into the UI (`ui/`)
 
 | License | Package |
@@ -42,10 +54,6 @@ those links.
 
 ## Used, not shipped
 
-Hydra runs these if they are installed; they are not included in releases.
-
 | Software | License | Used for |
 |---|---|---|
-| [Streamlink](https://streamlink.github.io/) | BSD-2-Clause | Resolving Twitch streams |
-| [yt-dlp](https://github.com/yt-dlp/yt-dlp) | Unlicense | YouTube streams (via mpv's ytdl hook) |
-| [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) | Microsoft software license | Drawing the UI |
+| [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) | Microsoft software license | Drawing the UI. Part of Windows 11 and current Windows 10; Hydra says so if it's missing. |

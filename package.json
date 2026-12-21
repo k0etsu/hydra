@@ -11,6 +11,7 @@
     "rust:dev": "cargo run --manifest-path src-tauri/Cargo.toml",
     "start": "concurrently -k \"npm:dev\" \"npm:rust:dev\"",
     "fetch-libmpv": "node scripts/fetch-libmpv.mjs",
+    "fetch-tools": "node scripts/fetch-tools.mjs",
     "package": "npm run build && cargo build --release --manifest-path src-tauri/Cargo.toml && node scripts/package.mjs"
   },
   "dependencies": {

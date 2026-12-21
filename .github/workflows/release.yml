@@ -36,6 +36,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
+      - name: Fetch pinned tools
+        run: node scripts/fetch-tools.mjs
+
       - run: npm run package
 
       - name: Zip
