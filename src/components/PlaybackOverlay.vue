@@ -1,16 +1,18 @@
 <script setup lang="ts">
 import type { TileState } from "../types";
 
-// Feedback for Space and the arrow keys, drawn over the tile's video: a
-// pause symbol while paused, and a brief "+5 s" when skipping.
+// Drawn over a video's picture: a play button while it's paused (videos load
+// paused), and a brief "+5 s" when skipping with the arrow keys.
 defineProps<{ tile: TileState }>();
+const emit = defineEmits<{ play: [] }>();
 </script>
 
 <template>
   <div v-if="tile.status === 'playing'" class="playback">
-    <div v-if="tile.paused" class="paused" title="Paused (Space to play)">
-      <svg viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1" /><rect x="14" y="5" width="4" height="14" rx="1" /></svg>
-    </div>
+    <!-- The click also reaches the tile, which selects it. -->
+    <button v-if="tile.paused && tile.live === false" class="paused" title="Play (Space)" @click="emit('play')">
+      <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z" /></svg>
+    </button>
     <div v-if="tile.flash" :key="tile.flash.n" class="flash">{{ tile.flash.text }}</div>
   </div>
 </template>
@@ -28,11 +30,19 @@ defineProps<{ tile: TileState }>();
 .paused {
   width: 56px;
   height: 56px;
+  padding: 0;
+  border: none;
+  cursor: pointer;
+  pointer-events: auto;
   border-radius: 50%;
   background: rgba(0, 0, 0, 0.55);
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.paused:hover {
+  background: rgba(0, 0, 0, 0.8);
 }
 
 .paused svg {

@@ -21,6 +21,7 @@ const emit = defineEmits<{
   reload: [id: string];
   focus: [id: string];
   toggleMute: [id: string];
+  togglePause: [id: string];
   toggleFavorite: [id: string];
   volume: [id: string, level: number];
   resize: [id: string, width: number, height: number];
@@ -128,6 +129,7 @@ const rows = computed(() => Math.max(1, Math.ceil(visibleCount.value / cols.valu
         @reload="(id) => emit('reload', id)"
         @focus="(id) => emit('focus', id)"
         @toggle-mute="(id) => emit('toggleMute', id)"
+        @toggle-pause="(id) => emit('togglePause', id)"
         @toggle-favorite="(id) => emit('toggleFavorite', id)"
         @volume="(id, level) => emit('volume', id, level)"
         @resize="(id, w, h) => emit('resize', id, w, h)"
@@ -151,6 +153,7 @@ const rows = computed(() => Math.max(1, Math.ceil(visibleCount.value / cols.valu
         @reload="(id) => emit('reload', id)"
         @focus="(id) => emit('focus', id)"
         @toggle-mute="(id) => emit('toggleMute', id)"
+        @toggle-pause="(id) => emit('togglePause', id)"
         @toggle-favorite="(id) => emit('toggleFavorite', id)"
         @volume="(id, level) => emit('volume', id, level)"
         @register="(id, el) => emit('gpuRegister', id, el)"

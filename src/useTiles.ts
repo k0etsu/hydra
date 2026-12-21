@@ -264,6 +264,8 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
         channel,
         frames,
         events,
+        // Videos wait for you to start them; live streams just play.
+        paused: isVideoLink(tile),
       });
       const t = findTile(tileId);
       if (t) t.renderer = renderer;
@@ -317,6 +319,11 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
       if (msg.data.title) tile.title = msg.data.title;
       if (msg.data.channel_url) tile.channelUrl = msg.data.channel_url;
       if (msg.data.live !== null) tile.live = msg.data.live;
+      // A YouTube video link that turns out to be a live stream: it was
+      // loaded paused like a video, so start it.
+      if (msg.data.live && isVideoLink(tile)) {
+        invoke("set_paused", { tileId: id, paused: false }).catch((e) => console.error("set_paused failed", e));
+      }
     } else if (msg.event === "DurationChange") {
       tile.duration = msg.data.seconds;
     } else if (msg.event === "TimeUpdate") {
@@ -390,6 +397,8 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
     const tile = findTile(id);
     if (!tile) return;
     clearRetryTimer(id);
+    // The reload button plays; an automatic retry leaves a paused video paused.
+    const paused = !manual && isVideoLink(tile) && tile.paused === true;
     const quiet = !manual && tile.status === "offline";
     if (!quiet) {
       tile.status = "loading";
@@ -399,7 +408,7 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
       // As in startPlayback: this only confirms the reload command was
       // issued, not that mpv is actually playing — FileLoaded (or the
       // watchdog below) decides that.
-      await invoke("reload_stream", { tileId: id });
+      await invoke("reload_stream", { tileId: id, paused });
       const t = findTile(id);
       if (t && t.status === "offline") {
         t.status = "loading";

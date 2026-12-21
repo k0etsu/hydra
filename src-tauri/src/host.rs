@@ -808,6 +808,7 @@ fn lookup_command(cmd: &str) -> Option<CommandFn> {
         "set_volume" => commands::set_volume,
         "set_focus" => commands::set_focus,
         "toggle_pause" => commands::toggle_pause,
+        "set_paused" => commands::set_paused,
         "seek" => commands::seek,
         "set_gpu_bounds" => commands::set_gpu_bounds,
         "set_fullscreen" => set_fullscreen,

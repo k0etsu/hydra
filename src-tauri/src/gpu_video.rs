@@ -737,6 +737,9 @@ impl Worker {
         let hwdec = hwdec_option(DEFAULT_HWDEC);
         let opts: &[(&str, &str)] = &[
             ("keep-open", "yes"),
+            // Hold the last frame without pausing: that pause would carry over
+            // to the next load (a reload, or a channel coming back live).
+            ("keep-open-pause", "no"),
             ("idle", "yes"),
             ("config", "no"),
             ("terminal", "no"),

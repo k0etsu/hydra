@@ -13,6 +13,7 @@ const emit = defineEmits<{
   reload: [id: string];
   focus: [id: string];
   toggleMute: [id: string];
+  togglePause: [id: string];
   toggleFavorite: [id: string];
   volume: [id: string, level: number];
   register: [id: string, el: HTMLElement];
@@ -80,7 +81,7 @@ function onWheel(e: WheelEvent) {
       <span v-else-if="tile.status === 'error'">{{ tile.errorMessage ?? "Error" }}</span>
     </div>
 
-    <PlaybackOverlay :tile="tile" />
+    <PlaybackOverlay :tile="tile" @play="emit('togglePause', tile.id)" />
 
     <div v-if="debug" class="debug-info">{{ debugText(tile) }}</div>
 

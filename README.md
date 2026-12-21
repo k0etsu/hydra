@@ -82,8 +82,8 @@ away, like in a video player; move it to bring them back. Resting on the hover b
 
 ### Videos (VODs)
 
-Past broadcasts, clips and YouTube videos play like streams, and can also be paused and
-skipped with the keyboard once selected: **Space** pauses or plays, **← / →** skip 5 seconds,
+Past broadcasts, clips and YouTube videos load paused; click **▶** to play. Once a video is
+selected you can also use the keyboard: **Space** pauses or plays, **← / →** skip 5 seconds,
 **Ctrl+← / →** 30 seconds and **↓ / ↑** 60 seconds. The hover bar shows the position and
 length. When a video ends, its tile says so; **reload** plays it again. ♡ on a video saves the
 channel it belongs to.

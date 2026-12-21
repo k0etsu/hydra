@@ -65,6 +65,12 @@ impl Player {
         }
     }
 
+    /// Set before every load: mpv carries its pause state from one file to
+    /// the next.
+    fn set_paused(&self, paused: bool) {
+        self.set_property_string("pause", if paused { "yes" } else { "no" });
+    }
+
     fn cycle_pause(&self) {
         match self {
             Player::Gpu(p) => p.command_string("cycle pause"),
@@ -412,6 +418,8 @@ struct AddStreamArgs {
     channel: String,
     frames: u32,
     events: u32,
+    /// Load without starting playback (videos, see useTiles.ts).
+    paused: bool,
 }
 
 /// Tries the GPU renderer first and falls back to SW if it can't start.
@@ -452,6 +460,7 @@ pub fn add_stream(state: &AppState, bridge: &Bridge, args: Value) -> Result<Valu
     let guard = state.tiles.lock().unwrap();
     // Removed while streamlink was resolving — nothing left to load into.
     if let Some(tile) = guard.get(&a.tile_id) {
+        tile.player.set_paused(a.paused);
         tile.player.load_url(&resolved.url)?;
         send_metadata(bridge, a.events, &resolved);
     }
@@ -462,6 +471,13 @@ pub fn add_stream(state: &AppState, bridge: &Bridge, args: Value) -> Result<Valu
 #[serde(rename_all = "camelCase")]
 struct TileIdArgs {
     tile_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PausedArgs {
+    tile_id: String,
+    paused: bool,
 }
 
 pub fn remove_stream(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
@@ -476,7 +492,7 @@ pub fn remove_stream(state: &AppState, _bridge: &Bridge, args: Value) -> Result<
 /// (used both for the manual "reload" button and frontend-driven auto-retry
 /// after a stream drop / URL expiry).
 pub fn reload_stream(state: &AppState, bridge: &Bridge, args: Value) -> Result<Value, String> {
-    let a: TileIdArgs = arg(&args)?;
+    let a: PausedArgs = arg(&args)?;
     // Don't hold the tiles lock across the slow streamlink subprocess call —
     // frame_consumed() needs this same lock on every rendered SW frame, for
     // every tile, so holding it here stalls every other tile's render loop
@@ -493,6 +509,7 @@ pub fn reload_stream(state: &AppState, bridge: &Bridge, args: Value) -> Result<V
     let tile = guard
         .get(&a.tile_id)
         .ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
+    tile.player.set_paused(a.paused);
     tile.player.load_url(&resolved.url)?;
     // Picks up a title change since the tile was added.
     send_metadata(bridge, tile.events, &resolved);
@@ -644,6 +661,16 @@ pub fn seek(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, St
         .get(&a.tile_id)
         .ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
     tile.player.seek(a.seconds);
+    Ok(Value::Null)
+}
+
+pub fn set_paused(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
+    let a: PausedArgs = arg(&args)?;
+    let guard = state.tiles.lock().unwrap();
+    let tile = guard
+        .get(&a.tile_id)
+        .ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
+    tile.player.set_paused(a.paused);
     Ok(Value::Null)
 }
 

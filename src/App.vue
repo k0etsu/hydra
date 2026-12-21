@@ -256,6 +256,7 @@ watch(
         @reload="reload"
         @focus="focus"
         @toggle-mute="toggleMute"
+        @toggle-pause="togglePause"
         @volume="setVolume"
         @resize="resizeTile"
         @frame-consumed="frameConsumed"
