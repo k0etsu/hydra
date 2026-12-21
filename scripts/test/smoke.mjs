@@ -10,6 +10,7 @@ import { fakeTools, launch, segments, serve, sleep, testVideo } from "./app.mjs"
 const LENGTH = 90;
 const spec = { size: "1280x720", fps: 30, seconds: LENGTH, bitrate: "2M" };
 const video = testVideo({ name: "smoke-video", ...spec });
+const small = testVideo({ name: "smoke-360p", ...spec, size: "640x360" });
 const live = testVideo({ name: "smoke-live", live: true, ...spec });
 const liveSegments = segments(live, 12);
 
@@ -22,7 +23,7 @@ function livePlaylist() {
   const pieces = liveSegments.slice(first, first + 4).map((f) => `#EXTINF:1.0,\n${f.split(/[\\/]/).pop()}`);
   return `#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:${first}\n${pieces.join("\n")}\n`;
 }
-const server = await serve([video, live, ...liveSegments], { "/live.m3u8": livePlaylist });
+const server = await serve([video, small, live, ...liveSegments], { "/live.m3u8": livePlaylist });
 
 const V = '[data-tile-id="video"]';
 const L = '[data-tile-id="live"]';
@@ -183,9 +184,13 @@ async function report(name, app, steps) {
 async function runFailures() {
   const streams = mkdtempSync(join(tmpdir(), "hydra-streams-"));
   const answer = (channel, json) => writeFileSync(join(streams, `${channel}.json`), JSON.stringify(json));
-  const goLive = (channel, url) => answer(channel, { url, metadata: { author: channel, title: "Live now" } });
+  const goLive = (channel, url) => answer(channel, { streams: { best: { url } }, metadata: { author: channel, title: "Live now" } });
   answer("nonet", { error: "Unable to open URL: getaddrinfo failed https://media.example.com/ip/1.2.3.4/x" });
   goLive("quiet", `${server.origin}/live.m3u8`);
+  answer("7", {
+    streams: { "360p30": { url: server.url(small) }, "720p30": { url: server.url(video) }, best: { url: server.url(video) } },
+    metadata: { author: "vod", title: "Two qualities" },
+  });
   const app = await launch({
     env: { HYDRA_TOOLS: fakeTools(), HYDRA_FAKE_STREAMS: streams },
     tiles: [
@@ -193,6 +198,7 @@ async function runFailures() {
       { id: "nonet", platform: "twitch", channel: "nonet" },
       { id: "gone", platform: "twitch", channel: "https://www.twitch.tv/videos/404" },
       { id: "quiet", platform: "twitch", channel: "quiet" },
+      { id: "vod", platform: "twitch", channel: "https://www.twitch.tv/videos/7" },
     ],
   });
   await app.evaluate(`(() => {
@@ -204,7 +210,7 @@ async function runFailures() {
   const overlay = (id) => `(${q(tile(id) + " .tile-overlay")}?.innerText ?? "playing")`;
   const says = (id, text, ms) => app.until(`${overlay(id)}.includes(${JSON.stringify(text)})`, `${id} to say "${text}"`, ms);
   try {
-    return await report("Failing streams", app, {
+    return await report("Streams", app, {
       async "an offline channel says so"() {
         await says("later", "later is offline");
       },
@@ -229,6 +235,35 @@ async function runFailures() {
       },
       async "a deleted video says so"() {
         await says("gone", "This video isn't available");
+      },
+      async "quality can be changed in place"() {
+        const height = (h) => app.until(`${q(tile("vod") + " .debug-info")}.textContent.endsWith("· ${h}p")`, `${h}p`);
+        const time = `${q(tile("vod") + " .tile-time")}?.textContent`;
+        const choose = async (label) => {
+          await app.click(tile("vod"), { fx: 0.25, fy: 0.3, button: "right" });
+          for (const text of ["Quality", label]) {
+            await app.until(
+              `[...document.querySelectorAll("[role=menuitem]")].find((b) => b.innerText.replace("✓", "").trim().startsWith("${text}"))?.setAttribute("data-pick", "") === undefined && !!document.querySelector("[data-pick]")`,
+              text
+            );
+            await app.click("[data-pick]");
+          }
+        };
+        await height(720);
+        await app.click(`${tile("vod")} .timeline`, { fx: 0.5 });
+        await app.until(`${time}.startsWith("0:45")`, "the middle");
+        await choose("360p");
+        await height(360);
+        await app.until(`${time}.startsWith("0:45") && ${q(tile("vod") + " button.paused")}`, "still paused in the middle");
+        await sleep(300);
+        assert.deepEqual(app.dataFile("qualities.json"), { "twitch:https://www.twitch.tv/videos/7": 360 });
+        await choose("Default (720p)");
+        await height(720);
+        await app.evaluate(`document.querySelector('[title="Settings"]').click()`);
+        await app.until(q("#max-height"), "Settings");
+        await app.evaluate(`(() => { const s = ${q("#max-height")}; s.value = "480"; s.dispatchEvent(new Event("change")); })()`);
+        await height(360);
+        await app.key("Escape");
       },
       async "a stream that quietly stops is noticed"() {
         await says("quiet", "playing");

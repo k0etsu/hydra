@@ -213,6 +213,10 @@ export async function launch({ tiles, env = {}, settings = {} }) {
         await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...event });
         await send("Input.dispatchKeyEvent", { type: "keyUp", ...event });
       },
+      /** The page only: video is drawn outside it. */
+      async screenshot(file) {
+        writeFileSync(file, Buffer.from((await send("Page.captureScreenshot", {})).data, "base64"));
+      },
       log: () => readFileSync(join(data, "hydra.log"), "utf8"),
       dataFile: (name) => JSON.parse(readFileSync(join(data, name), "utf8")),
       /** Closes the window like its ✕ does; returns {code, ms}. */
