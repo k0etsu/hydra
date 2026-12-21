@@ -1,6 +1,6 @@
 import { reactive, ref, shallowReactive } from "vue";
 import { invoke, Channel, onWindowChange, serializedSave } from "./bridge";
-import { tileLabel, type MpvEventMsg, type Platform, type TileState } from "./types";
+import { isVod, tileLabel, type MpvEventMsg, type Platform, type TileState } from "./types";
 
 // Frame payload shape over the bridge (see mpv.rs's encode_frame): unlike
 // Tauri's old Channel<Response>, which could ship this as a raw binary
@@ -40,10 +40,11 @@ function isOffline(e: unknown): boolean {
   return e instanceof Error && e.message.startsWith("offline: ");
 }
 
-/** A single YouTube video, not a channel: nothing to recheck once it ends.
- * Mirrors streamlink::check_live (channels resolve via their /live page). */
+/** A single video (YouTube video, Twitch VOD or clip), not a channel:
+ * nothing to recheck once it ends. Mirrors streamlink::check_live. */
 function isVideoLink(tile: TileState): boolean {
-  return tile.platform === "youtube" && tile.channel.startsWith("http") && !/\/live\/?$/.test(tile.channel);
+  if (!tile.channel.startsWith("http")) return false;
+  return tile.platform === "twitch" || !/\/live\/?$/.test(tile.channel);
 }
 
 /** defaultVolume: for channels without a volume of their own (Settings).
@@ -315,6 +316,13 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
       if (msg.data.author) tile.author = msg.data.author;
       if (msg.data.title) tile.title = msg.data.title;
       if (msg.data.channel_url) tile.channelUrl = msg.data.channel_url;
+      if (msg.data.live !== null) tile.live = msg.data.live;
+    } else if (msg.event === "DurationChange") {
+      tile.duration = msg.data.seconds;
+    } else if (msg.event === "TimeUpdate") {
+      tile.position = msg.data.seconds;
+    } else if (msg.event === "PauseChange") {
+      tile.paused = msg.data.paused;
     } else if (msg.event === "Decoder") {
       tile.decoder = msg.data.hwdec;
     } else if (msg.event === "Ended") {
@@ -323,7 +331,7 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
       if (isVideoLink(tile)) {
         clearRetryTimer(id);
         tile.status = "ended";
-        tile.errorMessage = `${tileLabel(tile)}: stream ended`;
+        tile.errorMessage = `${tileLabel(tile)}: ended`;
         return;
       }
       // Shown right away; the quiet reload confirms it (and rechecks every
@@ -435,6 +443,34 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
   async function deselectAll() {
     selectedId.value = null;
     await Promise.all(tiles.filter((t) => !t.muted).map((t) => toggleMute(t.id)));
+  }
+
+  function flash(tile: TileState, text: string) {
+    tile.flash = { text, n: (tile.flash?.n ?? 0) + 1 };
+  }
+
+  /** Space: pause or play the tile (live streams too). */
+  async function togglePause(id: string) {
+    const tile = findTile(id);
+    if (!tile || tile.status !== "playing") return;
+    try {
+      await invoke("toggle_pause", { tileId: id });
+    } catch (e) {
+      console.error("toggle_pause failed", e);
+    }
+  }
+
+  /** Arrow keys: skip a video (VOD) forward or back. Live streams can only
+   * move within the few seconds Hydra has buffered, so they don't. */
+  async function seek(id: string, seconds: number) {
+    const tile = findTile(id);
+    if (!tile || tile.status !== "playing" || !isVod(tile)) return;
+    flash(tile, `${seconds > 0 ? "+" : "−"}${Math.abs(seconds)} s`);
+    try {
+      await invoke("seek", { tileId: id, seconds });
+    } catch (e) {
+      console.error("seek failed", e);
+    }
   }
 
   async function toggleMute(id: string) {
@@ -551,6 +587,8 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
     selectedId,
     deselectAll,
     toggleMute,
+    togglePause,
+    seek,
     setVolume,
     applyDefaultVolume,
     toggleCompressor,

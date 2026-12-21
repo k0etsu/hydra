@@ -22,6 +22,15 @@ export interface TileState {
   title?: string;
   // YouTube only: the channel behind a tile opened from a video link.
   channelUrl?: string;
+  // Live stream or video (VOD), once known (Metadata). mpv can't tell: it
+  // reports a live stream's playlist window as its duration.
+  live?: boolean;
+  // Length in seconds, position, and whether it's paused (Space).
+  duration?: number;
+  position?: number;
+  paused?: boolean;
+  // Brief feedback in the middle of the tile ("+5 s"); n restarts it.
+  flash?: { text: string; n: number };
   // mpv's current decoder ("nvdec", "d3d11va-copy", ... or "no" for
   // software), shown with debug info on.
   decoder?: string;
@@ -44,7 +53,24 @@ export type MpvEventMsg =
   | { event: "PauseChange"; data: { paused: boolean } }
   | { event: "Ended" }
   | { event: "Decoder"; data: { hwdec: string } }
-  | { event: "Metadata"; data: { author: string | null; title: string | null; channel_url: string | null } };
+  | {
+      event: "Metadata";
+      data: { author: string | null; title: string | null; channel_url: string | null; live: boolean | null };
+    };
+
+/** A video (VOD), rather than a live stream. */
+export function isVod(tile: TileState): boolean {
+  return tile.live === false && (tile.duration ?? 0) > 0;
+}
+
+/** 75 -> "1:15", 3725 -> "1:02:05". */
+export function formatTime(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const ss = String(s % 60).padStart(2, "0");
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
+}
 
 /** Debug info line: which renderer draws the tile and which decoder mpv uses. */
 export function debugText(tile: TileState): string {
@@ -60,7 +86,8 @@ export function debugText(tile: TileState): string {
  * was typed (YouTube tiles can hold a full URL, shortened here). */
 export function tileLabel(tile: TileState): string {
   if (tile.author) return tile.author;
-  if (tile.platform !== "youtube" || !tile.channel.startsWith("http")) return tile.channel;
+  if (!tile.channel.startsWith("http")) return tile.channel;
+  if (tile.platform === "twitch") return /\/clip\/|clips\.twitch\.tv/.test(tile.channel) ? "Twitch clip" : "Twitch VOD";
   try {
     const url = new URL(tile.channel);
     const handle = url.pathname.match(/\/(@[^/]+)/)?.[1];

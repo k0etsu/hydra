@@ -13,6 +13,16 @@ const groups: { title: string; note?: string; items: { keys: string[]; action: s
       { keys: ["M"], action: "Mute or unmute" },
       { keys: ["C"], action: "Audio compressor on or off" },
       { keys: ["F"], action: "Fullscreen, or back" },
+      { keys: ["Space"], action: "Pause or play" },
+    ],
+  },
+  {
+    title: "Videos",
+    note: "On a selected video (VOD), not a live stream.",
+    items: [
+      { keys: ["←", "→"], action: "Skip back or forward 5 s" },
+      { keys: ["Ctrl", "←", "→"], action: "Skip back or forward 30 s" },
+      { keys: ["↓", "↑"], action: "Skip back or forward 60 s" },
     ],
   },
   {

@@ -36,7 +36,10 @@ function parse(input: string): [Platform, string] {
   try {
     const url = new URL(/^https?:\/\//.test(input) ? input : `https://${input}`);
     const host = url.hostname.replace(/^(www|m)\./, "");
+    // A VOD (/videos/…) or clip plays as that link; anything else is a channel.
+    if (host === "clips.twitch.tv") return ["twitch", url.href];
     if (host === "twitch.tv") {
+      if (/^\/(videos\/|[^/]+\/clip\/)/.test(url.pathname)) return ["twitch", url.href];
       const name = url.pathname.split("/")[1];
       if (name) return ["twitch", name];
     }

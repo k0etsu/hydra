@@ -57,6 +57,14 @@ impl Player {
         }
     }
 
+    fn seek(&self, seconds: f64) {
+        let by = format!("{seconds}");
+        match self {
+            Player::Gpu(p) => p.command_string(&format!("seek {by} relative")),
+            Player::Sw(p) => p.command(&["seek".into(), by, "relative".into()]),
+        }
+    }
+
     fn cycle_pause(&self) {
         match self {
             Player::Gpu(p) => p.command_string("cycle pause"),
@@ -82,11 +90,12 @@ struct Tile {
 
 /// Pushes streamlink's channel name/title (Twitch) to the tile, if any.
 fn send_metadata(bridge: &Bridge, events: u32, resolved: &streamlink::Resolved) {
-    if resolved.author.is_some() || resolved.title.is_some() {
+    if resolved.author.is_some() || resolved.title.is_some() || resolved.live.is_some() {
         let msg = MpvEventMsg::Metadata {
             author: resolved.author.clone(),
             title: resolved.title.clone(),
             channel_url: None,
+            live: resolved.live,
         };
         bridge.send_event(events, serde_json::to_value(msg).unwrap());
     }
@@ -617,6 +626,24 @@ pub fn set_focus(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Valu
         tile.player
             .set_property_string("mute", if is_focused { "no" } else { "yes" });
     }
+    Ok(Value::Null)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SeekArgs {
+    tile_id: String,
+    seconds: f64,
+}
+
+/// Skips a video (VOD) forward or back by `seconds`.
+pub fn seek(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
+    let a: SeekArgs = arg(&args)?;
+    let guard = state.tiles.lock().unwrap();
+    let tile = guard
+        .get(&a.tile_id)
+        .ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
+    tile.player.seek(a.seconds);
     Ok(Value::Null)
 }
 

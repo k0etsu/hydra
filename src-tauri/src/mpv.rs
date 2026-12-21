@@ -81,6 +81,26 @@ pub type MpvObserveProperty =
     unsafe extern "C" fn(*mut c_void, u64, *const c_char, c_int) -> c_int;
 type MpvWaitEvent = unsafe extern "C" fn(*mut c_void, c_double) -> *mut MpvEvent;
 type MpvCommandString = unsafe extern "C" fn(*mut c_void, *const c_char) -> c_int;
+/// Limits playback-position events (time-pos changes every frame) to about
+/// two a second, plus one right after a jump (a seek), per player.
+#[derive(Default)]
+pub(crate) struct PositionThrottle {
+    last: Option<(std::time::Instant, f64)>,
+}
+
+impl PositionThrottle {
+    pub(crate) fn should_send(&mut self, seconds: f64) -> bool {
+        let send = match self.last {
+            None => true,
+            Some((at, prev)) => at.elapsed() >= std::time::Duration::from_millis(500) || (seconds - prev).abs() > 2.0,
+        };
+        if send {
+            self.last = Some((std::time::Instant::now(), seconds));
+        }
+        send
+    }
+}
+
 /// Player threads (both renderers) still running, so shutdown can wait for
 /// them to release mpv and the GPU before the process ends (see lib.rs).
 pub(crate) static LIVE_PLAYERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -242,7 +262,10 @@ pub enum MpvEventMsg {
     /// commands.rs) or mpv's ytdl hook (YouTube, see ytdl_metadata).
     /// channel_url: YouTube only — lets a tile opened from a video link be
     /// favorited as its channel.
-    Metadata { author: Option<String>, title: Option<String>, channel_url: Option<String> },
+    /// live: whether it's a live stream rather than a video (VOD), when
+    /// known. mpv can't tell: it reports live HLS as seekable, with the
+    /// playlist window as its duration.
+    Metadata { author: Option<String>, title: Option<String>, channel_url: Option<String>, live: Option<bool> },
 }
 
 fn get_property(get: MpvGetPropertyString, free: MpvFree, mpv: *mut c_void, name: &str) -> Option<String> {
@@ -264,7 +287,13 @@ pub fn ytdl_metadata(get: MpvGetPropertyString, free: MpvFree, mpv: *mut c_void)
     let author = get_property(get, free, mpv, "metadata/by-key/uploader")?;
     let title = get_property(get, free, mpv, "media-title");
     let channel_url = get_property(get, free, mpv, "metadata/by-key/channel_url");
-    Some(MpvEventMsg::Metadata { author: Some(author), title, channel_url })
+    // yt-dlp's is_live, which the ytdl hook keeps as a tag only when it's
+    // true. The uploader above shows the hook resolved this file, so without
+    // the tag it's a video.
+    let live = Some(
+        get_property(get, free, mpv, "metadata/by-key/ytdl_is_live").is_some_and(|v| v.eq_ignore_ascii_case("true")),
+    );
+    Some(MpvEventMsg::Metadata { author: Some(author), title, channel_url, live })
 }
 
 /// Wraps a raw mpv handle so it can live inside an Arc<Mutex<_>> shared
@@ -444,6 +473,7 @@ impl MpvInstance {
             let mut file_opened = false;
             let mut pending_since: Option<Instant> = None;
 
+            let mut position_throttle = PositionThrottle::default();
             while running_for_thread.load(Ordering::Relaxed) {
                 for _ in 0..64 {
                     let ev_ptr = unsafe { (api.wait_event)(mpv, 0.0) };
@@ -494,6 +524,13 @@ impl MpvInstance {
                             }
                             let prop = unsafe { &*(ev.data as *mut MpvEventProperty) };
                             if prop.data.is_null() {
+                                // No duration: a live stream (or nothing loaded).
+                                if unsafe { std::ffi::CStr::from_ptr(prop.name) }.to_bytes() == b"duration" {
+                                    bridge_for_thread.send_event(
+                                        events_channel,
+                                        serde_json::to_value(MpvEventMsg::DurationChange { seconds: 0.0 }).unwrap(),
+                                    );
+                                }
                                 continue;
                             }
                             let name = unsafe {
@@ -502,6 +539,9 @@ impl MpvInstance {
                             match (name.as_ref(), prop.format) {
                                 ("time-pos", MPV_FORMAT_DOUBLE) => {
                                     let v = unsafe { *(prop.data as *const c_double) };
+                                    if !position_throttle.should_send(v) {
+                                        continue;
+                                    }
                                     bridge_for_thread.send_event(
                                         events_channel,
                                         serde_json::to_value(MpvEventMsg::TimeUpdate { seconds: v })

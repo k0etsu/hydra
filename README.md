@@ -52,8 +52,9 @@ type decides what plays:
 | `name` | That Twitch channel |
 | `@handle` | Whatever that YouTube channel is streaming right now |
 | A Twitch link (`twitch.tv/name`) | That Twitch channel |
+| A Twitch VOD or clip link (`twitch.tv/videos/…`, `clips.twitch.tv/…`) | That video |
 | A YouTube channel link (`youtube.com/@handle`, `/channel/…`) | Same as `@handle` |
-| A YouTube video link (`watch?v=…`, `youtu.be/…`) | That video or past stream |
+| A YouTube video link (`watch?v=…`, `youtu.be/…`) | That video, past stream or live stream |
 
 Each stream becomes a tile, and the grid rearranges itself to fit. Drag a tile onto another
 to swap their places.
@@ -78,6 +79,16 @@ Hover a tile to see its channel name, stream title and controls. From left to ri
 
 Leave the mouse still over a playing tile for 3 seconds and the pointer and the hover bar fade
 away, like in a video player; move it to bring them back. Resting on the hover bar keeps it up.
+
+### Videos (VODs)
+
+Past broadcasts, clips and YouTube videos play like streams, and can also be paused and
+skipped with the keyboard once selected: **Space** pauses or plays, **← / →** skip 5 seconds,
+**Ctrl+← / →** 30 seconds and **↓ / ↑** 60 seconds. The hover bar shows the position and
+length. When a video ends, its tile says so; **reload** plays it again. ♡ on a video saves the
+channel it belongs to.
+
+Live streams can be paused too, but not skipped.
 
 ### Sound
 
@@ -104,6 +115,10 @@ Press `?` in Hydra to see them all, mouse actions included.
 | `M` | Mute or unmute the selected tile (it stays selected) |
 | `C` | Turn the selected tile's audio compressor on or off |
 | `F` | Fullscreen the selected tile (fills the monitor); `F` again to go back |
+| `Space` | Pause or play the selected tile |
+| `←` / `→` | Skip a video back or forward 5 seconds |
+| `Ctrl`+`←` / `→` | Skip a video back or forward 30 seconds |
+| `↓` / `↑` | Skip a video back or forward 60 seconds |
 | `?` | Show or hide the shortcuts panel (also under **Help** in Settings) |
 | `Esc` | Close a dialog; otherwise leave fullscreen; otherwise close the favorites panel; otherwise deselect and mute everything |
 

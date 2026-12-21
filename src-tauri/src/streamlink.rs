@@ -9,6 +9,8 @@ const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 pub fn channel_url(platform: &str, channel: &str) -> Result<String, String> {
     match platform {
+        // A VOD or clip link (see parse in AddStreamBar.vue) as it is.
+        "twitch" if channel.starts_with("http") => Ok(channel.to_string()),
         "twitch" => Ok(format!("https://twitch.tv/{channel}")),
         "youtube" => Ok(if channel.starts_with("http") {
             channel.to_string()
@@ -32,6 +34,9 @@ pub struct Resolved {
     pub url: String,
     pub author: Option<String>,
     pub title: Option<String>,
+    /// Live stream (true) or video/VOD (false), when known here; YouTube
+    /// video links find out from mpv's ytdl hook instead.
+    pub live: Option<bool>,
 }
 
 /// Runs `streamlink --json <url> best` and returns the stream URL and its
@@ -48,7 +53,7 @@ pub fn resolve_stream(platform: &str, channel: &str) -> Result<Resolved, String>
         if url.trim_end_matches('/').ends_with("/live") {
             return resolve_youtube_live(&url, channel);
         }
-        return Ok(Resolved { url, author: None, title: None });
+        return Ok(Resolved { url, author: None, title: None, live: None });
     }
 
     let mut cmd = Command::new("streamlink");
@@ -96,14 +101,22 @@ pub fn resolve_stream(platform: &str, channel: &str) -> Result<Resolved, String>
         url: resolved,
         author: str_field(&json["metadata"]["author"]),
         title: str_field(&json["metadata"]["title"]),
+        // Only Twitch goes through streamlink: a channel is live, a VOD or
+        // clip link (see channel_url) isn't.
+        live: Some(!channel.starts_with("http")),
     })
 }
 
 /// Whether a channel is live, without opening it. Twitch and YouTube channel
-/// pages (@handle or /live) resolve the same way opening them does; a
-/// YouTube *video* link isn't a channel, so it's never checked.
+/// pages (@handle or /live) resolve the same way opening them does; a video
+/// link (YouTube video, Twitch VOD or clip) isn't a channel, so it's never
+/// checked.
 pub fn check_live(platform: &str, channel: &str) -> Result<Resolved, String> {
-    if platform == "youtube" && !channel_url(platform, channel)?.trim_end_matches('/').ends_with("/live") {
+    let video = match platform {
+        "youtube" => !channel_url(platform, channel)?.trim_end_matches('/').ends_with("/live"),
+        _ => channel.starts_with("http"),
+    };
+    if video {
         return Err(format!("{channel} is a video, not a channel"));
     }
     resolve_stream(platform, channel)
@@ -153,5 +166,6 @@ fn resolve_youtube_live(url: &str, channel: &str) -> Result<Resolved, String> {
         url,
         author: non_empty(fields.next()),
         title: non_empty(fields.next()),
+        live: Some(is_live),
     })
 }

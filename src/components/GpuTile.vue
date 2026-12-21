@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, ref } from "vue";
-import { debugText, tileLabel, type TileState } from "../types";
+import { debugText, formatTime, isVod, tileLabel, type TileState } from "../types";
 import TileControls from "./TileControls.vue";
+import PlaybackOverlay from "./PlaybackOverlay.vue";
 import { useIdle } from "../useIdle";
 
 // favorite: null while the tile's channel isn't known yet (a YouTube video
@@ -79,12 +80,15 @@ function onWheel(e: WheelEvent) {
       <span v-else-if="tile.status === 'error'">{{ tile.errorMessage ?? "Error" }}</span>
     </div>
 
+    <PlaybackOverlay :tile="tile" />
+
     <div v-if="debug" class="debug-info">{{ debugText(tile) }}</div>
 
     <div class="tile-bar" @click.stop>
       <span class="tile-label">
         <span class="tile-name">{{ tileLabel(tile) }}</span>
         <span v-if="tile.title" class="tile-title" :title="tile.title">{{ tile.title }}</span>
+        <span v-if="isVod(tile)" class="tile-time">{{ formatTime(tile.position ?? 0) }} / {{ formatTime(tile.duration ?? 0) }}</span>
       </span>
       <TileControls
         :favorite="favorite"
@@ -220,5 +224,11 @@ function onWheel(e: WheelEvent) {
 .tile-title {
   font-size: 0.85em;
   opacity: 0.75;
+}
+
+.tile-time {
+  font-size: 0.8em;
+  opacity: 0.75;
+  font-variant-numeric: tabular-nums;
 }
 </style>

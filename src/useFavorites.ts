@@ -16,7 +16,13 @@ export function favoriteKey(f: Pick<Favorite, "platform" | "channel">): string {
  * reported the channel URL. */
 export function favoriteFor(tile: TileState): Favorite | null {
   const name = tile.author;
-  if (tile.platform === "twitch") return { platform: "twitch", channel: tile.channel, name };
+  if (tile.platform === "twitch") {
+    if (!tile.channel.startsWith("http")) return { platform: "twitch", channel: tile.channel, name };
+    // A VOD or clip: its channel, once streamlink has named it. Twitch
+    // logins are the display name in lowercase, unless it has other scripts.
+    const login = name?.toLowerCase();
+    return login && /^[a-z0-9_]+$/.test(login) ? { platform: "twitch", channel: login, name } : null;
+  }
   if (tile.channel.startsWith("@") || /\/live\/?$/.test(tile.channel)) {
     return { platform: "youtube", channel: tile.channel, name };
   }

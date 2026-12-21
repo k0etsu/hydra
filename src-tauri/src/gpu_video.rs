@@ -66,7 +66,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::bridge::Bridge;
 use crate::host;
-use crate::mpv::{hwdec_option, property_string, ytdl_metadata, MpvEventMsg, MpvFree, MpvGetPropertyString, MpvObserveProperty};
+use crate::mpv::{
+    hwdec_option, property_string, ytdl_metadata, MpvEventMsg, MpvFree, MpvGetPropertyString, MpvObserveProperty,
+    PositionThrottle,
+};
 
 // ─── mpv OpenGL render API (client/render.h) — stable ABI, mirrors the
 // MPV_RENDER_PARAM_SW_* constants already hand-declared in mpv.rs ───────────
@@ -86,6 +89,7 @@ const MPV_EVENT_PROPERTY_CHANGE: c_int = 22;
 const MPV_END_FILE_REASON_ERROR: c_int = 4;
 const MPV_FORMAT_STRING: c_int = 1;
 const MPV_FORMAT_FLAG: c_int = 3;
+const MPV_FORMAT_DOUBLE: c_int = 5;
 
 #[repr(C)]
 struct MpvEvent {
@@ -781,7 +785,13 @@ impl Worker {
         unsafe {
             (api.observe_property)(mpv, 1, cstr("eof-reached").as_ptr(), MPV_FORMAT_FLAG);
             (api.observe_property)(mpv, 2, cstr("hwdec-current").as_ptr(), MPV_FORMAT_STRING);
+            // For videos (VODs): pause state, length and position. Live
+            // streams have no duration.
+            (api.observe_property)(mpv, 3, cstr("pause").as_ptr(), MPV_FORMAT_FLAG);
+            (api.observe_property)(mpv, 4, cstr("duration").as_ptr(), MPV_FORMAT_DOUBLE);
+            (api.observe_property)(mpv, 5, cstr("time-pos").as_ptr(), MPV_FORMAT_DOUBLE);
         }
+        let mut position_throttle = PositionThrottle::default();
 
         let mut gl_init_params = MpvOpenGlInitParams {
             get_proc_address: mpv_get_proc_address,
@@ -840,6 +850,22 @@ impl Worker {
                     MPV_EVENT_PROPERTY_CHANGE if !ev.data.is_null() => {
                         let prop = unsafe { &*(ev.data as *const MpvEventProperty) };
                         let name = unsafe { std::ffi::CStr::from_ptr(prop.name) };
+                        let double = (prop.format == MPV_FORMAT_DOUBLE && !prop.data.is_null())
+                            .then(|| unsafe { *(prop.data as *const f64) });
+                        let msg = match name.to_bytes() {
+                            b"pause" if prop.format == MPV_FORMAT_FLAG && !prop.data.is_null() => {
+                                Some(MpvEventMsg::PauseChange { paused: unsafe { *(prop.data as *const c_int) } != 0 })
+                            }
+                            // Unavailable (no data) for live streams.
+                            b"duration" => Some(MpvEventMsg::DurationChange { seconds: double.unwrap_or(0.0) }),
+                            b"time-pos" => double
+                                .filter(|&s| position_throttle.should_send(s))
+                                .map(|seconds| MpvEventMsg::TimeUpdate { seconds }),
+                            _ => None,
+                        };
+                        if let Some(msg) = msg {
+                            self.bridge.send_event(self.events_channel, serde_json::to_value(msg).unwrap());
+                        }
                         if name.to_bytes() == b"hwdec-current" && prop.format == MPV_FORMAT_STRING && !prop.data.is_null() {
                             if let Some(hwdec) = unsafe { property_string(prop.data) } {
                                 self.bridge.send_event(self.events_channel, serde_json::to_value(MpvEventMsg::Decoder { hwdec }).unwrap());

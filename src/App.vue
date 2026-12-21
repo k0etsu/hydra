@@ -25,6 +25,8 @@ const {
   selectedId,
   deselectAll,
   toggleMute,
+  togglePause,
+  seek,
   setVolume,
   applyDefaultVolume,
   toggleCompressor,
@@ -113,12 +115,23 @@ watch(
 );
 
 /** M: mute/unmute the selected tile. C: toggle its compressor. F:
- * fullscreen it. ?: the shortcuts panel. Esc: leave fullscreen, else close
+ * fullscreen it. Space: pause it. ← / →, Ctrl+← / →, ↑ / ↓: skip a video
+ * 5, 30, 60 s. ?: the shortcuts panel. Esc: leave fullscreen, else close
  * the favorites panel, else deselect and mute all. Ignored while typing in a
  * text field (Esc there just leaves the field). Keep ShortcutsModal.vue in
  * sync. */
+// Arrow keys skip a video (VOD) by this many seconds; Ctrl+← / → by the second.
+const SKIP: Record<string, [number, number]> = {
+  arrowleft: [-5, -30],
+  arrowright: [5, 30],
+  arrowdown: [-60, -60],
+  arrowup: [60, 60],
+};
+
 function onKeydown(e: KeyboardEvent) {
-  if (e.ctrlKey || e.altKey || e.metaKey) return;
+  // Ctrl only goes with ← / → (30 s skips).
+  const ctrlArrow = e.ctrlKey && (e.key === "ArrowLeft" || e.key === "ArrowRight");
+  if ((e.ctrlKey && !ctrlArrow) || e.altKey || e.metaKey) return;
   // A dialog open: Esc (or ? for the shortcuts panel) closes it, and the
   // tile shortcuts wait.
   if (shortcutsOpen.value) {
@@ -154,6 +167,15 @@ function onKeydown(e: KeyboardEvent) {
       break;
     case "?":
       shortcutsOpen.value = true;
+      break;
+    case " ":
+      if (selected) void togglePause(selected);
+      break;
+    case "arrowleft":
+    case "arrowright":
+    case "arrowup":
+    case "arrowdown":
+      if (selected) void seek(selected, SKIP[e.key.toLowerCase()][e.ctrlKey ? 1 : 0]);
       break;
     case "escape":
       if (fullscreenId.value) setFullscreen(null);
