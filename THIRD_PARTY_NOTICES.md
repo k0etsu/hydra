@@ -2,7 +2,9 @@
 
 Hydra is licensed under the GNU General Public License v3.0 or later (see
 [LICENSE](LICENSE)). It is built on, and release builds ship with, the
-software below. Each keeps its own license.
+software below. Each keeps its own license. The full texts for what's inside
+`hydra.exe` and `ui/` are in `THIRD_PARTY_LICENSES.txt` in every release
+([scripts/licenses.mjs](scripts/licenses.mjs) collects them).
 
 ## Shipped in release builds
 
@@ -24,15 +26,18 @@ plus the sources the zhongfly build fetched (its build log, linked from the
 mirror release, lists them); anyone receiving a Hydra release can get both from
 those links.
 
-### Compiled into `hydra.exe` (Rust crates)
+### Compiled into `hydra.exe`
 
-| License | Crates |
+| License | Rust crates |
 |---|---|
 | MIT OR Apache-2.0 | base64, itoa, proc-macro2, quote, serde, serde_core, serde_derive, serde_json, syn, windows, windows-collections, windows-core, windows-future, windows-implement, windows-interface, windows-link, windows-numerics, windows-result, windows-strings, windows-threading |
 | MIT | webview2-com, webview2-com-macros, webview2-com-sys, zmij |
 | ISC | libloading |
 | Unlicense OR MIT | memchr |
 | (MIT OR Apache-2.0) AND Unicode-3.0 | unicode-ident |
+
+Also the Rust standard library (MIT OR Apache-2.0) and Microsoft's WebView2
+loader (BSD-3-Clause), which comes with webview2-com-sys.
 
 ### Bundled programs (`tools/`)
 

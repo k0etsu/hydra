@@ -72,7 +72,7 @@ Hover a tile to see its channel name, stream title and controls. From left to ri
   is a boost for quiet streams.
 - **Mute**
 - **♡**: save the channel to your favorites.
-- **Reload**: restart the stream.
+- **Reload**: restart the stream, or start a video over.
 - **✕**: remove the tile.
 
 **Scrolling** the mouse wheel over a tile also changes its volume, 2% per notch.
@@ -87,8 +87,9 @@ away, like in a video player; move it to bring them back. Resting on the hover b
 ### Videos (VODs)
 
 Past broadcasts, clips and YouTube videos load paused; click **▶** to play. Clicking a video
-that's already selected pauses or plays it. The keyboard works on the selected video too: **Space** pauses or plays, **← / →** skip 5 seconds,
-**Ctrl+← / →** 30 seconds and **↓ / ↑** 60 seconds.
+that's already selected pauses or plays it. The keyboard works on the selected video too:
+**Space** pauses or plays, **← / →** skip 5 seconds, **Ctrl+← / →** 30 seconds and **↓ / ↑**
+60 seconds.
 
 The line along the bottom of a tile marks it as a video and shows how far in you are; live
 streams don't have one. Point at it to see times, and click or drag to jump. A paused video
@@ -99,8 +100,7 @@ again, it's back at that point, paused. One you watched for less than a minute, 
 starts from the beginning. If the link you add has a time in it (`t=1h2m5s`), it starts there.
 
 When a video ends, its tile says so; **reload** plays it again. On a video that's still playing,
-**reload** starts it over. ♡ on a video saves the channel
-it belongs to.
+**reload** starts it over. ♡ on a video saves the channel it belongs to.
 
 Live streams can't be paused or skipped.
 
@@ -152,10 +152,11 @@ The **gear** at the top right opens Settings:
 - **Video quality**: the highest quality to play, 1080p unless you change it, for every channel
   you haven't chosen one for.
 - **Updates**: Hydra looks for a new release every time it starts, and once a day while it
-  stays open (one request to GitHub, in the background). When there is one, a dot appears on the gear, and Settings offers **Get update**
-  (opens the release page in your browser) or **Skip** for that version. Hydra never downloads
-  or installs anything by itself. **Check now** checks right away, and **Check automatically**
-  turns the automatic checks off.
+  stays open (one request to GitHub, in the background). When there is one, a dot appears on the
+  gear, and Settings offers **Get update** (opens the release page in your browser) or **Skip**
+  for that version. Hydra never installs a new version of itself. **Check now** checks right
+  away, and **Check automatically** turns the automatic checks off. (yt-dlp is separate: see
+  [Troubleshooting](#troubleshooting).)
 - **Show debug info**: see [Troubleshooting](#troubleshooting).
 
 Press **Esc** or click outside the dialog to close it.
@@ -166,7 +167,8 @@ The bar along the top is also the window's title bar: drag its empty space to mo
 window, double-click it to maximize, and use the buttons on the right to minimize, maximize
 or close. Snapping to screen edges, resizing from the edges and Win+arrow keys work as usual.
 
-Hydra reopens with the same streams, layout and window position you left it with.
+Hydra reopens with the same streams, layout and window position you left it with, and videos
+where you were in them.
 
 ## Troubleshooting
 
@@ -185,7 +187,8 @@ day, so restarting Hydra usually fixes this. If it doesn't, make sure Hydra's fo
 `Program Files` or anywhere else Windows won't let it write to.
 
 **Video is choppy, or Hydra uses a lot of CPU.** Open Settings (the gear at the top right) and
-tick **Show debug info**. Hovering a tile then shows how it's being played, and the height of its picture:
+tick **Show debug info**. Hovering a tile then shows how it's being
+played, and the height of its picture:
 
 - **GPU · nvdec** or **GPU · d3d11va-copy**: everything runs on your graphics card. This is
   what you want. NVIDIA cards use `nvdec` while video memory allows; everything else uses
@@ -249,7 +252,7 @@ app together. Debug builds load the UI from the dev server.
 | Command | What it does |
 |---|---|
 | `npm run check` | Type check, lint and unit tests. GitHub runs the same on every push. |
-| `npm run smoke` | Builds a release exe and drives it through its main features on both renderers: playback, skipping, reload, fullscreen, menus, closing. Also puts it through streams that fail: offline, broken off, deleted; and checks that the window can be dragged and resized and comes back where it was. Works offline with generated videos, and leaves your own Hydra, its data and your mouse alone. |
+| `npm run smoke` | Builds a release exe and drives it through its main features on both renderers: playback, skipping, reload, fullscreen, menus, closing. Also puts it through streams that fail: offline, broken off, deleted; and checks that the window can be dragged and resized and comes back where it was, and that videos continue where you left them. Works offline with generated videos, and leaves your own Hydra, its data and your mouse alone. |
 | `npm run bench` | CPU, GPU and memory use with 1, 4 and 9 tiles, to compare before and after a change (`npm run bench -- sw` for the software renderer). |
 
 ### Build a release
@@ -268,10 +271,11 @@ release/hydra/
 ├── resources/libmpv-2.dll
 ├── tools/                  streamlink, yt-dlp, Deno and their licenses
 ├── LICENSE.txt
+├── THIRD_PARTY_LICENSES.txt
 └── THIRD_PARTY_NOTICES.md
 ```
 
-Pushing a tag like `v0.3.0` runs the [Release workflow](.github/workflows/release.yml), which
+Pushing a tag like `v1.0.0` runs the [Release workflow](.github/workflows/release.yml), which
 does the same on GitHub Actions and publishes `hydra-<tag>-windows-x64.zip` as a GitHub
 release. Update the version in `package.json` and `host/Cargo.toml` first. Running the
 workflow by hand (Actions → Release → Run workflow) builds the zip as a workflow artifact
@@ -304,8 +308,8 @@ without publishing anything.
 ## How it works
 
 Hydra is a Rust program (`host/`) with a Vue 3 page as its UI (`src/`). It creates its own Win32
-window and hosts WebView2 through a *composition controller*, which puts the page into a DirectComposition
-visual tree that Hydra owns. That's what lets native video sit in the same tree as the page.
+window and hosts WebView2 through a *composition controller*, which puts the page into a
+DirectComposition visual tree that Hydra owns. That's what lets native video sit in the same tree as the page.
 
 ```
 Vue UI (src/) ──postMessage──▶ ipc.rs ───▶ commands.rs ──▶ one mpv player per tile

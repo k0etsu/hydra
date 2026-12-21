@@ -6,11 +6,13 @@
 //   release/hydra/resources/libmpv-2.dll
 //   release/hydra/tools/                 streamlink, yt-dlp, Deno (fetch-tools.mjs)
 //   release/hydra/LICENSE.txt, THIRD_PARTY_NOTICES.md
+//   release/hydra/THIRD_PARTY_LICENSES.txt  license texts (licenses.mjs)
 //
 // hydra.exe looks for ui/ and resources/ next to itself — see ui_dir() in
 // lib.rs and dll_path() in commands.rs.
-import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { licenses } from "./licenses.mjs";
 
 const root = join(import.meta.dirname, "..");
 const out = join(root, "release", "hydra");
@@ -30,6 +32,7 @@ for (const [name, path] of Object.entries(sources)) {
   }
 }
 
+const licenseTexts = licenses();
 rmSync(out, { recursive: true, force: true });
 mkdirSync(join(out, "resources"), { recursive: true });
 cpSync(sources.exe, join(out, "hydra.exe"));
@@ -41,4 +44,5 @@ cpSync(sources.tools, join(out, "tools"), {
 });
 cpSync(sources.license, join(out, "LICENSE.txt"));
 cpSync(sources.notices, join(out, "THIRD_PARTY_NOTICES.md"));
+writeFileSync(join(out, "THIRD_PARTY_LICENSES.txt"), licenseTexts);
 console.log(`packaged ${out}`);
