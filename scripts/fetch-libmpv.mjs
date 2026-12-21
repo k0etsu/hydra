@@ -1,4 +1,4 @@
-// Puts the pinned libmpv build (libmpv.json) at src-tauri/resources/libmpv-2.dll.
+// Puts the pinned libmpv build (libmpv.json) at host/resources/libmpv-2.dll.
 //
 // zhongfly/mpv-winbuild only keeps about a month of daily builds, so the
 // pinned archive is mirrored as a release of this repo (mirrorTag) and
@@ -88,7 +88,7 @@ try {
     console.log(`mirrored to ${pin.mirrorRepo} release ${pin.mirrorTag}`);
   }
 
-  const resources = join(root, "src-tauri", "resources");
+  const resources = join(root, "host", "resources");
   mkdirSync(resources, { recursive: true });
   execFileSync(sevenZip.path7za, ["e", archive, `-o${resources}`, "libmpv-2.dll", "-y"], { stdio: "ignore" });
   if (!existsSync(join(resources, "libmpv-2.dll"))) throw new Error(`libmpv-2.dll not found in ${pin.asset}`);

@@ -223,8 +223,8 @@ repo pins, check their SHA-256 checksums, and put them in place:
 
 | Command | Downloads | Pinned in |
 |---|---|---|
-| `npm run fetch-libmpv` | `libmpv-2.dll` (the mpv player library) → `src-tauri/resources/` | [libmpv.json](libmpv.json) |
-| `npm run fetch-tools` | streamlink, yt-dlp and Deno → `src-tauri/tools/` | [tools.json](tools.json) |
+| `npm run fetch-libmpv` | `libmpv-2.dll` (the mpv player library) → `host/resources/` | [libmpv.json](libmpv.json) |
+| `npm run fetch-tools` | streamlink, yt-dlp and Deno → `host/tools/` | [tools.json](tools.json) |
 
 ### Run in development
 
@@ -243,7 +243,7 @@ app together. Debug builds load the UI from the dev server.
 | Command | What it does |
 |---|---|
 | `npm run check` | Type check, lint and unit tests. GitHub runs the same on every push. |
-| `npm run smoke` | Builds a release exe and drives it through its main features on both renderers: playback, skipping, reload, fullscreen, menus, closing. Also puts it through streams that fail: offline, broken off, deleted. Works offline with generated videos, and leaves your own Hydra, its data and your mouse alone. |
+| `npm run smoke` | Builds a release exe and drives it through its main features on both renderers: playback, skipping, reload, fullscreen, menus, closing. Also puts it through streams that fail: offline, broken off, deleted; and checks that the window can be dragged and resized and comes back where it was. Works offline with generated videos, and leaves your own Hydra, its data and your mouse alone. |
 | `npm run bench` | CPU, GPU and memory use with 1, 4 and 9 tiles, to compare before and after a change (`npm run bench -- sw` for the software renderer). |
 
 ### Build a release
@@ -267,7 +267,7 @@ release/hydra/
 
 Pushing a tag like `v0.3.0` runs the [Release workflow](.github/workflows/release.yml), which
 does the same on GitHub Actions and publishes `hydra-<tag>-windows-x64.zip` as a GitHub
-release. Update the version in `package.json` and `src-tauri/Cargo.toml` first. Running the
+release. Update the version in `package.json` and `host/Cargo.toml` first. Running the
 workflow by hand (Actions → Release → Run workflow) builds the zip as a workflow artifact
 without publishing anything.
 
@@ -297,15 +297,14 @@ without publishing anything.
 
 ## How it works
 
-Hydra is a Rust host app with a Vue 3 UI. (It started from a Tauri template, hence the
-`src-tauri/` folder name, but no longer uses Tauri.) It creates its own Win32 window and hosts
-WebView2 through a *composition controller*, which puts the web page into a DirectComposition
+Hydra is a Rust program (`host/`) with a Vue 3 page as its UI (`src/`). It creates its own Win32
+window and hosts WebView2 through a *composition controller*, which puts the page into a DirectComposition
 visual tree that Hydra owns. That's what lets native video sit in the same tree as the page.
 
 ```
-Vue UI (src/) ──postMessage──▶ host.rs ──▶ commands.rs ──▶ one mpv player per tile
+Vue UI (src/) ──postMessage──▶ ipc.rs ───▶ commands.rs ──▶ one mpv player per tile
       ▲                                                        │
-      └──────────── PostWebMessageAsJson (bridge.rs) ◀─────────┘
+      └──────────── PostWebMessageAsJson (ipc.rs) ◀────────────┘
 ```
 
 ### Renderers
@@ -313,12 +312,12 @@ Vue UI (src/) ──postMessage──▶ host.rs ──▶ commands.rs ──▶
 Every tile tries the **GPU renderer** first and falls back to the **software renderer** by
 itself if the GPU one can't start.
 
-- **GPU** (`gpu_video.rs`, `GpuTile.vue`): mpv renders through its OpenGL API into a texture
+- **GPU** (`gpu_video.rs`, `GpuVideo.vue`): mpv renders through its OpenGL API into a texture
   that's shared with Direct3D 11 via `WGL_NV_DX_interop2` (supported by NVIDIA, AMD and Intel
   drivers), copied into a composition swap chain, and shown as a DirectComposition visual
   positioned under the tile's place in the page. Frames never touch the CPU or the IPC
   bridge, so the cost doesn't grow with tile size.
-- **Software** (`sw_video.rs`, `Tile.vue`): mpv renders raw pixels on the CPU, which are sent
+- **Software** (`sw_video.rs`, `SwVideo.vue`): mpv renders raw pixels on the CPU, which are sent
   base64-encoded over IPC and painted onto a `<canvas>`. Slower, and choppier as tiles get
   bigger, but it works without the GPU interop.
 
@@ -362,21 +361,29 @@ streamlink, yt-dlp and Deno are what run; copies installed on the PC are the fal
 
 | Path | Role |
 |---|---|
-| `src-tauri/src/lib.rs` | Startup: bundled tools on `PATH`, yt-dlp updates, WebView2 check |
-| `src-tauri/src/host.rs` | Main window and its title-bar handling, WebView2 composition hosting, input forwarding, fullscreen, IPC dispatch, DirectComposition task queue |
-| `src-tauri/src/bridge.rs`, `src/bridge.ts` | IPC between the UI and the host |
-| `src-tauri/src/commands.rs` | IPC commands, the tile map, GPU → software fallback, data files |
-| `src-tauri/src/gpu_video.rs` | GPU renderer |
-| `src-tauri/src/mpv.rs` | Software renderer |
-| `src-tauri/src/streamlink.rs` | Channel → stream resolution (streamlink, yt-dlp), live checks |
-| `src-tauri/src/failure.rs`, `src/failure.ts` | Explaining why a stream won't load |
-| `src-tauri/src/quality.rs`, `src/quality.ts` | Choosing a video quality |
-| `src-tauri/src/log.rs`, `src/log.ts` | The log file |
-| `src/useTiles.ts` | Tile state, playback lifecycle, reconnects, volume and compressor, GPU tile positions |
+| `host/src/lib.rs` | Startup: bundled tools on `PATH`, yt-dlp updates, WebView2 check |
+| `host/src/host.rs` | Runs the window: its layers, and what other threads want done with them |
+| `host/src/window.rs` | The window: title bar, fullscreen, remembering its place |
+| `host/src/webview.rs` | Hosting WebView2: mouse, cursor, focus |
+| `host/src/ipc.rs`, `src/bridge.ts` | Messages between the page and the host; the list of commands |
+| `host/src/commands.rs` | Commands for tiles |
+| `host/src/data.rs` | Hydra's files, and the commands for them |
+| `host/src/player.rs` | A tile's player: mpv's settings, events and controls |
+| `host/src/gpu_video.rs`, `host/src/gl.rs` | GPU renderer; its OpenGL context |
+| `host/src/sw_video.rs` | Software renderer |
+| `host/src/mpv.rs` | libmpv bindings |
+| `host/src/streamlink.rs` | Channel → stream resolution (streamlink, yt-dlp), live checks |
+| `host/src/failure.rs`, `src/failure.ts` | Explaining why a stream won't load |
+| `host/src/quality.rs`, `src/quality.ts` | Choosing a video quality |
+| `host/src/log.rs`, `src/log.ts` | The log file |
+| `src/useTiles.ts` | The open tiles: loading, reconnecting, and everything they can do |
+| `src/video.ts` | Getting each tile's video into its place |
+| `src/saved.ts` | What's remembered per channel |
+| `src/useTileMenu.ts`, `src/useShortcuts.ts` | Right-click menu; keyboard |
 | `src/links.ts` | Web links for tiles |
 | `src/useFavorites.ts` | Favorites and live checks |
 | `src/useSettings.ts`, `src/useUpdates.ts` | App-wide settings; the update check |
-| `src/components/` | Title bar (`AddStreamBar.vue`), tile grid, tiles (`Tile.vue` software, `GpuTile.vue` GPU), hover controls, favorites panel, settings dialog |
+| `src/components/` | Title bar (`AddStreamBar.vue`), tile grid, tiles (`Tile.vue`, with the video in `GpuVideo.vue` or `SwVideo.vue`), hover controls, favorites panel, settings dialog |
 | `scripts/` | Fetching pinned binaries, packaging, smoke test and benchmark (`scripts/test/`) |
 
 ### Limitations

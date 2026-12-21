@@ -1,6 +1,6 @@
 import { invoke } from "./bridge";
 
-/** Writes to Hydra's log file (src-tauri/src/log.rs). */
+/** Writes to Hydra's log file (host/src/log.rs). */
 export function log(message: string) {
   void invoke("log", { message }).catch(() => {});
 }

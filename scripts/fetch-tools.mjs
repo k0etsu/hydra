@@ -1,4 +1,4 @@
-// Puts the programs pinned in tools.json into src-tauri/tools/, which
+// Puts the programs pinned in tools.json into host/tools/, which
 // release builds ship next to hydra.exe (see use_bundled_tools in lib.rs):
 //
 //   tools/streamlink/bin/streamlink.exe   streamlink's portable build
@@ -18,7 +18,7 @@ import sevenZip from "7zip-bin";
 const root = join(import.meta.dirname, "..");
 const pins = readFileSync(join(root, "tools.json"), "utf8");
 const { tools } = JSON.parse(pins);
-const out = join(root, "src-tauri", "tools");
+const out = join(root, "host", "tools");
 const stamp = join(out, ".pins.json");
 
 if (!process.argv.includes("--force") && existsSync(stamp) && readFileSync(stamp, "utf8") === pins) {

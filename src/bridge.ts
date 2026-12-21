@@ -1,4 +1,4 @@
-// How the page talks to the host (src-tauri/src/ipc.rs), which adds
+// How the page talks to the host (host/src/ipc.rs), which adds
 // window.__hostBridge before any of the page's scripts run.
 
 declare global {

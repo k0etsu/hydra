@@ -193,7 +193,7 @@ fn parse_youtube_live(channel: &str, cap: u32, success: bool, stdout: &[u8], std
     let height = quality::pick(formats.iter().map(|f| f.0), cap);
     let kbps = formats.iter().filter(|f| Some(f.0) == height).map(|f| f.1).fold(0.0, f64::max);
     // A live stream's master HLS manifest plays as-is (the same thing mpv's
-    // ytdl hook would pick with use_manifests, see gpu_video.rs), which
+    // ytdl hook would pick with use_manifests, see player.rs), which
     // saves running yt-dlp a second time inside mpv: about 3s per tile.
     let url = match manifest {
         Some(m) if is_live => m,

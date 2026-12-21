@@ -1,7 +1,7 @@
 import type { TileState } from "./types";
 
 // A quality is a cap on the picture's height in lines; 0 is no cap. The host
-// picks the same way when it loads a stream (src-tauri/src/quality.rs).
+// picks the same way when it loads a stream (host/src/quality.rs).
 
 /** The best height within the cap, or the smallest there is. */
 export function pickHeight(heights: number[], cap: number): number | undefined {

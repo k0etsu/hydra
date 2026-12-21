@@ -4,7 +4,7 @@ import { invoke } from "./bridge";
 import { serializedSave } from "./saved";
 
 /** App-wide settings (the gear in the title bar), kept in
- * %APPDATA%\hydra\settings.json — see Settings in commands.rs. */
+ * %APPDATA%\hydra\settings.json — see Settings in data.rs. */
 export interface Settings {
   /** Volume (0-150) for channels you haven't set one for. */
   defaultVolume: number;
@@ -38,7 +38,7 @@ export function useSettings() {
   const loaded = invoke<{ exists: boolean; settings: Settings }>("load_settings")
     .then((r) => {
       Object.assign(settings, r.settings);
-      // Debug info used to be a sidebar checkbox kept in the WebView's
+      // Debug info used to be a checkbox kept in the WebView's
       // localStorage; carry it over once.
       const legacyDebug = localStorage.getItem("hydra.debugInfo");
       if (legacyDebug !== null) {

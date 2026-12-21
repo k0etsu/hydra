@@ -15,10 +15,10 @@ import { join } from "node:path";
 const root = join(import.meta.dirname, "..");
 const out = join(root, "release", "hydra");
 const sources = {
-  exe: join(root, "src-tauri", "target", "release", "hydra.exe"),
+  exe: join(root, "host", "target", "release", "hydra.exe"),
   ui: join(root, "dist"),
-  dll: join(root, "src-tauri", "resources", "libmpv-2.dll"),
-  tools: join(root, "src-tauri", "tools"),
+  dll: join(root, "host", "resources", "libmpv-2.dll"),
+  tools: join(root, "host", "tools"),
   license: join(root, "LICENSE"),
   notices: join(root, "THIRD_PARTY_NOTICES.md"),
 };

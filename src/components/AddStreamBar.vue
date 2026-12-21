@@ -15,7 +15,7 @@ const emit = defineEmits<{
 
 const channel = ref("");
 
-// This bar is also the window's title bar (host.rs draws none): its empty
+// This bar is also the window's title bar (window.rs draws none): its empty
 // space drags the window (CSS app-region), and it has the window buttons.
 const maximized = ref(false);
 onWindowChange((info) => (maximized.value = info.maximized));
@@ -93,7 +93,7 @@ function submit() {
   flex: none;
   background: #1a1a1a;
   border-bottom: 1px solid #333;
-  /* Empty space drags the window; see host.rs hit_test. */
+  /* Empty space drags the window; see hit_test in window.rs. */
   app-region: drag;
   user-select: none;
 }

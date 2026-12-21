@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from "vue";
-// The buttons in a tile's hover bar, shared by Tile.vue and GpuTile.vue.
+// The buttons in a tile's hover bar (Tile.vue).
 // Every button is the same fixed square and every icon is an SVG drawn at
 // a fixed share of it, so they line up regardless of glyph/emoji metrics.
 
@@ -18,7 +18,7 @@ const emit = defineEmits<{
 // A plain div rather than <input type="range">: a range input keeps keyboard
 // focus after a click, so arrow keys would change the volume and the M/F
 // shortcuts would stop working. Volume changes only by click/drag here or by
-// the wheel over the tile (Tile.vue, GpuTile.vue).
+// the wheel over the tile (Tile.vue).
 const sliderRef = ref<HTMLElement | null>(null);
 // The knob's centre travels between half a knob in from each end, so at 0%
 // and 100% it stays inside the slider instead of overlapping its neighbours.
