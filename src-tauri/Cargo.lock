@@ -58,7 +58,7 @@ checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 
 [[package]]
 name = "hydra"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "base64",
  "embed-resource",
