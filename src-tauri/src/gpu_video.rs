@@ -36,7 +36,7 @@ use windows::Win32::Graphics::Dxgi::{
     DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_USAGE_RENDER_TARGET_OUTPUT,
 };
 
-use crate::bridge::Bridge;
+use crate::ipc::Bridge;
 use crate::gl::{self, GlContext};
 use crate::host;
 use crate::mpv::{

@@ -1,15 +1,18 @@
-mod bridge;
 mod commands;
+mod data;
 mod failure;
 mod gl;
 mod gpu_video;
 mod host;
+mod ipc;
 mod log;
 mod mpv;
 mod player;
 mod quality;
 mod streamlink;
 mod sw_video;
+mod webview;
+mod window;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -17,7 +20,7 @@ use std::sync::Arc;
 use commands::AppState;
 
 pub fn run() {
-    if let Ok(dir) = commands::data_dir() {
+    if let Ok(dir) = data::data_dir() {
         log::init(&dir);
     }
     std::panic::set_hook(Box::new(|info| crate::log!("panic: {info}")));
@@ -38,12 +41,12 @@ pub fn run() {
     }
     let state = Arc::new(AppState::default());
     // Debug builds use the Vite dev server (hot reload); release builds
-    // load the built frontend from disk (see host::UI_HOST).
+    // load the built frontend from disk (see webview::UI_HOST).
     let ui = if cfg!(debug_assertions) {
-        host::Ui::DevServer("http://localhost:1420".to_string())
+        webview::Ui::DevServer("http://localhost:1420".to_string())
     } else {
         match ui_dir() {
-            Some(dir) => host::Ui::Folder(dir),
+            Some(dir) => webview::Ui::Folder(dir),
             None => {
                 fatal("Hydra's ui folder is missing. Reinstall or re-extract Hydra so ui/ sits next to hydra.exe.");
                 return;
@@ -127,7 +130,7 @@ fn use_bundled_tools() -> Option<PathBuf> {
 /// updates itself (in place, from yt-dlp's official releases) at most once a
 /// day, in the background.
 fn update_yt_dlp(exe: &std::path::Path) {
-    let Ok(dir) = commands::data_dir() else { return };
+    let Ok(dir) = data::data_dir() else { return };
     let stamp = dir.join("yt-dlp-updated");
     let fresh = std::fs::metadata(&stamp)
         .and_then(|m| m.modified())

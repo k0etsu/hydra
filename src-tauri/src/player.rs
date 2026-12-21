@@ -8,7 +8,7 @@ use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
-use crate::bridge::Bridge;
+use crate::ipc::Bridge;
 use crate::gpu_video::GpuVideo;
 use crate::mpv::{Event, Format, Mpv, Value};
 use crate::streamlink::Resolved;

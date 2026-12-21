@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 
-use crate::bridge::Bridge;
+use crate::ipc::Bridge;
 use crate::mpv::{
     RenderParam, Renderer, RENDER_PARAM_API_TYPE, RENDER_PARAM_SW_FORMAT, RENDER_PARAM_SW_POINTER,
     RENDER_PARAM_SW_SIZE, RENDER_PARAM_SW_STRIDE,
