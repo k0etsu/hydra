@@ -116,7 +116,7 @@ pub fn check_live(platform: &str, channel: &str) -> Result<Resolved, String> {
 fn resolve_youtube_live(url: &str, channel: &str) -> Result<Resolved, String> {
     let mut cmd = Command::new("yt-dlp");
     cmd.args(["--no-update", "--no-warnings", "--encoding", "utf-8"])
-        .args(["--print", "%(id)s\t%(uploader)s\t%(title)s"])
+        .args(["--print", "%(id)s\t%(is_live)s\t%(manifest_url)s\t%(uploader)s\t%(title)s"])
         .arg(url);
     #[cfg(windows)]
     {
@@ -137,11 +137,20 @@ fn resolve_youtube_live(url: &str, channel: &str) -> Result<Resolved, String> {
         return Err(format!("yt-dlp couldn't resolve {channel}: {msg}"));
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let mut fields = stdout.trim().splitn(3, '\t').map(|f| f.trim().to_string());
+    let mut fields = stdout.trim().splitn(5, '\t').map(|f| f.trim().to_string());
     let id = fields.next().filter(|f| !f.is_empty()).ok_or_else(|| format!("yt-dlp returned no video for {channel}"))?;
     let non_empty = |f: Option<String>| f.filter(|f| !f.is_empty() && f != "NA");
+    let is_live = fields.next().as_deref() == Some("True");
+    let manifest = non_empty(fields.next());
+    // A live stream's master HLS manifest plays as-is (the same thing mpv's
+    // ytdl hook would pick with use_manifests, see gpu_video.rs), which
+    // saves running yt-dlp a second time inside mpv: about 3s per tile.
+    let url = match manifest {
+        Some(m) if is_live => m,
+        _ => format!("https://www.youtube.com/watch?v={id}"),
+    };
     Ok(Resolved {
-        url: format!("https://www.youtube.com/watch?v={id}"),
+        url,
         author: non_empty(fields.next()),
         title: non_empty(fields.next()),
     })
