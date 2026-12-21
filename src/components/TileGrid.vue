@@ -22,6 +22,7 @@ const emit = defineEmits<{
   focus: [id: string];
   toggleMute: [id: string];
   togglePause: [id: string];
+  seekTo: [id: string, seconds: number];
   toggleFavorite: [id: string];
   volume: [id: string, level: number];
   resize: [id: string, width: number, height: number];
@@ -130,6 +131,7 @@ const rows = computed(() => Math.max(1, Math.ceil(visibleCount.value / cols.valu
         @focus="(id) => emit('focus', id)"
         @toggle-mute="(id) => emit('toggleMute', id)"
         @toggle-pause="(id) => emit('togglePause', id)"
+        @seek-to="(id, seconds) => emit('seekTo', id, seconds)"
         @toggle-favorite="(id) => emit('toggleFavorite', id)"
         @volume="(id, level) => emit('volume', id, level)"
         @resize="(id, w, h) => emit('resize', id, w, h)"
@@ -154,6 +156,7 @@ const rows = computed(() => Math.max(1, Math.ceil(visibleCount.value / cols.valu
         @focus="(id) => emit('focus', id)"
         @toggle-mute="(id) => emit('toggleMute', id)"
         @toggle-pause="(id) => emit('togglePause', id)"
+        @seek-to="(id, seconds) => emit('seekTo', id, seconds)"
         @toggle-favorite="(id) => emit('toggleFavorite', id)"
         @volume="(id, level) => emit('volume', id, level)"
         @register="(id, el) => emit('gpuRegister', id, el)"

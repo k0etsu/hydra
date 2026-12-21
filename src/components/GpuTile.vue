@@ -3,6 +3,7 @@ import { onMounted, onBeforeUnmount, ref } from "vue";
 import { debugText, formatTime, isVod, tileLabel, type TileState } from "../types";
 import TileControls from "./TileControls.vue";
 import PlaybackOverlay from "./PlaybackOverlay.vue";
+import Timeline from "./Timeline.vue";
 import { useIdle } from "../useIdle";
 
 // favorite: null while the tile's channel isn't known yet (a YouTube video
@@ -14,6 +15,7 @@ const emit = defineEmits<{
   focus: [id: string];
   toggleMute: [id: string];
   togglePause: [id: string];
+  seekTo: [id: string, seconds: number];
   toggleFavorite: [id: string];
   volume: [id: string, level: number];
   register: [id: string, el: HTMLElement];
@@ -85,7 +87,7 @@ function onWheel(e: WheelEvent) {
 
     <div v-if="debug" class="debug-info">{{ debugText(tile) }}</div>
 
-    <div class="tile-bar" @click.stop>
+    <div class="tile-bar" :class="{ video: isVod(tile) }" @click.stop>
       <span class="tile-label">
         <span class="tile-name">{{ tileLabel(tile) }}</span>
         <span v-if="tile.title" class="tile-title" :title="tile.title">{{ tile.title }}</span>
@@ -103,6 +105,8 @@ function onWheel(e: WheelEvent) {
         @remove="emit('remove', tile.id)"
       />
     </div>
+
+    <Timeline :tile="tile" @seek="(seconds) => emit('seekTo', tile.id, seconds)" />
   </div>
 </template>
 
@@ -177,6 +181,15 @@ function onWheel(e: WheelEvent) {
   background: linear-gradient(transparent, rgba(0, 0, 0, 0.7));
   opacity: 0;
   transition: opacity 0.15s;
+}
+
+/* Room for the timeline (Timeline.vue). */
+.tile-bar.video {
+  padding-bottom: 13px;
+}
+
+.gpu-tile:hover :deep(.length) {
+  opacity: 0;
 }
 
 .gpu-tile:hover .tile-bar,

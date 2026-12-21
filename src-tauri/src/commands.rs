@@ -57,11 +57,11 @@ impl Player {
         }
     }
 
-    fn seek(&self, seconds: f64) {
-        let by = format!("{seconds}");
+    fn seek(&self, seconds: f64, absolute: bool) {
+        let mode = if absolute { "absolute" } else { "relative" };
         match self {
-            Player::Gpu(p) => p.command_string(&format!("seek {by} relative")),
-            Player::Sw(p) => p.command(&["seek".into(), by, "relative".into()]),
+            Player::Gpu(p) => p.command_string(&format!("seek {seconds} {mode}")),
+            Player::Sw(p) => p.command(&["seek".into(), seconds.to_string(), mode.into()]),
         }
     }
 
@@ -651,16 +651,19 @@ pub fn set_focus(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Valu
 struct SeekArgs {
     tile_id: String,
     seconds: f64,
+    #[serde(default)]
+    absolute: bool,
 }
 
-/// Skips a video (VOD) forward or back by `seconds`.
+/// Skips a video (VOD) forward or back by `seconds`, or jumps to that
+/// position with `absolute`.
 pub fn seek(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
     let a: SeekArgs = arg(&args)?;
     let guard = state.tiles.lock().unwrap();
     let tile = guard
         .get(&a.tile_id)
         .ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
-    tile.player.seek(a.seconds);
+    tile.player.seek(a.seconds, a.absolute);
     Ok(Value::Null)
 }
 

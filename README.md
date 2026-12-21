@@ -84,9 +84,14 @@ away, like in a video player; move it to bring them back. Resting on the hover b
 
 Past broadcasts, clips and YouTube videos load paused; click **▶** to play. Once a video is
 selected you can also use the keyboard: **Space** pauses or plays, **← / →** skip 5 seconds,
-**Ctrl+← / →** 30 seconds and **↓ / ↑** 60 seconds. The hover bar shows the position and
-length. When a video ends, its tile says so; **reload** plays it again. ♡ on a video saves the
-channel it belongs to.
+**Ctrl+← / →** 30 seconds and **↓ / ↑** 60 seconds.
+
+The line along the bottom of a tile marks it as a video and shows how far in you are; live
+streams don't have one. Point at it to see times, and click or drag to jump. A paused video
+shows its length in the corner, and the hover bar shows the position and length.
+
+When a video ends, its tile says so; **reload** plays it again. ♡ on a video saves the channel
+it belongs to.
 
 Live streams can't be paused or skipped.
 

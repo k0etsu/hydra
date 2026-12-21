@@ -325,7 +325,8 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
         invoke("set_paused", { tileId: id, paused: false }).catch((e) => console.error("set_paused failed", e));
       }
     } else if (msg.event === "DurationChange") {
-      tile.duration = msg.data.seconds;
+      // mpv loses the duration for a moment mid-skip; a video keeps its own.
+      if (msg.data.seconds > 0 || tile.live !== false) tile.duration = msg.data.seconds;
     } else if (msg.event === "TimeUpdate") {
       tile.position = msg.data.seconds;
     } else if (msg.event === "PauseChange") {
@@ -485,6 +486,18 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
     }
   }
 
+  /** The timeline: jump to a position in a video. */
+  async function seekTo(id: string, seconds: number) {
+    const tile = findTile(id);
+    if (!tile || tile.status !== "playing" || tile.live !== false) return;
+    tile.position = seconds; // the line shouldn't jump back until mpv gets there
+    try {
+      await invoke("seek", { tileId: id, seconds, absolute: true });
+    } catch (e) {
+      console.error("seek failed", e);
+    }
+  }
+
   async function toggleMute(id: string) {
     const tile = findTile(id);
     if (!tile) return;
@@ -601,6 +614,7 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
     toggleMute,
     togglePause,
     seek,
+    seekTo,
     setVolume,
     applyDefaultVolume,
     toggleCompressor,

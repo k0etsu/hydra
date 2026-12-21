@@ -25,7 +25,7 @@ export function useIdle(active: () => boolean) {
   function wake(e: Event) {
     idle.value = false;
     clearTimeout(timer);
-    if (!active() || (e.target as Element | null)?.closest(".tile-bar")) return;
+    if (!active() || (e.target as Element | null)?.closest(".tile-bar, .timeline")) return;
     timer = setTimeout(() => (idle.value = true), IDLE_AFTER_MS);
   }
 

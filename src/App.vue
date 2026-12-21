@@ -27,6 +27,7 @@ const {
   toggleMute,
   togglePause,
   seek,
+  seekTo,
   setVolume,
   applyDefaultVolume,
   toggleCompressor,
@@ -257,6 +258,7 @@ watch(
         @focus="focus"
         @toggle-mute="toggleMute"
         @toggle-pause="togglePause"
+        @seek-to="seekTo"
         @volume="setVolume"
         @resize="resizeTile"
         @frame-consumed="frameConsumed"
