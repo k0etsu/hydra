@@ -8,14 +8,11 @@ const props = defineProps<{
   live: Map<string, LiveState>;
   // favoriteKey()s of channels already open in a tile.
   openKeys: Set<string>;
-  // Debug info on tiles (renderer and decoder).
-  debug: boolean;
 }>();
 const emit = defineEmits<{
   open: [favorite: Favorite];
   remove: [favorite: Favorite];
   refresh: [];
-  "update:debug": [on: boolean];
 }>();
 
 const ORDER: Record<LiveState["status"], number> = { live: 0, checking: 1, unknown: 2, offline: 3 };
@@ -69,12 +66,6 @@ const STATUS_LABEL: Record<LiveState["status"], string> = {
         <button class="remove" title="Remove from favorites" @click.stop="emit('remove', row.f)">✕</button>
       </li>
     </ul>
-    <footer>
-      <label title="Show each tile's renderer and decoder when hovering it">
-        <input type="checkbox" :checked="debug" @change="emit('update:debug', ($event.target as HTMLInputElement).checked)" />
-        Show debug info
-      </label>
-    </footer>
   </aside>
 </template>
 
@@ -128,20 +119,6 @@ ul {
   overflow-y: auto;
 }
 
-footer {
-  margin-top: auto;
-  padding: 8px 12px;
-  border-top: 1px solid #333;
-  font-size: 0.85em;
-  color: #aaa;
-}
-
-footer label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-}
 
 li {
   display: flex;

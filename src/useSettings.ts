@@ -1,0 +1,39 @@
+import { reactive } from "vue";
+import { invoke, serializedSave } from "./bridge";
+
+/** App-wide settings (the gear in the title bar), kept in
+ * %APPDATA%\hydra\settings.json — see Settings in commands.rs. */
+export interface Settings {
+  /** Volume (0-150) for channels you haven't set one for. */
+  defaultVolume: number;
+  /** Renderer/decoder info on tiles. */
+  debugInfo: boolean;
+}
+
+export function useSettings() {
+  const settings = reactive<Settings>({ defaultVolume: 100, debugInfo: false });
+  const save = serializedSave(() => invoke("save_settings", { settings: { ...settings } }));
+
+  const loaded = invoke<{ exists: boolean; settings: Settings }>("load_settings")
+    .then((r) => {
+      Object.assign(settings, r.settings);
+      // Debug info used to be a sidebar checkbox kept in the WebView's
+      // localStorage; carry it over once.
+      const legacyDebug = localStorage.getItem("hydra.debugInfo");
+      if (legacyDebug !== null) {
+        if (!r.exists && legacyDebug === "1") {
+          settings.debugInfo = true;
+          void save();
+        }
+        localStorage.removeItem("hydra.debugInfo");
+      }
+    })
+    .catch((e) => console.error("load_settings failed", e));
+
+  function update(changes: Partial<Settings>) {
+    Object.assign(settings, changes);
+    void save();
+  }
+
+  return { settings, loaded, update };
+}

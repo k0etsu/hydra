@@ -7,6 +7,7 @@ defineProps<{ favoritesOpen: boolean }>();
 const emit = defineEmits<{
   add: [platform: Platform, channel: string];
   toggleFavorites: [];
+  openSettings: [];
 }>();
 
 const channel = ref("");
@@ -75,6 +76,14 @@ function submit() {
       <button type="submit" class="add" title="Add stream (Enter)">+</button>
     </div>
     <div class="caption">
+      <button type="button" class="settings" title="Settings" @click="emit('openSettings')">
+        <svg viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="3" />
+          <path
+            d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
+          />
+        </svg>
+      </button>
       <button type="button" title="Minimize" @click="windowAction('minimize')">
         <svg viewBox="0 0 10 10"><path d="M0 5.5h10" /></svg>
       </button>
@@ -216,5 +225,14 @@ function submit() {
   stroke: currentColor;
   stroke-width: 1;
   fill: none;
+}
+
+/* Drawn on a 24-unit grid, unlike the 10-unit window-button icons. */
+.caption .settings svg {
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 </style>

@@ -23,7 +23,8 @@ const RECONNECT_BASE_DELAY_MS = 3000;
 const RECONNECT_MAX_DELAY_MS = 30000;
 const LOADING_TIMEOUT_MS = 15000;
 const OFFLINE_RECHECK_MS = 60000;
-const DEFAULT_VOLUME = 100;
+// What a new mpv player starts at.
+const PLAYER_START_VOLUME = 100;
 // Matches volume-max in the players' mpv options.
 const MAX_VOLUME = 150;
 
@@ -45,7 +46,9 @@ function isVideoLink(tile: TileState): boolean {
   return tile.platform === "youtube" && tile.channel.startsWith("http") && !/\/live\/?$/.test(tile.channel);
 }
 
-export function useTiles() {
+/** defaultVolume: for channels without a volume of their own (Settings).
+ * settingsLoaded: resolves once that's known; tiles wait for it. */
+export function useTiles(options: { defaultVolume: () => number; settingsLoaded: Promise<unknown> }) {
   const tiles = reactive<TileState[]>([]);
   // Non-reactive: holds live Channel objects + per-tile frame callback, keyed by tile id.
   const channels = shallowReactive(new Map<string, TileChannels>());
@@ -166,8 +169,9 @@ export function useTiles() {
   );
 
   async function newTile(id: string, platform: Platform, channel: string): Promise<TileState> {
+    await options.settingsLoaded;
     const key = volumeKey(platform, channel);
-    const volume = (await loadVolumes()).get(key) ?? DEFAULT_VOLUME;
+    const volume = (await loadVolumes()).get(key) ?? options.defaultVolume();
     const compressor = (await loadCompressed()).has(key);
     return { id, platform, channel, muted: true, volume, compressor, status: "loading" };
   }
@@ -197,14 +201,25 @@ export function useTiles() {
     const volume = Math.round(Math.min(Math.max(level, 0), MAX_VOLUME));
     if (volume === tile.volume) return;
     tile.volume = volume;
-    const saved = await loadVolumes();
-    if (volume === DEFAULT_VOLUME) saved.delete(volumeKey(tile.platform, tile.channel));
-    else saved.set(volumeKey(tile.platform, tile.channel), volume);
+    // Always kept, even when it equals the default: a volume you picked
+    // shouldn't move when the default changes.
+    (await loadVolumes()).set(volumeKey(tile.platform, tile.channel), volume);
     void persistVolumes();
     try {
       await invoke("set_volume", { tileId: id, level: volume / 100 });
     } catch (e) {
       console.error("set_volume failed", e);
+    }
+  }
+
+  /** The default volume changed: tiles whose channel has no volume of its
+   * own follow it right away. */
+  async function applyDefaultVolume(level: number) {
+    const saved = await loadVolumes();
+    for (const tile of tiles) {
+      if (saved.has(volumeKey(tile.platform, tile.channel)) || tile.volume === level) continue;
+      tile.volume = level;
+      invoke("set_volume", { tileId: tile.id, level: level / 100 }).catch((e) => console.error("set_volume failed", e));
     }
   }
 
@@ -280,7 +295,7 @@ export function useTiles() {
   /** A new player starts at 100% with no compressor; apply the tile's saved settings. */
   async function applyAudio(tile: TileState) {
     try {
-      if (tile.volume !== DEFAULT_VOLUME) await invoke("set_volume", { tileId: tile.id, level: tile.volume / 100 });
+      if (tile.volume !== PLAYER_START_VOLUME) await invoke("set_volume", { tileId: tile.id, level: tile.volume / 100 });
       if (tile.compressor) await invoke("set_compressor", { tileId: tile.id, on: true });
     } catch (e) {
       console.error("applying saved audio settings failed", tile.id, e);
@@ -537,6 +552,7 @@ export function useTiles() {
     deselectAll,
     toggleMute,
     setVolume,
+    applyDefaultVolume,
     toggleCompressor,
     resizeTile,
     frameConsumed,

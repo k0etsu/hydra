@@ -81,7 +81,8 @@ Hover a tile to see its channel name, stream title and controls. From left to ri
 others are muted. Click another tile to switch.
 
 Each channel's **volume** and **compressor** setting is remembered, so they come back
-whenever you open that channel again.
+whenever you open that channel again. Channels you haven't set a volume for use the
+**default volume** from Settings.
 
 The **compressor** (press **C** on a selected tile) is for streams whose audio is too quiet
 overall: it lifts the quiet parts and keeps the loud parts in check, without delaying the
@@ -107,6 +108,16 @@ belongs to. Open the favorites panel with **☰** (top left) to see who's live r
 dot). The panel rechecks every 2 minutes while it's open. Click a channel to open it, or to
 jump to it if it's already in a tile. Clicking anywhere outside the panel closes it.
 
+### Settings
+
+The **gear** at the top right opens Settings:
+
+- **Default volume**: the volume for every channel you haven't set one for, including ones
+  already open. Channels you've adjusted keep their own volume.
+- **Show debug info**: see [Troubleshooting](#troubleshooting).
+
+Press **Esc** or click outside the dialog to close it.
+
 ### The window
 
 The bar along the top is also the window's title bar: drag its empty space to move the
@@ -125,16 +136,17 @@ for YouTube, has to keep up. Hydra updates it from yt-dlp's official releases at
 day, so restarting Hydra usually fixes this. If it doesn't, make sure Hydra's folder isn't in
 `Program Files` or anywhere else Windows won't let it write to.
 
-**Video is choppy, or Hydra uses a lot of CPU.** Open the favorites panel (☰) and tick **Show
-debug info** at the bottom. Hovering a tile then shows how it's being played:
+**Video is choppy, or Hydra uses a lot of CPU.** Open Settings (the gear at the top right) and
+tick **Show debug info**. Hovering a tile then shows how it's being played:
 
 - **GPU · nvdec** or **GPU · d3d11va-copy**: everything runs on your graphics card. This is
-  what you want. NVIDIA cards use `nvdec`; AMD and Intel cards use `d3d11va-copy`.
+  what you want. NVIDIA cards use `nvdec`; AMD and Intel cards use `d3d11va-copy` (confirmed on
+  AMD).
 - **software decode**: your graphics card couldn't decode this stream, so the CPU does it.
 - **software render**: Hydra couldn't use the graphics card to draw video, so it draws on the
   CPU, which gets slow with many or large tiles. Updating your graphics driver may help.
 
-Hydra has been tested on NVIDIA. If it misbehaves on AMD or Intel, a
+Hydra has been tested on NVIDIA and AMD. If it misbehaves on your hardware, a
 [bug report](https://github.com/k0etsu/hydra/issues) with what debug info says is very welcome.
 
 **"Hydra couldn't start".** Only one copy of Hydra can run at a time; close the other one first.
@@ -147,8 +159,9 @@ Hydra has been tested on NVIDIA. If it misbehaves on AMD or Intel, a
 | Favorites | `%APPDATA%\hydra\favorites.json` |
 | Per-channel volume | `%APPDATA%\hydra\volumes.json` |
 | Per-channel compressor setting | `%APPDATA%\hydra\compressor.json` |
+| Settings (default volume, debug info) | `%APPDATA%\hydra\settings.json` |
 | Window size and position | `%APPDATA%\hydra\window.json` |
-| Browser data for Hydra's window (includes the debug info setting) | `%TEMP%\hydra-webview2` |
+| Browser data for Hydra's window | `%TEMP%\hydra-webview2` |
 
 ## Building from source
 
@@ -283,7 +296,8 @@ streamlink, yt-dlp and Deno are what run; copies installed on the PC are the fal
 | `src-tauri/src/streamlink.rs` | Channel → stream resolution (streamlink, yt-dlp), live checks |
 | `src/useTiles.ts` | Tile state, playback lifecycle, reconnects, volume and compressor, GPU tile positions |
 | `src/useFavorites.ts` | Favorites and live checks |
-| `src/components/` | Title bar (`AddStreamBar.vue`), tile grid, tiles (`Tile.vue` software, `GpuTile.vue` GPU), hover controls, favorites panel |
+| `src/useSettings.ts` | App-wide settings |
+| `src/components/` | Title bar (`AddStreamBar.vue`), tile grid, tiles (`Tile.vue` software, `GpuTile.vue` GPU), hover controls, favorites panel, settings dialog |
 | `scripts/` | Fetching pinned binaries, packaging |
 
 ### Limitations

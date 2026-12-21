@@ -5,8 +5,12 @@ import TileGrid from "./components/TileGrid.vue";
 import AddStreamBar from "./components/AddStreamBar.vue";
 import FavoritesPanel from "./components/FavoritesPanel.vue";
 import { useTiles } from "./useTiles";
+import { useSettings, type Settings } from "./useSettings";
+import SettingsModal from "./components/SettingsModal.vue";
 import { favoriteFor, favoriteKey, useFavorites } from "./useFavorites";
 import type { Favorite } from "./types";
+
+const { settings, loaded: settingsLoaded, update: updateSettings } = useSettings();
 
 const {
   tiles,
@@ -19,6 +23,7 @@ const {
   deselectAll,
   toggleMute,
   setVolume,
+  applyDefaultVolume,
   toggleCompressor,
   resizeTile,
   frameConsumed,
@@ -28,13 +33,16 @@ const {
   syncBounds,
   syncAllBounds,
   restore,
-} = useTiles();
+} = useTiles({ defaultVolume: () => settings.defaultVolume, settingsLoaded });
 
 const favs = useFavorites();
 const favoritesOpen = ref(false);
-// Renderer/decoder info on tiles; the checkbox at the bottom of the sidebar.
-const debugInfo = ref(localStorage.getItem("hydra.debugInfo") === "1");
-watch(debugInfo, (on) => localStorage.setItem("hydra.debugInfo", on ? "1" : "0"));
+const settingsOpen = ref(false);
+
+function changeSettings(changes: Partial<Settings>) {
+  updateSettings(changes);
+  if (changes.defaultVolume !== undefined) void applyDefaultVolume(changes.defaultVolume);
+}
 const LIVE_RECHECK_MS = 120_000;
 let lastChecked = 0;
 let recheckTimer: ReturnType<typeof setInterval> | undefined;
@@ -101,6 +109,14 @@ watch(
  * Ignored while typing in a text field (Esc there just leaves the field). */
 function onKeydown(e: KeyboardEvent) {
   if (e.ctrlKey || e.altKey || e.metaKey) return;
+  // Settings open: Esc closes it, and the tile shortcuts wait.
+  if (settingsOpen.value) {
+    if (e.key === "Escape") {
+      settingsOpen.value = false;
+      e.preventDefault();
+    }
+    return;
+  }
   const target = e.target as HTMLElement;
   if (target.closest("input, textarea, select") || target.isContentEditable) {
     if (e.key === "Escape") target.blur();
@@ -169,6 +185,7 @@ watch(
       :favorites-open="favoritesOpen"
       @add="addStream"
       @toggle-favorites="favoritesOpen = !favoritesOpen"
+      @open-settings="settingsOpen = true"
     />
     <div class="grid-area">
       <FavoritesPanel
@@ -176,7 +193,6 @@ watch(
         :favorites="favs.favorites"
         :live="favs.live"
         :open-keys="openKeys"
-        v-model:debug="debugInfo"
         @open="openFavorite"
         @remove="favs.remove"
         @refresh="refreshFavorites"
@@ -189,7 +205,7 @@ watch(
         :tiles="tiles"
         :selected-id="selectedId"
         :fullscreen-id="fullscreenId"
-        :debug="debugInfo"
+        :debug="settings.debugInfo"
         :is-favorite="favs.isFavorite"
         @toggle-favorite="toggleFavorite"
         @remove="removeStream"
@@ -206,12 +222,26 @@ watch(
         @gpu-resize="syncBounds"
       />
     </div>
+    <Transition name="fade">
+      <SettingsModal v-if="settingsOpen" :settings="settings" @change="changeSettings" @close="settingsOpen = false" />
+    </Transition>
   </main>
 </template>
 
 <style>
 :root {
   color-scheme: dark;
+}
+
+/* Settings modal fade-in/out. */
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity 0.15s ease;
+}
+
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
 }
 
 body {

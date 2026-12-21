@@ -231,6 +231,43 @@ pub fn load_favorites(_state: &AppState, _bridge: &Bridge, _args: Value) -> Resu
     }
 }
 
+/// App-wide settings (the gear in the title bar). Missing fields take their
+/// defaults, so older files and newer settings both load.
+#[derive(Deserialize, serde::Serialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Settings {
+    /// Volume (0-150) for channels without one of their own in volumes.json.
+    default_volume: u8,
+    /// Renderer/decoder info on tiles.
+    debug_info: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings { default_volume: 100, debug_info: false }
+    }
+}
+
+#[derive(Deserialize)]
+struct SaveSettingsArgs {
+    settings: Settings,
+}
+
+pub fn save_settings(_state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
+    let mut a: SaveSettingsArgs = arg(&args)?;
+    a.settings.default_volume = a.settings.default_volume.min(150);
+    let json = serde_json::to_string_pretty(&a.settings).map_err(|e| e.to_string())?;
+    write_data_file(&data_dir()?.join("settings.json"), &json)?;
+    Ok(Value::Null)
+}
+
+/// `{exists, settings}`: exists is false on first run (nothing saved yet).
+pub fn load_settings(_state: &AppState, _bridge: &Bridge, _args: Value) -> Result<Value, String> {
+    let raw = std::fs::read_to_string(data_dir()?.join("settings.json")).ok();
+    let settings: Settings = raw.as_deref().and_then(|r| serde_json::from_str(r).ok()).unwrap_or_default();
+    Ok(serde_json::json!({ "exists": raw.is_some(), "settings": settings }))
+}
+
 /// Per-channel volume (0-150), keyed by the frontend (see useTiles.ts).
 type Volumes = std::collections::BTreeMap<String, u8>;
 

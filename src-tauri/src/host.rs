@@ -746,6 +746,8 @@ fn lookup_command(cmd: &str) -> Option<CommandFn> {
         "load_compressed" => commands::load_compressed,
         "save_compressed" => commands::save_compressed,
         "set_compressor" => commands::set_compressor,
+        "load_settings" => commands::load_settings,
+        "save_settings" => commands::save_settings,
         "load_favorites" => commands::load_favorites,
         "save_favorites" => commands::save_favorites,
         "check_live" => commands::check_live,
