@@ -29,6 +29,8 @@ const groups: { title: string; note?: string; items: { keys: string[]; action: s
     title: "Mouse",
     items: [
       { keys: ["Click"], action: "Select a tile and hear only it" },
+      { keys: ["Click"], action: "A selected video: pause or play" },
+      { keys: ["Right-click"], action: "A tile's menu" },
       { keys: ["Scroll"], action: "Over a tile: volume ±2%" },
       { keys: ["Drag"], action: "A tile onto another: swap them" },
       { keys: ["Double-click"], action: "The title bar: maximize or restore" },

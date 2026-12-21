@@ -459,6 +459,12 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
     tile.flash = { text, n: (tile.flash?.n ?? 0) + 1 };
   }
 
+  /** Brief feedback in the middle of a tile. */
+  function flashText(id: string, text: string) {
+    const tile = findTile(id);
+    if (tile) flash(tile, text);
+  }
+
   // Both only work on videos: a live stream isn't pausable, and could only
   // skip within the few seconds Hydra has buffered. They check tile.live
   // rather than isVod, as mpv can lose the duration for a moment mid-skip.
@@ -613,6 +619,7 @@ export function useTiles(options: { defaultVolume: () => number; settingsLoaded:
     deselectAll,
     toggleMute,
     togglePause,
+    flashText,
     seek,
     seekTo,
     setVolume,

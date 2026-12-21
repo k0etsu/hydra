@@ -8,9 +8,11 @@ import { useTiles } from "./useTiles";
 import { useSettings, type Settings } from "./useSettings";
 import SettingsModal from "./components/SettingsModal.vue";
 import ShortcutsModal from "./components/ShortcutsModal.vue";
+import ContextMenu, { type MenuItem } from "./components/ContextMenu.vue";
+import { pageUrl, pageUrlAtPosition } from "./links";
 import { useUpdates } from "./useUpdates";
 import { favoriteFor, favoriteKey, useFavorites } from "./useFavorites";
-import type { Favorite } from "./types";
+import type { Favorite, TileState } from "./types";
 
 const { settings, loaded: settingsLoaded, update: updateSettings } = useSettings();
 const updates = useUpdates(settings, updateSettings, settingsLoaded);
@@ -26,6 +28,7 @@ const {
   deselectAll,
   toggleMute,
   togglePause,
+  flashText,
   seek,
   seekTo,
   setVolume,
@@ -74,16 +77,20 @@ watch(favoritesOpen, (open) => {
 });
 onUnmounted(() => clearInterval(recheckTimer));
 
+/** The channel a tile has open live. A video belongs to a channel (that's
+ * what its ♡ saves) but isn't its stream. */
+function openChannel(t: TileState): string | null {
+  const f = t.live === false ? null : favoriteFor(t);
+  return f && favoriteKey(f);
+}
+
 function tileForFavorite(f: Favorite) {
   const key = favoriteKey(f);
-  return tiles.find((t) => {
-    const tf = favoriteFor(t);
-    return tf !== null && favoriteKey(tf) === key;
-  });
+  return tiles.find((t) => openChannel(t) === key);
 }
 
 const openKeys = computed(
-  () => new Set(tiles.map(favoriteFor).filter((f) => f !== null).map(favoriteKey))
+  () => new Set(tiles.map(openChannel).filter((key) => key !== null))
 );
 
 /** Opens a favorite as a new tile — or, if it's already open, focuses it. */
@@ -129,7 +136,113 @@ const SKIP: Record<string, [number, number]> = {
   arrowup: [60, 60],
 };
 
+/** A click on a tile selects it. On a video that's already selected it
+ * pauses or plays, so switching between tiles never pauses anything. */
+function clickTile(id: string) {
+  const tile = tiles.find((t) => t.id === id);
+  if (selectedId.value === id && tile?.status === "playing" && tile.live === false) void togglePause(id);
+  else void focus(id);
+}
+
+/** The play button, or Play in the menu: also selects, so you hear it. */
+function playVideo(id: string) {
+  if (selectedId.value !== id) void focus(id);
+  void togglePause(id);
+}
+
+// Right-click menu of a tile.
+const menu = ref<{ id: string; x: number; y: number } | null>(null);
+
+function onContextMenu(e: MouseEvent) {
+  const target = e.target as Element;
+  // Text fields keep the browser's menu, for Paste.
+  if (target.closest("input[type=text], input:not([type]), textarea")) return;
+  e.preventDefault();
+  const id = target.closest<HTMLElement>("[data-tile-id]")?.dataset.tileId;
+  menu.value = id ? { id, x: e.clientX, y: e.clientY } : null;
+}
+onMounted(() => window.addEventListener("contextmenu", onContextMenu));
+onUnmounted(() => window.removeEventListener("contextmenu", onContextMenu));
+
+function copyLink(id: string, url: string) {
+  navigator.clipboard.writeText(url).then(
+    () => flashText(id, "Link copied"),
+    (e) => {
+      console.error("copying the link failed", e);
+      flashText(id, "Couldn't copy the link");
+    }
+  );
+}
+
+const menuItems = computed<MenuItem[]>(() => {
+  const id = menu.value?.id;
+  const tile = tiles.find((t) => t.id === id);
+  if (!id || !tile) return [];
+  const items: MenuItem[] = [];
+  const video = tile.live === false;
+  if (video && tile.status === "playing") {
+    items.push(
+      tile.paused
+        ? { label: "Play", keys: "Space", run: () => playVideo(id) }
+        : { label: "Pause", keys: "Space", run: () => void togglePause(id) }
+    );
+  }
+  items.push(
+    { label: tile.muted ? "Unmute" : "Mute", keys: "M", run: () => void toggleMute(id) },
+    {
+      label: tile.compressor ? "Turn compressor off" : "Turn compressor on",
+      keys: "C",
+      run: () => void toggleCompressor(id),
+    },
+    fullscreenId.value
+      ? { label: "Exit fullscreen", keys: "F", run: () => setFullscreen(null) }
+      : {
+          label: "Fullscreen",
+          keys: "F",
+          run: () => {
+            if (selectedId.value !== id) void focus(id);
+            setFullscreen(id);
+          },
+        }
+  );
+
+  const url = pageUrl(tile);
+  items.push(
+    {
+      label: "Open in browser",
+      divider: true,
+      run: () => void invoke("open_url", { url }).catch((e) => console.error("open_url failed", e)),
+    },
+    { label: "Copy link", run: () => copyLink(id, url) }
+  );
+  const urlAt = pageUrlAtPosition(tile);
+  if (urlAt) items.push({ label: "Copy link at current time", run: () => copyLink(id, urlAt) });
+  const channel = favoriteFor(tile);
+  if (video && channel) items.push({ label: "Open channel's live stream", run: () => openFavorite(channel) });
+
+  if (channel) {
+    items.push({
+      label: favs.isFavorite(tile) ? "Remove from favorites" : "Add to favorites",
+      divider: true,
+      run: () => toggleFavorite(id),
+    });
+  }
+  items.push(
+    { label: "Reload", divider: !channel, run: () => void reload(id) },
+    { label: "Remove", run: () => void removeStream(id) }
+  );
+  return items;
+});
+
 function onKeydown(e: KeyboardEvent) {
+  // The right-click menu: any key closes it; Esc does nothing else.
+  if (menu.value) {
+    menu.value = null;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      return;
+    }
+  }
   // Ctrl only goes with ← / → (30 s skips).
   const ctrlArrow = e.ctrlKey && (e.key === "ArrowLeft" || e.key === "ArrowRight");
   if ((e.ctrlKey && !ctrlArrow) || e.altKey || e.metaKey) return;
@@ -255,9 +368,9 @@ watch(
         @toggle-favorite="toggleFavorite"
         @remove="removeStream"
         @reload="reload"
-        @focus="focus"
+        @focus="clickTile"
         @toggle-mute="toggleMute"
-        @toggle-pause="togglePause"
+        @play="playVideo"
         @seek-to="seekTo"
         @volume="setVolume"
         @resize="resizeTile"
@@ -269,6 +382,14 @@ watch(
         @gpu-resize="syncBounds"
       />
     </div>
+    <ContextMenu
+      v-if="menu && menuItems.length"
+      :key="`${menu.id} ${menu.x} ${menu.y}`"
+      :x="menu.x"
+      :y="menu.y"
+      :items="menuItems"
+      @close="menu = null"
+    />
     <Transition name="fade">
       <SettingsModal
         v-if="settingsOpen"

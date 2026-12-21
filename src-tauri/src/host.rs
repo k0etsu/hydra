@@ -947,6 +947,11 @@ pub fn run(ui: Ui, state: Arc<AppState>) -> windows::core::Result<()> {
     // CSS `app-region: drag` marks the page's title bar (see hit_test).
     unsafe {
         webview.Settings()?.cast::<ICoreWebView2Settings9>()?.SetIsNonClientRegionSupportEnabled(true)?;
+        // No browser shortcuts: Ctrl+R would restart every stream, and
+        // printing or searching the page makes no sense. Copy and paste stay.
+        webview.Settings()?.cast::<ICoreWebView2Settings3>()?.SetAreBrowserAcceleratorKeysEnabled(false)?;
+        // Nor "Inspect" in the input's menu, except while developing.
+        webview.Settings()?.SetAreDevToolsEnabled(cfg!(debug_assertions))?;
     }
     let (bridge, outbound_rx) = Bridge::new();
     DRAIN.with(|d| {

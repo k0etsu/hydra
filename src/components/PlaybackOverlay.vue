@@ -2,15 +2,20 @@
 import type { TileState } from "../types";
 
 // Drawn over a video's picture: a play button while it's paused (videos load
-// paused), and a brief "+5 s" when skipping with the arrow keys.
+// paused), and brief feedback ("+5 s", "Link copied").
 defineProps<{ tile: TileState }>();
 const emit = defineEmits<{ play: [] }>();
 </script>
 
 <template>
-  <div v-if="tile.status === 'playing'" class="playback">
-    <!-- The click also reaches the tile, which selects it. -->
-    <button v-if="tile.paused && tile.live === false" class="paused" title="Play (Space)" @click="emit('play')">
+  <div class="playback">
+    <!-- .stop: a click on a selected video toggles pause itself. -->
+    <button
+      v-if="tile.status === 'playing' && tile.paused && tile.live === false"
+      class="paused"
+      title="Play (Space)"
+      @click.stop="emit('play')"
+    >
       <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z" /></svg>
     </button>
     <div v-if="tile.flash" :key="tile.flash.n" class="flash">{{ tile.flash.text }}</div>

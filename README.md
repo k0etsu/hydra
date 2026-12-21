@@ -77,13 +77,17 @@ Hover a tile to see its channel name, stream title and controls. From left to ri
 
 **Scrolling** the mouse wheel over a tile also changes its volume, 2% per notch.
 
+**Right-click** a tile for a menu with all of this and more: fullscreen, the compressor, opening
+the stream in your browser (for its chat, say), copying its link, and opening the live stream of
+a video's channel.
+
 Leave the mouse still over a playing tile for 3 seconds and the pointer and the hover bar fade
 away, like in a video player; move it to bring them back. Resting on the hover bar keeps it up.
 
 ### Videos (VODs)
 
-Past broadcasts, clips and YouTube videos load paused; click **▶** to play. Once a video is
-selected you can also use the keyboard: **Space** pauses or plays, **← / →** skip 5 seconds,
+Past broadcasts, clips and YouTube videos load paused; click **▶** to play. Clicking a video
+that's already selected pauses or plays it. The keyboard works on the selected video too: **Space** pauses or plays, **← / →** skip 5 seconds,
 **Ctrl+← / →** 30 seconds and **↓ / ↑** 60 seconds.
 
 The line along the bottom of a tile marks it as a video and shows how far in you are; live
@@ -327,6 +331,7 @@ streamlink, yt-dlp and Deno are what run; copies installed on the PC are the fal
 | `src-tauri/src/mpv.rs` | Software renderer |
 | `src-tauri/src/streamlink.rs` | Channel → stream resolution (streamlink, yt-dlp), live checks |
 | `src/useTiles.ts` | Tile state, playback lifecycle, reconnects, volume and compressor, GPU tile positions |
+| `src/links.ts` | Web links for tiles |
 | `src/useFavorites.ts` | Favorites and live checks |
 | `src/useSettings.ts`, `src/useUpdates.ts` | App-wide settings; the update check |
 | `src/components/` | Title bar (`AddStreamBar.vue`), tile grid, tiles (`Tile.vue` software, `GpuTile.vue` GPU), hover controls, favorites panel, settings dialog |

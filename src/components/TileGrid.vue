@@ -21,7 +21,7 @@ const emit = defineEmits<{
   reload: [id: string];
   focus: [id: string];
   toggleMute: [id: string];
-  togglePause: [id: string];
+  play: [id: string];
   seekTo: [id: string, seconds: number];
   toggleFavorite: [id: string];
   volume: [id: string, level: number];
@@ -130,7 +130,7 @@ const rows = computed(() => Math.max(1, Math.ceil(visibleCount.value / cols.valu
         @reload="(id) => emit('reload', id)"
         @focus="(id) => emit('focus', id)"
         @toggle-mute="(id) => emit('toggleMute', id)"
-        @toggle-pause="(id) => emit('togglePause', id)"
+        @play="(id) => emit('play', id)"
         @seek-to="(id, seconds) => emit('seekTo', id, seconds)"
         @toggle-favorite="(id) => emit('toggleFavorite', id)"
         @volume="(id, level) => emit('volume', id, level)"
@@ -155,7 +155,7 @@ const rows = computed(() => Math.max(1, Math.ceil(visibleCount.value / cols.valu
         @reload="(id) => emit('reload', id)"
         @focus="(id) => emit('focus', id)"
         @toggle-mute="(id) => emit('toggleMute', id)"
-        @toggle-pause="(id) => emit('togglePause', id)"
+        @play="(id) => emit('play', id)"
         @seek-to="(id, seconds) => emit('seekTo', id, seconds)"
         @toggle-favorite="(id) => emit('toggleFavorite', id)"
         @volume="(id, level) => emit('volume', id, level)"

@@ -305,12 +305,25 @@ struct OpenUrlArgs {
     url: String,
 }
 
-/// Opens one of Hydra's own GitHub pages (a release page, from the update
-/// notice) in the default browser. Nothing else: the page can't use this to
-/// launch arbitrary URLs or programs.
+/// What open_url accepts: Hydra's own GitHub pages (the update notice) and
+/// the sites tiles play from ("Open in browser").
+const OPENABLE: [&str; 9] = [
+    "https://github.com/k0etsu/hydra/",
+    "https://www.twitch.tv/",
+    "https://twitch.tv/",
+    "https://m.twitch.tv/",
+    "https://clips.twitch.tv/",
+    "https://www.youtube.com/",
+    "https://youtube.com/",
+    "https://m.youtube.com/",
+    "https://youtu.be/",
+];
+
+/// Opens a page in the default browser. Only the sites above: the page
+/// can't use this to launch arbitrary URLs or programs.
 pub fn open_url(_state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
     let a: OpenUrlArgs = arg(&args)?;
-    if !a.url.starts_with("https://github.com/k0etsu/hydra/") {
+    if !OPENABLE.iter().any(|site| a.url.starts_with(site)) {
         return Err(format!("refusing to open {}", a.url));
     }
     use windows::core::{w, HSTRING};
