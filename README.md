@@ -162,3 +162,14 @@ WebView2 profile at
 ## Limitations
 
 - No automated tests.
+
+## License
+
+Copyright (C) 2026 k0etsu
+
+Hydra is free software: you can redistribute it and/or modify it under the terms of the
+GNU General Public License as published by the Free Software Foundation, either version 3
+of the License, or (at your option) any later version. See [LICENSE](LICENSE).
+
+It's GPL because release builds ship a GPL build of libmpv. Third-party licenses are listed
+in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

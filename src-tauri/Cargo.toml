@@ -1,7 +1,8 @@
 [package]
 name = "hydra"
 version = "0.1.0"
-description = "A Tauri App"
+description = "Multi-stream viewer for Twitch and YouTube, built on mpv"
+license = "GPL-3.0-or-later"
 authors = ["you"]
 edition = "2021"
 
