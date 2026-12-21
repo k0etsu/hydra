@@ -517,10 +517,11 @@ export function useTiles() {
   async function restore() {
     const saved =
       (await invoke<{ id: string; platform: Platform; channel: string }[]>("load_layout")) ?? [];
-    for (const s of saved) {
-      tiles.push(await newTile(s.id, s.platform, s.channel));
-      await startPlayback(s.id);
-    }
+    for (const s of saved) tiles.push(await newTile(s.id, s.platform, s.channel));
+    // All at once: one after another, every tile waited for the ones before
+    // it to resolve (a YouTube channel takes ~3s), so the last tiles of a
+    // big layout took the longest.
+    await Promise.all(saved.map((s) => startPlayback(s.id)));
   }
 
   return {
