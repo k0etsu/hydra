@@ -301,6 +301,12 @@ impl MpvInstance {
                 ("input-vo-keyboard", "no"),
                 // Lets the volume slider go to 150% (mpv's default cap is 130).
                 ("volume-max", "150"),
+                // YouTube live only offers separate audio and video tracks. By
+                // default the ytdl hook opens them as two streams stitched together,
+                // each with its own start offset, which left video ~0.5-1s behind
+                // audio. The master HLS manifest plays both from one demuxer on one
+                // timeline.
+                ("script-opts", "ytdl_hook-use_manifests=yes"),
                 // Media keys (play/pause/next) and the Windows media overlay must
                 // never control Hydra. Older mpv builds without these options just
                 // reject them.
