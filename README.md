@@ -318,7 +318,7 @@ itself if the GPU one can't start.
   drivers), copied into a composition swap chain, and shown as a DirectComposition visual
   positioned under the tile's place in the page. Frames never touch the CPU or the IPC
   bridge, so the cost doesn't grow with tile size.
-- **Software** (`mpv.rs`, `Tile.vue`): mpv renders raw pixels on the CPU, which are sent
+- **Software** (`sw_video.rs`, `Tile.vue`): mpv renders raw pixels on the CPU, which are sent
   base64-encoded over IPC and painted onto a `<canvas>`. Slower, and choppier as tiles get
   bigger, but it works without the GPU interop.
 

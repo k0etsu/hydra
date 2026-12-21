@@ -1,12 +1,15 @@
 mod bridge;
 mod commands;
 mod failure;
+mod gl;
 mod gpu_video;
 mod host;
 mod log;
 mod mpv;
+mod player;
 mod quality;
 mod streamlink;
+mod sw_video;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -33,7 +36,7 @@ pub fn run() {
     if let Some(exe) = bundled_yt_dlp {
         std::thread::spawn(move || update_yt_dlp(&exe));
     }
-    let state = Arc::new(AppState::new());
+    let state = Arc::new(AppState::default());
     // Debug builds use the Vite dev server (hot reload); release builds
     // load the built frontend from disk (see host::UI_HOST).
     let ui = if cfg!(debug_assertions) {
@@ -64,10 +67,10 @@ fn shut_down(state: &AppState, code: u32) -> ! {
     use std::sync::atomic::Ordering;
     commands::stop_all_players(state);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-    while mpv::LIVE_PLAYERS.load(Ordering::SeqCst) > 0 && std::time::Instant::now() < deadline {
+    while player::LIVE_PLAYERS.load(Ordering::SeqCst) > 0 && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    let left = mpv::LIVE_PLAYERS.load(Ordering::SeqCst);
+    let left = player::LIVE_PLAYERS.load(Ordering::SeqCst);
     if left > 0 {
         crate::log!("[shutdown] {left} player thread(s) still running; ending anyway");
     }

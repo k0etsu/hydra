@@ -21,7 +21,7 @@ export interface TileState {
   // streaming goes "offline" instead, and is rechecked).
   status: "loading" | "playing" | "reconnecting" | "offline" | "ended" | "error";
   errorMessage?: string;
-  // Channel display name and stream title, once known (MpvEventMsg Metadata).
+  // Channel display name and stream title, once known (PlayerEvent Metadata).
   author?: string;
   title?: string;
   // YouTube only: the channel behind a tile opened from a video link.
@@ -49,7 +49,7 @@ export interface Favorite {
   name?: string;
 }
 
-export type MpvEventMsg =
+export type PlayerEvent =
   | { event: "FileLoaded" }
   | { event: "Renderer"; data: { renderer: "gpu" | "sw" } }
   | { event: "FileEnded"; data: { error: string } }

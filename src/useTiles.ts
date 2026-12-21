@@ -4,7 +4,7 @@ import { reactive, ref, shallowReactive } from "vue";
 import { invoke, Channel, onWindowChange, serializedSave } from "./bridge";
 import { isVideoLink, volumeKey } from "./links";
 import { pickHeight } from "./quality";
-import { tileLabel, type MpvEventMsg, type Platform, type TileState } from "./types";
+import { tileLabel, type PlayerEvent, type Platform, type TileState } from "./types";
 
 // Frame payload shape over the bridge (see mpv.rs's encode_frame): unlike
 // Tauri's old Channel<Response>, which could ship this as a raw binary
@@ -19,7 +19,7 @@ export interface FramePayload {
 
 interface TileChannels {
   frames: Channel<FramePayload>;
-  events: Channel<MpvEventMsg>;
+  events: Channel<PlayerEvent>;
   onFrame: (frame: FramePayload) => void;
 }
 
@@ -310,7 +310,7 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
     const { platform, channel } = tile;
 
     const frames = new Channel<FramePayload>();
-    const events = new Channel<MpvEventMsg>();
+    const events = new Channel<PlayerEvent>();
     const entry: TileChannels = { frames, events, onFrame: () => {} };
     channels.set(tileId, entry);
 
@@ -363,7 +363,7 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
     }
   }
 
-  function handleEvent(id: string, msg: MpvEventMsg) {
+  function handleEvent(id: string, msg: PlayerEvent) {
     const tile = findTile(id);
     if (!tile) return;
     if (msg.event === "Renderer") {

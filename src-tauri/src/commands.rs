@@ -12,8 +12,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::bridge::Bridge;
-use crate::mpv::{MpvEventMsg, MpvInstance};
-use crate::gpu_video::GpuVideoInstance;
+use crate::player::{LoadArgs, Player, PlayerEvent, Video};
 use crate::streamlink;
 
 #[derive(Deserialize)]
@@ -28,94 +27,14 @@ pub fn log(_state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, St
     Ok(Value::Null)
 }
 
-/// GPU (gpu_video.rs) is the default renderer; SW (mpv.rs, frames over IPC
-/// to a canvas) is the fallback when the GPU pipeline can't initialize —
-/// e.g. a driver without WGL_NV_DX_interop2.
-enum Player {
-    Gpu(GpuVideoInstance),
-    Sw(MpvInstance),
-}
-
-impl Player {
-    fn load_url(&self, url: &str) -> Result<(), String> {
-        match self {
-            Player::Gpu(p) => p.load_url(url),
-            Player::Sw(p) => p.load_url(url),
-        }
-    }
-
-    fn set_property_string(&self, name: &str, value: &str) {
-        match self {
-            Player::Gpu(p) => p.set_property_string(name, value),
-            Player::Sw(p) => p.set_property_string(name, value),
-        }
-    }
-
-    fn try_set_property(&self, name: &str, value: &str) -> Result<(), String> {
-        match self {
-            Player::Gpu(p) => p.try_set_property(name, value),
-            Player::Sw(p) => p.try_set_property(name, value),
-        }
-    }
-
-    fn seek(&self, seconds: f64, absolute: bool) {
-        let mode = if absolute { "absolute" } else { "relative" };
-        match self {
-            Player::Gpu(p) => p.command_string(&format!("seek {seconds} {mode}")),
-            Player::Sw(p) => p.command(&["seek".into(), seconds.to_string(), mode.into()]),
-        }
-    }
-
-    /// Where the next file starts, in seconds. Set before every load, as mpv
-    /// keeps it.
-    fn set_start(&self, seconds: f64) {
-        self.set_property_string("start", &if seconds > 0.0 { seconds.to_string() } else { "none".into() });
-    }
-
-    /// Set before every load: mpv carries its pause state from one file to
-    /// the next.
-    fn set_paused(&self, paused: bool) {
-        self.set_property_string("pause", if paused { "yes" } else { "no" });
-    }
-
-    /// Loads a stream with everything about it that mpv would otherwise carry
-    /// over from the one before.
-    fn load(&self, resolved: &streamlink::Resolved, how: &LoadArgs) -> Result<(), String> {
-        // A YouTube link's player finds out by itself if it's live after all.
-        for (name, value) in crate::mpv::buffer_options(resolved.live == Some(true)) {
-            self.set_property_string(name, value);
-        }
-        self.set_property_string("ytdl-format", &crate::quality::ytdl_format(how.max_height));
-        self.set_property_string("hls-bitrate", &resolved.bitrate.map_or("max".into(), |b| b.to_string()));
-        self.set_start(how.start);
-        self.set_paused(how.paused);
-        self.load_url(&resolved.url)
-    }
-
-    fn cycle_pause(&self) {
-        match self {
-            Player::Gpu(p) => p.command_string("cycle pause"),
-            Player::Sw(p) => p.command(&["cycle".into(), "pause".into()]),
-        }
-    }
-
-    fn quit(&self) {
-        match self {
-            Player::Gpu(p) => p.quit(),
-            Player::Sw(p) => p.quit(),
-        }
-    }
-}
-
 struct Tile {
     player: Player,
     platform: String,
     channel: String,
-    /// The frontend Channel this tile's MpvEventMsg events go to.
+    /// The frontend Channel this tile's PlayerEvents go to.
     events: u32,
 }
 
-/// Pushes streamlink's channel name/title (Twitch) to the tile, if any.
 /// resolve_stream, with errors the way the page wants them (failure.rs).
 fn resolve(platform: &str, channel: &str, max_height: u32) -> Result<streamlink::Resolved, String> {
     streamlink::resolve_stream(platform, channel, max_height).map_err(|e| {
@@ -124,19 +43,14 @@ fn resolve(platform: &str, channel: &str, max_height: u32) -> Result<streamlink:
     })
 }
 
-fn send_metadata(bridge: &Bridge, events: u32, resolved: &streamlink::Resolved) {
-    if !resolved.qualities.is_empty() {
-        let msg = MpvEventMsg::Qualities { heights: resolved.qualities.clone() };
-        bridge.send_event(events, serde_json::to_value(msg).unwrap());
+/// What the lookup found out about the stream, for its tile.
+fn send_metadata(bridge: &Bridge, events: u32, resolved: streamlink::Resolved) {
+    let streamlink::Resolved { author, title, live, qualities, .. } = resolved;
+    if !qualities.is_empty() {
+        PlayerEvent::Qualities { heights: qualities }.send(bridge, events);
     }
-    if resolved.author.is_some() || resolved.title.is_some() || resolved.live.is_some() {
-        let msg = MpvEventMsg::Metadata {
-            author: resolved.author.clone(),
-            title: resolved.title.clone(),
-            channel_url: None,
-            live: resolved.live,
-        };
-        bridge.send_event(events, serde_json::to_value(msg).unwrap());
+    if author.is_some() || title.is_some() || live.is_some() {
+        PlayerEvent::Metadata { author, title, channel_url: None, live }.send(bridge, events);
     }
 }
 
@@ -146,8 +60,14 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new() -> Self {
-        Self::default()
+    fn with_tile<R>(&self, id: &str, f: impl FnOnce(&Tile) -> Result<R, String>) -> Result<R, String> {
+        let tiles = self.tiles.lock().unwrap();
+        f(tiles.get(id).ok_or_else(|| format!("no such tile: {id}"))?)
+    }
+
+    /// For commands that only do something to a tile's player.
+    fn player(&self, id: &str, f: impl FnOnce(&Player) -> Result<(), String>) -> Result<Value, String> {
+        self.with_tile(id, |tile| f(&tile.player)).map(|()| Value::Null)
     }
 }
 
@@ -475,23 +395,16 @@ pub fn check_live(_state: &AppState, _bridge: &Bridge, args: Value) -> Result<Va
     }
 }
 
-/// Called once per page load, before restore(): a reload (or Vite HMR full
-/// reload) starts the frontend with no tiles, but every instance from the
-/// previous page would otherwise keep running — SW tiles decoding unseen,
-/// and GPU tiles' visuals still painting over the fresh page with no DOM
-/// tile left to remove them from.
-/// Asks every player to stop (app shutdown). Returns at once; their threads
-/// finish on their own (mpv::LIVE_PLAYERS).
+/// Asks every player to stop. Returns at once; their threads finish on their
+/// own (player::LIVE_PLAYERS).
 pub(crate) fn stop_all_players(state: &AppState) {
-    for (_, tile) in state.tiles.lock().unwrap().drain() {
-        tile.player.quit();
-    }
+    state.tiles.lock().unwrap().clear();
 }
 
+/// The page starts out without tiles, also when it's reloaded, so what the
+/// previous one had open has to go.
 pub fn reset_streams(state: &AppState, _bridge: &Bridge, _args: Value) -> Result<Value, String> {
-    for (_, tile) in state.tiles.lock().unwrap().drain() {
-        tile.player.quit();
-    }
+    stop_all_players(state);
     Ok(Value::Null)
 }
 
@@ -507,44 +420,14 @@ struct AddStreamArgs {
     load: LoadArgs,
 }
 
-/// How to load a stream (loadArgs in useTiles.ts).
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct LoadArgs {
-    /// Without starting playback.
-    paused: bool,
-    /// Where a video continues, in seconds.
-    start: f64,
-    /// The quality cap (quality.rs).
-    max_height: u32,
-}
-
-/// Tries the GPU renderer first and falls back to SW if it can't start.
-/// HYDRA_FORCE_SW=1 skips the GPU attempt (to exercise the fallback, or as
-/// an escape hatch if the GPU path misbehaves without failing outright).
-fn spawn_player(bridge: &Bridge, frames: u32, events: u32) -> Result<Player, String> {
-    let dll = dll_path()?;
-    if std::env::var("HYDRA_FORCE_SW").as_deref() != Ok("1") {
-        match GpuVideoInstance::spawn(dll.clone(), bridge.clone(), events) {
-            Ok(p) => return Ok(Player::Gpu(p)),
-            Err(e) => crate::log!("[commands] GPU renderer unavailable, falling back to SW: {e}"),
-        }
-    }
-    Ok(Player::Sw(MpvInstance::spawn(dll, bridge.clone(), frames, events)?))
-}
-
-/// Returns `{ "renderer": "gpu" | "sw" }` so the frontend knows which tile
-/// component to show.
+/// Starts a player for a new tile and loads its stream.
 pub fn add_stream(state: &AppState, bridge: &Bridge, args: Value) -> Result<Value, String> {
     let a: AddStreamArgs = arg(&args)?;
-    let player = spawn_player(bridge, a.frames, a.events)?;
-    let renderer = match player {
-        Player::Gpu(_) => "gpu",
-        Player::Sw(_) => "sw",
-    };
+    let player = Player::start(&dll_path()?, bridge, a.frames, a.events)?;
+    let renderer = player.renderer();
     crate::log!("[tile] {} {} on {renderer}", a.platform, a.channel);
     // New tiles always start muted (see useTiles.ts).
-    player.set_property_string("mute", "yes");
+    player.set_muted(true)?;
 
     // Registered before the slow streamlink resolve so set_gpu_bounds /
     // resize_tile calls fired as soon as the tile mounts land instead of
@@ -557,14 +440,14 @@ pub fn add_stream(state: &AppState, bridge: &Bridge, args: Value) -> Result<Valu
     // Told right away, not with the reply: that only comes if the channel is
     // live, and a tile has to draw once an offline channel comes online too.
     // After registering it, as the page answers with where to draw.
-    bridge.send_event(a.events, serde_json::to_value(MpvEventMsg::Renderer { renderer }).unwrap());
+    PlayerEvent::Renderer { renderer }.send(bridge, a.events);
 
     let resolved = resolve(&a.platform, &a.channel, a.load.max_height)?;
     let guard = state.tiles.lock().unwrap();
     // Removed while streamlink was resolving — nothing left to load into.
     if let Some(tile) = guard.get(&a.tile_id) {
         tile.player.load(&resolved, &a.load)?;
-        send_metadata(bridge, a.events, &resolved);
+        send_metadata(bridge, a.events, resolved);
     }
     Ok(Value::Null)
 }
@@ -592,9 +475,7 @@ struct ReloadArgs {
 
 pub fn remove_stream(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
     let a: TileIdArgs = arg(&args)?;
-    if let Some(tile) = state.tiles.lock().unwrap().remove(&a.tile_id) {
-        tile.player.quit();
-    }
+    state.tiles.lock().unwrap().remove(&a.tile_id);
     Ok(Value::Null)
 }
 
@@ -607,22 +488,15 @@ pub fn reload_stream(state: &AppState, bridge: &Bridge, args: Value) -> Result<V
     // frame_consumed() needs this same lock on every rendered SW frame, for
     // every tile, so holding it here stalls every other tile's render loop
     // (visible as all other videos freezing) for as long as resolution takes.
-    let (platform, channel) = {
-        let guard = state.tiles.lock().unwrap();
-        let tile = guard
-            .get(&a.tile_id)
-            .ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
-        (tile.platform.clone(), tile.channel.clone())
-    };
+    let (platform, channel) =
+        state.with_tile(&a.tile_id, |tile| Ok((tile.platform.clone(), tile.channel.clone())))?;
     let resolved = resolve(&platform, &channel, a.load.max_height)?;
-    let guard = state.tiles.lock().unwrap();
-    let tile = guard
-        .get(&a.tile_id)
-        .ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
-    tile.player.load(&resolved, &a.load)?;
-    // Picks up a title change since the tile was added.
-    send_metadata(bridge, tile.events, &resolved);
-    Ok(Value::Null)
+    state.with_tile(&a.tile_id, |tile| {
+        tile.player.load(&resolved, &a.load)?;
+        // Picks up a title change since the tile was added.
+        send_metadata(bridge, tile.events, resolved);
+        Ok(Value::Null)
+    })
 }
 
 #[derive(Deserialize)]
@@ -636,23 +510,22 @@ struct ResizeTileArgs {
 /// SW tiles only — GPU tiles are sized through set_gpu_bounds.
 pub fn resize_tile(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
     let a: ResizeTileArgs = arg(&args)?;
-    let guard = state.tiles.lock().unwrap();
-    let tile = guard
-        .get(&a.tile_id)
-        .ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
-    if let Player::Sw(p) = &tile.player {
-        p.set_size(a.width, a.height);
-    }
-    Ok(Value::Null)
+    state.player(&a.tile_id, |player| {
+        if let Video::Sw(video) = &player.video {
+            video.set_size(a.width, a.height);
+        }
+        Ok(())
+    })
 }
 
 pub fn frame_consumed(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
     let a: TileIdArgs = arg(&args)?;
-    let guard = state.tiles.lock().unwrap();
-    if let Some(Tile { player: Player::Sw(p), .. }) = guard.get(&a.tile_id) {
-        p.frame_consumed();
-    }
-    Ok(Value::Null)
+    state.player(&a.tile_id, |player| {
+        if let Video::Sw(video) = &player.video {
+            video.frame_consumed();
+        }
+        Ok(())
+    })
 }
 
 #[derive(Deserialize)]
@@ -670,15 +543,13 @@ struct SetGpuBoundsArgs {
 /// devicePixelRatio (see syncBounds in useTiles.ts).
 pub fn set_gpu_bounds(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
     let a: SetGpuBoundsArgs = arg(&args)?;
-    let guard = state.tiles.lock().unwrap();
-    match guard.get(&a.tile_id) {
-        Some(Tile { player: Player::Gpu(p), .. }) => {
-            p.set_bounds(a.x, a.y, a.width, a.height);
-            Ok(Value::Null)
+    state.player(&a.tile_id, |player| match &player.video {
+        Video::Gpu(video) => {
+            video.set_bounds(a.x, a.y, a.width, a.height);
+            Ok(())
         }
-        Some(_) => Err(format!("not a gpu tile: {}", a.tile_id)),
-        None => Err(format!("no such tile: {}", a.tile_id)),
-    }
+        Video::Sw(_) => Err(format!("not a gpu tile: {}", a.tile_id)),
+    })
 }
 
 #[derive(Deserialize)]
@@ -688,19 +559,9 @@ struct SetMuteArgs {
     muted: bool,
 }
 
-// Mute only — never disable the audio track (aid=no) to save decode CPU.
-// Re-enabling a track makes mpv resume it from the demuxer's read position,
-// which runs up to the whole cache ahead of playback, so audio stayed
-// silent for that long after unmuting/focusing.
 pub fn set_mute(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
     let a: SetMuteArgs = arg(&args)?;
-    let guard = state.tiles.lock().unwrap();
-    let tile = guard
-        .get(&a.tile_id)
-        .ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
-    tile.player
-        .set_property_string("mute", if a.muted { "yes" } else { "no" });
-    Ok(Value::Null)
+    state.player(&a.tile_id, |player| player.set_muted(a.muted))
 }
 
 #[derive(Deserialize)]
@@ -712,20 +573,8 @@ struct SetVolumeArgs {
 
 pub fn set_volume(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
     let a: SetVolumeArgs = arg(&args)?;
-    let guard = state.tiles.lock().unwrap();
-    let tile = guard
-        .get(&a.tile_id)
-        .ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
-    // Up to 150% (volume-max in both players' options).
-    let pct = (a.level.clamp(0.0, 1.5) * 100.0).round() as i64;
-    tile.player.try_set_property("volume", &pct.to_string())?;
-    Ok(Value::Null)
+    state.player(&a.tile_id, |player| player.set_volume(a.level))
 }
-
-/// Raises quiet parts and tames peaks: for streams whose mix is too quiet
-/// overall. A plain compressor, no lookahead, so it adds no audio delay.
-const COMPRESSOR_FILTER: &str =
-    "lavfi-acompressor=threshold=0.1:ratio=4:attack=10:release=200:makeup=3";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -736,12 +585,7 @@ struct SetCompressorArgs {
 
 pub fn set_compressor(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
     let a: SetCompressorArgs = arg(&args)?;
-    let guard = state.tiles.lock().unwrap();
-    let tile = guard
-        .get(&a.tile_id)
-        .ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
-    tile.player.try_set_property("af", if a.on { COMPRESSOR_FILTER } else { "" })?;
-    Ok(Value::Null)
+    state.player(&a.tile_id, |player| player.set_compressor(a.on))
 }
 
 pub fn set_focus(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
@@ -749,8 +593,8 @@ pub fn set_focus(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Valu
     let guard = state.tiles.lock().unwrap();
     for (id, tile) in guard.iter() {
         let is_focused = *id == a.tile_id;
-        tile.player
-            .set_property_string("mute", if is_focused { "no" } else { "yes" });
+        // One that has stopped is no reason to skip the others.
+        let _ = tile.player.set_muted(!is_focused);
     }
     Ok(Value::Null)
 }
@@ -768,32 +612,17 @@ struct SeekArgs {
 /// position with `absolute`.
 pub fn seek(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
     let a: SeekArgs = arg(&args)?;
-    let guard = state.tiles.lock().unwrap();
-    let tile = guard
-        .get(&a.tile_id)
-        .ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
-    tile.player.seek(a.seconds, a.absolute);
-    Ok(Value::Null)
+    state.player(&a.tile_id, |player| player.seek(a.seconds, a.absolute))
 }
 
 pub fn set_paused(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
     let a: PausedArgs = arg(&args)?;
-    let guard = state.tiles.lock().unwrap();
-    let tile = guard
-        .get(&a.tile_id)
-        .ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
-    tile.player.set_paused(a.paused);
-    Ok(Value::Null)
+    state.player(&a.tile_id, |player| player.set_paused(a.paused))
 }
 
 pub fn toggle_pause(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
     let a: TileIdArgs = arg(&args)?;
-    let guard = state.tiles.lock().unwrap();
-    let tile = guard
-        .get(&a.tile_id)
-        .ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
-    tile.player.cycle_pause();
-    Ok(Value::Null)
+    state.player(&a.tile_id, |player| player.toggle_pause())
 }
 
 #[cfg(test)]
