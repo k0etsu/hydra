@@ -8,6 +8,14 @@ const host = process.env.TAURI_DEV_HOST;
 export default defineConfig(() => ({
   plugins: [vue()],
 
+  // The app's version, for the update check (useUpdates.ts). npm sets
+  // npm_package_version from package.json for every `npm run` script.
+  // HYDRA_VERSION_OVERRIDE pretends to be another version, to try the
+  // update notice in development.
+  define: {
+    __APP_VERSION__: JSON.stringify(process.env.HYDRA_VERSION_OVERRIDE || process.env.npm_package_version || "0.0.0"),
+  },
+
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
   // 1. prevent Vite from obscuring rust errors

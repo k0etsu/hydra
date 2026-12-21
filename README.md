@@ -32,8 +32,9 @@ Windows 10. If it's missing, Hydra tells you where to get it.
 Hydra isn't code-signed, so the first time you run it Windows may show **"Windows protected
 your PC"**. Click **More info → Run anyway**.
 
-**Updating:** download the new zip and replace the old folder. Your channels and settings are
-stored separately (see [Where Hydra keeps its data](#where-hydra-keeps-its-data)), so they
+**Updating:** when a new version is out, a dot appears on the gear at the top right; Settings
+has a link to it. Download the new zip and replace the old folder. Your channels and settings
+are stored separately (see [Where Hydra keeps its data](#where-hydra-keeps-its-data)), so they
 carry over.
 
 **Uninstalling:** delete the folder, plus `%APPDATA%\hydra` and `%TEMP%\hydra-webview2` if you
@@ -114,6 +115,11 @@ The **gear** at the top right opens Settings:
 
 - **Default volume**: the volume for every channel you haven't set one for, including ones
   already open. Channels you've adjusted keep their own volume.
+- **Updates**: Hydra looks for a new release once a day (one request to GitHub, in the
+  background). When there is one, a dot appears on the gear, and Settings offers **Get update**
+  (opens the release page in your browser) or **Skip** for that version. Hydra never downloads
+  or installs anything by itself. **Check now** checks right away, and **Check automatically**
+  turns the daily check off.
 - **Show debug info**: see [Troubleshooting](#troubleshooting).
 
 Press **Esc** or click outside the dialog to close it.
@@ -159,7 +165,7 @@ Hydra has been tested on NVIDIA and AMD. If it misbehaves on your hardware, a
 | Favorites | `%APPDATA%\hydra\favorites.json` |
 | Per-channel volume | `%APPDATA%\hydra\volumes.json` |
 | Per-channel compressor setting | `%APPDATA%\hydra\compressor.json` |
-| Settings (default volume, debug info) | `%APPDATA%\hydra\settings.json` |
+| Settings (default volume, updates, debug info) | `%APPDATA%\hydra\settings.json` |
 | Window size and position | `%APPDATA%\hydra\window.json` |
 | Browser data for Hydra's window | `%TEMP%\hydra-webview2` |
 
@@ -236,6 +242,7 @@ without publishing anything.
 | `HYDRA_FORCE_SW=1` | Skip the GPU renderer and use the software renderer for every tile. |
 | `HYDRA_HWDEC=<value>` | Use this [mpv `hwdec`](https://mpv.io/manual/stable/#options-hwdec) setting instead of the default (`nvdec,d3d11va-copy` for the GPU renderer, `nvdec-copy,d3d11va-copy,dxva2-copy` for the software renderer), e.g. `d3d11va-copy` or `no`. |
 | `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333` | Exposes the UI to Chrome DevTools at `localhost:9333`. |
+| `HYDRA_VERSION_OVERRIDE=0.1.0` | At build time (`npm start`, `npm run package`): pretend to be that version, to try the update notice. Development builds only check for updates when you click **Check now**. |
 
 ## How it works
 
@@ -296,7 +303,7 @@ streamlink, yt-dlp and Deno are what run; copies installed on the PC are the fal
 | `src-tauri/src/streamlink.rs` | Channel → stream resolution (streamlink, yt-dlp), live checks |
 | `src/useTiles.ts` | Tile state, playback lifecycle, reconnects, volume and compressor, GPU tile positions |
 | `src/useFavorites.ts` | Favorites and live checks |
-| `src/useSettings.ts` | App-wide settings |
+| `src/useSettings.ts`, `src/useUpdates.ts` | App-wide settings; the update check |
 | `src/components/` | Title bar (`AddStreamBar.vue`), tile grid, tiles (`Tile.vue` software, `GpuTile.vue` GPU), hover controls, favorites panel, settings dialog |
 | `scripts/` | Fetching pinned binaries, packaging |
 

@@ -240,11 +240,28 @@ struct Settings {
     default_volume: u8,
     /// Renderer/decoder info on tiles.
     debug_info: bool,
+    /// Look for a newer release once a day (see useUpdates.ts).
+    check_updates: bool,
+    /// A release the user chose to skip: no update dot for it.
+    skipped_version: Option<String>,
+    /// Last update check (ms since the epoch) and what it found, so the dot
+    /// shows on startup without checking again.
+    last_update_check: Option<f64>,
+    latest_version: Option<String>,
+    latest_url: Option<String>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { default_volume: 100, debug_info: false }
+        Settings {
+            default_volume: 100,
+            debug_info: false,
+            check_updates: true,
+            skipped_version: None,
+            last_update_check: None,
+            latest_version: None,
+            latest_url: None,
+        }
     }
 }
 
@@ -266,6 +283,30 @@ pub fn load_settings(_state: &AppState, _bridge: &Bridge, _args: Value) -> Resul
     let raw = std::fs::read_to_string(data_dir()?.join("settings.json")).ok();
     let settings: Settings = raw.as_deref().and_then(|r| serde_json::from_str(r).ok()).unwrap_or_default();
     Ok(serde_json::json!({ "exists": raw.is_some(), "settings": settings }))
+}
+
+#[derive(Deserialize)]
+struct OpenUrlArgs {
+    url: String,
+}
+
+/// Opens one of Hydra's own GitHub pages (a release page, from the update
+/// notice) in the default browser. Nothing else: the page can't use this to
+/// launch arbitrary URLs or programs.
+pub fn open_url(_state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
+    let a: OpenUrlArgs = arg(&args)?;
+    if !a.url.starts_with("https://github.com/k0etsu/hydra/") {
+        return Err(format!("refusing to open {}", a.url));
+    }
+    use windows::core::{w, HSTRING};
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let result = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(a.url.as_str()), None, None, SW_SHOWNORMAL) };
+    // ShellExecute reports success as a value above 32.
+    if result.0 as isize <= 32 {
+        return Err(format!("couldn't open the browser (error {})", result.0 as isize));
+    }
+    Ok(Value::Null)
 }
 
 /// Per-channel volume (0-150), keyed by the frontend (see useTiles.ts).

@@ -3,7 +3,8 @@ import { onMounted, ref } from "vue";
 import { invoke, onWindowChange } from "../bridge";
 import type { Platform } from "../types";
 
-defineProps<{ favoritesOpen: boolean }>();
+// updateAvailable: a dot on the gear (useUpdates.ts).
+defineProps<{ favoritesOpen: boolean; updateAvailable: boolean }>();
 const emit = defineEmits<{
   add: [platform: Platform, channel: string];
   toggleFavorites: [];
@@ -76,7 +77,13 @@ function submit() {
       <button type="submit" class="add" title="Add stream (Enter)">+</button>
     </div>
     <div class="caption">
-      <button type="button" class="settings" title="Settings" @click="emit('openSettings')">
+      <button
+        type="button"
+        class="settings"
+        :title="updateAvailable ? 'Settings (update available)' : 'Settings'"
+        @click="emit('openSettings')"
+      >
+        <span v-if="updateAvailable" class="update-dot"></span>
         <svg viewBox="0 0 24 24">
           <circle cx="12" cy="12" r="3" />
           <path
@@ -225,6 +232,21 @@ function submit() {
   stroke: currentColor;
   stroke-width: 1;
   fill: none;
+}
+
+.caption .settings {
+  position: relative;
+}
+
+.update-dot {
+  position: absolute;
+  top: 7px;
+  right: 13px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #6a5cff;
+  box-shadow: 0 0 0 2px #1a1a1a;
 }
 
 /* Drawn on a 24-unit grid, unlike the 10-unit window-button icons. */

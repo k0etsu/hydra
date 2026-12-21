@@ -8,10 +8,26 @@ export interface Settings {
   defaultVolume: number;
   /** Renderer/decoder info on tiles. */
   debugInfo: boolean;
+  /** Look for a newer release once a day (useUpdates.ts). */
+  checkUpdates: boolean;
+  /** A release the user chose to skip: no update dot for it. */
+  skippedVersion: string | null;
+  /** Last update check (ms since the epoch) and what it found. */
+  lastUpdateCheck: number | null;
+  latestVersion: string | null;
+  latestUrl: string | null;
 }
 
 export function useSettings() {
-  const settings = reactive<Settings>({ defaultVolume: 100, debugInfo: false });
+  const settings = reactive<Settings>({
+    defaultVolume: 100,
+    debugInfo: false,
+    checkUpdates: true,
+    skippedVersion: null,
+    lastUpdateCheck: null,
+    latestVersion: null,
+    latestUrl: null,
+  });
   const save = serializedSave(() => invoke("save_settings", { settings: { ...settings } }));
 
   const loaded = invoke<{ exists: boolean; settings: Settings }>("load_settings")

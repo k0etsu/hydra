@@ -7,10 +7,12 @@ import FavoritesPanel from "./components/FavoritesPanel.vue";
 import { useTiles } from "./useTiles";
 import { useSettings, type Settings } from "./useSettings";
 import SettingsModal from "./components/SettingsModal.vue";
+import { useUpdates } from "./useUpdates";
 import { favoriteFor, favoriteKey, useFavorites } from "./useFavorites";
 import type { Favorite } from "./types";
 
 const { settings, loaded: settingsLoaded, update: updateSettings } = useSettings();
+const updates = useUpdates(settings, updateSettings, settingsLoaded);
 
 const {
   tiles,
@@ -183,6 +185,7 @@ watch(
     <AddStreamBar
       v-show="!fullscreenId"
       :favorites-open="favoritesOpen"
+      :update-available="updates.showDot.value"
       @add="addStream"
       @toggle-favorites="favoritesOpen = !favoritesOpen"
       @open-settings="settingsOpen = true"
@@ -223,7 +226,7 @@ watch(
       />
     </div>
     <Transition name="fade">
-      <SettingsModal v-if="settingsOpen" :settings="settings" @change="changeSettings" @close="settingsOpen = false" />
+      <SettingsModal v-if="settingsOpen" :settings="settings" :updates="updates" @change="changeSettings" @close="settingsOpen = false" />
     </Transition>
   </main>
 </template>

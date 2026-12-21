@@ -1,0 +1,79 @@
+import { computed, ref } from "vue";
+import { invoke } from "./bridge";
+import type { Settings } from "./useSettings";
+
+const CURRENT_VERSION = __APP_VERSION__;
+const RELEASES_API = "https://api.github.com/repos/k0etsu/hydra/releases/latest";
+const RELEASES_PAGE = "https://github.com/k0etsu/hydra/releases/latest";
+const CHECK_EVERY_MS = 24 * 60 * 60 * 1000;
+
+/** Whether version a ("0.3.0") is newer than b. */
+function isNewer(a: string, b: string): boolean {
+  const pa = a.split(".").map((n) => parseInt(n, 10) || 0);
+  const pb = b.split(".").map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) > (pb[i] ?? 0);
+  }
+  return false;
+}
+
+/** Looks for a newer Hydra release: once at startup and then at most once a
+ * day, in the background, with one request to GitHub's public API (which
+ * leaves out pre-releases). Never interrupts anything: a newer release only
+ * puts a dot on the gear, and the Updates section in Settings says more. */
+export function useUpdates(
+  settings: Settings,
+  update: (changes: Partial<Settings>) => void,
+  settingsLoaded: Promise<unknown>
+) {
+  const checking = ref(false);
+  const failed = ref(false);
+
+  const available = computed(() => !!settings.latestVersion && isNewer(settings.latestVersion, CURRENT_VERSION));
+  const showDot = computed(
+    () => settings.checkUpdates && available.value && settings.latestVersion !== settings.skippedVersion
+  );
+
+  async function check() {
+    if (checking.value) return;
+    checking.value = true;
+    failed.value = false;
+    try {
+      const res = await fetch(RELEASES_API, { headers: { Accept: "application/vnd.github+json" } });
+      if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+      const release = (await res.json()) as { tag_name: string; html_url: string };
+      update({
+        lastUpdateCheck: Date.now(),
+        latestVersion: release.tag_name.replace(/^v/, ""),
+        latestUrl: release.html_url,
+      });
+    } catch (e) {
+      console.error("update check failed", e);
+      failed.value = true;
+    } finally {
+      checking.value = false;
+    }
+  }
+
+  // Development builds don't check by themselves (Check now still works).
+  function checkIfDue() {
+    if (!settings.checkUpdates || import.meta.env.DEV) return;
+    if (settings.lastUpdateCheck === null || Date.now() - settings.lastUpdateCheck > CHECK_EVERY_MS) void check();
+  }
+  void settingsLoaded.then(checkIfDue);
+  // Hydra can stay open for days.
+  setInterval(checkIfDue, 60 * 60 * 1000);
+
+  function openRelease() {
+    const url = settings.latestUrl ?? RELEASES_PAGE;
+    invoke("open_url", { url }).catch((e) => console.error("open_url failed", e));
+  }
+
+  function skip() {
+    update({ skippedVersion: settings.latestVersion });
+  }
+
+  return { currentVersion: CURRENT_VERSION, checking, failed, available, showDot, check, openRelease, skip };
+}
+
+export type Updates = ReturnType<typeof useUpdates>;
