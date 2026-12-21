@@ -215,7 +215,7 @@ Hydra has been tested on NVIDIA and AMD. If it misbehaves on your hardware, a
 ### Requirements
 
 - Windows 10/11, 64-bit
-- [Rust](https://rustup.rs/) (stable, MSVC toolchain)
+- [Rust](https://rustup.rs/) (rustup installs the version in `rust-toolchain.toml` by itself)
 - [Node.js](https://nodejs.org/) 24
 
 The binaries Hydra ships aren't stored in git. Two scripts download the exact versions this

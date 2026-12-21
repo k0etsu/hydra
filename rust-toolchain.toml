@@ -1,0 +1,6 @@
+# One Rust version for everyone: this PC, the checks and release builds on
+# GitHub. A newer compiler can bring new lints, so update it on purpose.
+[toolchain]
+channel = "1.98.1"
+components = ["clippy", "rustfmt"]
+targets = ["x86_64-pc-windows-msvc"]
