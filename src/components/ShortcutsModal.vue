@@ -1,0 +1,94 @@
+<script setup lang="ts">
+import Modal from "./Modal.vue";
+
+// "?" toggles this (App.vue); also opened from Settings. Keep in sync with
+// onKeydown in App.vue and the shortcuts table in the README.
+const emit = defineEmits<{ close: [] }>();
+
+const groups: { title: string; note?: string; items: { keys: string[]; action: string }[] }[] = [
+  {
+    title: "Selected tile",
+    note: "Click a tile to select it.",
+    items: [
+      { keys: ["M"], action: "Mute or unmute" },
+      { keys: ["C"], action: "Audio compressor on or off" },
+      { keys: ["F"], action: "Fullscreen, or back" },
+    ],
+  },
+  {
+    title: "Mouse",
+    items: [
+      { keys: ["Click"], action: "Select a tile and hear only it" },
+      { keys: ["Scroll"], action: "Over a tile: volume ±2%" },
+      { keys: ["Drag"], action: "A tile onto another: swap them" },
+      { keys: ["Double-click"], action: "The title bar: maximize or restore" },
+    ],
+  },
+  {
+    title: "App",
+    items: [
+      { keys: ["?"], action: "Show or hide this panel" },
+      { keys: ["Esc"], action: "Leave fullscreen, close a panel, or deselect and mute all" },
+    ],
+  },
+];
+</script>
+
+<template>
+  <Modal title="Keyboard shortcuts" :width="440" @close="emit('close')">
+    <template v-for="group in groups" :key="group.title">
+      <h3>{{ group.title }}</h3>
+      <p v-if="group.note" class="note">{{ group.note }}</p>
+      <dl>
+        <template v-for="item in group.items" :key="item.action">
+          <dt>
+            <kbd v-for="key in item.keys" :key="key">{{ key }}</kbd>
+          </dt>
+          <dd>{{ item.action }}</dd>
+        </template>
+      </dl>
+    </template>
+  </Modal>
+</template>
+
+<style scoped>
+.note {
+  margin: -2px 0 6px 2px;
+  font-size: 12px;
+  color: #999;
+}
+
+dl {
+  display: grid;
+  grid-template-columns: 104px 1fr;
+  align-items: center;
+  gap: 7px 14px;
+  margin: 0 0 4px 2px;
+}
+
+dt {
+  display: flex;
+  gap: 4px;
+}
+
+dd {
+  margin: 0;
+  color: #ddd;
+}
+
+kbd {
+  display: inline-block;
+  min-width: 22px;
+  padding: 1px 6px;
+  border: 1px solid #555;
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: #2a2a2a;
+  color: #f2f2f2;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: center;
+  white-space: nowrap;
+}
+</style>

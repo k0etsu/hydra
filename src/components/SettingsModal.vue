@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import type { Settings } from "../useSettings";
 import type { Updates } from "../useUpdates";
+import Modal from "./Modal.vue";
 
-// Opened from the gear in the title bar. Closes with ✕, Esc (App.vue) or a
-// click on the dimmed backdrop.
+// Opened from the gear in the title bar.
 defineProps<{ settings: Settings; updates: Updates }>();
 const emit = defineEmits<{
   change: [changes: Partial<Settings>];
   close: [];
+  showShortcuts: [];
 }>();
 
 // Matches volume-max in the players' mpv options.
@@ -15,162 +16,110 @@ const MAX_VOLUME = 150;
 </script>
 
 <template>
-  <div class="backdrop" @pointerdown.self="emit('close')">
-    <section class="dialog" role="dialog" aria-labelledby="settings-title">
-      <header>
-        <h2 id="settings-title">Settings</h2>
-        <button class="icon" title="Close (Esc)" @click="emit('close')">
-          <svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10" /></svg>
-        </button>
-      </header>
-
-      <div class="body">
-        <h3>Sound</h3>
-        <div class="card">
-          <div class="row stacked">
-            <div class="text">
-              <label for="default-volume">Default volume</label>
-              <p>For channels you haven't set a volume for, including ones already open.</p>
-            </div>
-            <div class="volume">
-              <div class="range">
-                <input
-                  id="default-volume"
-                  type="range"
-                  min="0"
-                  :max="MAX_VOLUME"
-                  step="1"
-                  :value="settings.defaultVolume"
-                  :style="{ '--fill': `${(settings.defaultVolume / MAX_VOLUME) * 100}%` }"
-                  @input="emit('change', { defaultVolume: Number(($event.target as HTMLInputElement).value) })"
-                />
-                <span class="unity" :style="{ left: `calc(7px + (100% - 14px) * ${100 / MAX_VOLUME})` }"></span>
-              </div>
-              <span class="value">{{ settings.defaultVolume }}%</span>
-            </div>
-          </div>
+  <Modal title="Settings" @close="emit('close')">
+    <h3>Sound</h3>
+    <div class="card">
+      <div class="row stacked">
+        <div class="text">
+          <label for="default-volume">Default volume</label>
+          <p>For channels you haven't set a volume for, including ones already open.</p>
         </div>
-
-        <h3>Updates</h3>
-        <div class="card">
-          <div v-if="updates.available.value" class="row highlight">
-            <div class="text">
-              <span class="label">Hydra {{ settings.latestVersion }} is available</span>
-              <p>
-                You have {{ updates.currentVersion }}.
-                <template v-if="settings.skippedVersion === settings.latestVersion">You chose to skip this version.</template>
-              </p>
-            </div>
-            <div class="actions">
-              <button v-if="settings.skippedVersion !== settings.latestVersion" class="button" @click="updates.skip()">
-                Skip
-              </button>
-              <button class="button primary" title="Opens the release page in your browser" @click="updates.openRelease()">
-                Get update
-              </button>
-            </div>
-          </div>
-          <div v-else class="row">
-            <div class="text">
-              <span class="label">Hydra {{ updates.currentVersion }}</span>
-              <p v-if="updates.checking.value">Checking for updates…</p>
-              <p v-else-if="updates.failed.value">Couldn't check for updates.</p>
-              <p v-else-if="settings.lastUpdateCheck !== null">You have the latest version.</p>
-              <p v-else>Not checked yet.</p>
-            </div>
-            <div class="actions">
-              <button class="button" :disabled="updates.checking.value" @click="updates.check()">Check now</button>
-            </div>
-          </div>
-          <label class="row toggle-row">
-            <div class="text">
-              <span class="label">Check automatically</span>
-              <p>Once a day, with one request to GitHub. Hydra never updates itself.</p>
-            </div>
+        <div class="volume">
+          <div class="range">
             <input
-              type="checkbox"
-              class="switch"
-              :checked="settings.checkUpdates"
-              @change="emit('change', { checkUpdates: ($event.target as HTMLInputElement).checked })"
+              id="default-volume"
+              type="range"
+              min="0"
+              :max="MAX_VOLUME"
+              step="1"
+              :value="settings.defaultVolume"
+              :style="{ '--fill': `${(settings.defaultVolume / MAX_VOLUME) * 100}%` }"
+              @input="emit('change', { defaultVolume: Number(($event.target as HTMLInputElement).value) })"
             />
-          </label>
-        </div>
-
-        <h3>Troubleshooting</h3>
-        <div class="card">
-          <label class="row toggle-row">
-            <div class="text">
-              <span class="label">Show debug info</span>
-              <p>Hover a tile to see how it's played: GPU or software rendering, and which decoder.</p>
-            </div>
-            <input
-              type="checkbox"
-              class="switch"
-              :checked="settings.debugInfo"
-              @change="emit('change', { debugInfo: ($event.target as HTMLInputElement).checked })"
-            />
-          </label>
+            <span class="unity" :style="{ left: `calc(7px + (100% - 14px) * ${100 / MAX_VOLUME})` }"></span>
+          </div>
+          <span class="value">{{ settings.defaultVolume }}%</span>
         </div>
       </div>
-    </section>
-  </div>
+    </div>
+
+    <h3>Updates</h3>
+    <div class="card">
+      <div v-if="updates.available.value" class="row highlight">
+        <div class="text">
+          <span class="label">Hydra {{ settings.latestVersion }} is available</span>
+          <p>
+            You have {{ updates.currentVersion }}.
+            <template v-if="settings.skippedVersion === settings.latestVersion">You chose to skip this version.</template>
+          </p>
+        </div>
+        <div class="actions">
+          <button v-if="settings.skippedVersion !== settings.latestVersion" class="button" @click="updates.skip()">
+            Skip
+          </button>
+          <button class="button primary" title="Opens the release page in your browser" @click="updates.openRelease()">
+            Get update
+          </button>
+        </div>
+      </div>
+      <div v-else class="row">
+        <div class="text">
+          <span class="label">Hydra {{ updates.currentVersion }}</span>
+          <p v-if="updates.checking.value">Checking for updates…</p>
+          <p v-else-if="updates.failed.value">Couldn't check for updates.</p>
+          <p v-else-if="settings.lastUpdateCheck !== null">You have the latest version.</p>
+          <p v-else>Not checked yet.</p>
+        </div>
+        <div class="actions">
+          <button class="button" :disabled="updates.checking.value" @click="updates.check()">Check now</button>
+        </div>
+      </div>
+      <label class="row toggle-row">
+        <div class="text">
+          <span class="label">Check automatically</span>
+          <p>Once a day, with one request to GitHub. Hydra never updates itself.</p>
+        </div>
+        <input
+          type="checkbox"
+          class="switch"
+          :checked="settings.checkUpdates"
+          @change="emit('change', { checkUpdates: ($event.target as HTMLInputElement).checked })"
+        />
+      </label>
+    </div>
+
+    <h3>Troubleshooting</h3>
+    <div class="card">
+      <label class="row toggle-row">
+        <div class="text">
+          <span class="label">Show debug info</span>
+          <p>Hover a tile to see how it's played: GPU or software rendering, and which decoder.</p>
+        </div>
+        <input
+          type="checkbox"
+          class="switch"
+          :checked="settings.debugInfo"
+          @change="emit('change', { debugInfo: ($event.target as HTMLInputElement).checked })"
+        />
+      </label>
+    </div>
+
+    <h3>Help</h3>
+    <div class="card">
+      <div class="row">
+        <div class="text">
+          <span class="label">Keyboard shortcuts</span>
+          <p>Press <kbd>?</kbd> anywhere to see them.</p>
+        </div>
+        <div class="actions">
+          <button class="button" @click="emit('showShortcuts')">Show</button>
+        </div>
+      </div>
+    </div>
+  </Modal>
 </template>
 
 <style scoped>
-.backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.6);
-}
-
-.dialog {
-  width: min(480px, calc(100% - 32px));
-  max-height: calc(100% - 32px);
-  display: flex;
-  flex-direction: column;
-  background: #1c1c1c;
-  border: 1px solid #333;
-  border-radius: 10px;
-  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6);
-  color: #e8e8e8;
-  font-size: 14px;
-}
-
-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 14px 14px 10px 20px;
-}
-
-h2 {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-}
-
-.body {
-  overflow-y: auto;
-  padding: 0 20px 20px;
-}
-
-h3 {
-  margin: 14px 0 6px 2px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: #8a8a8a;
-}
-
-h3:first-child {
-  margin-top: 4px;
-}
-
 .card {
   background: #242424;
   border: 1px solid #2e2e2e;
@@ -213,6 +162,20 @@ h3:first-child {
   display: block;
   font-weight: 500;
   color: #f2f2f2;
+}
+
+kbd {
+  display: inline-block;
+  min-width: 1.4em;
+  padding: 0 4px;
+  border: 1px solid #555;
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: #2e2e2e;
+  color: #eee;
+  font-size: 11px;
+  line-height: 1.5;
+  text-align: center;
 }
 
 .text p {
@@ -258,31 +221,6 @@ h3:first-child {
 
 .button.primary:hover {
   background: #7d70ff;
-}
-
-.icon {
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: 5px;
-  background: transparent;
-  color: #ccc;
-  cursor: pointer;
-}
-
-.icon:hover {
-  background: rgba(255, 255, 255, 0.08);
-}
-
-.icon svg {
-  width: 10px;
-  height: 10px;
-  stroke: currentColor;
-  stroke-width: 1.2;
 }
 
 /* On/off switch: a restyled checkbox. */

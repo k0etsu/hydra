@@ -94,13 +94,15 @@ Your keyboard's play/pause/next keys never control Hydra.
 ### Keyboard shortcuts
 
 Shortcuts act on the selected tile, and do nothing while you're typing in the box at the top.
+Press `?` in Hydra to see them all, mouse actions included.
 
 | Key | Action |
 |---|---|
 | `M` | Mute or unmute the selected tile (it stays selected) |
 | `C` | Turn the selected tile's audio compressor on or off |
 | `F` | Fullscreen the selected tile (fills the monitor); `F` again to go back |
-| `Esc` | Leave fullscreen; otherwise close the favorites panel; otherwise deselect and mute everything |
+| `?` | Show or hide the shortcuts panel (also under **Help** in Settings) |
+| `Esc` | Close a dialog; otherwise leave fullscreen; otherwise close the favorites panel; otherwise deselect and mute everything |
 
 ### Favorites
 

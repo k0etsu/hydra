@@ -7,6 +7,7 @@ import FavoritesPanel from "./components/FavoritesPanel.vue";
 import { useTiles } from "./useTiles";
 import { useSettings, type Settings } from "./useSettings";
 import SettingsModal from "./components/SettingsModal.vue";
+import ShortcutsModal from "./components/ShortcutsModal.vue";
 import { useUpdates } from "./useUpdates";
 import { favoriteFor, favoriteKey, useFavorites } from "./useFavorites";
 import type { Favorite } from "./types";
@@ -40,6 +41,12 @@ const {
 const favs = useFavorites();
 const favoritesOpen = ref(false);
 const settingsOpen = ref(false);
+const shortcutsOpen = ref(false);
+
+function showShortcuts() {
+  settingsOpen.value = false;
+  shortcutsOpen.value = true;
+}
 
 function changeSettings(changes: Partial<Settings>) {
   updateSettings(changes);
@@ -106,12 +113,21 @@ watch(
 );
 
 /** M: mute/unmute the selected tile. C: toggle its compressor. F:
- * fullscreen it. Esc: leave
- * fullscreen, else close the favorites panel, else deselect and mute all.
- * Ignored while typing in a text field (Esc there just leaves the field). */
+ * fullscreen it. ?: the shortcuts panel. Esc: leave fullscreen, else close
+ * the favorites panel, else deselect and mute all. Ignored while typing in a
+ * text field (Esc there just leaves the field). Keep ShortcutsModal.vue in
+ * sync. */
 function onKeydown(e: KeyboardEvent) {
   if (e.ctrlKey || e.altKey || e.metaKey) return;
-  // Settings open: Esc closes it, and the tile shortcuts wait.
+  // A dialog open: Esc (or ? for the shortcuts panel) closes it, and the
+  // tile shortcuts wait.
+  if (shortcutsOpen.value) {
+    if (e.key === "Escape" || e.key === "?") {
+      shortcutsOpen.value = false;
+      e.preventDefault();
+    }
+    return;
+  }
   if (settingsOpen.value) {
     if (e.key === "Escape") {
       settingsOpen.value = false;
@@ -135,6 +151,9 @@ function onKeydown(e: KeyboardEvent) {
     case "f":
       if (fullscreenId.value) setFullscreen(null);
       else if (selected) setFullscreen(selected);
+      break;
+    case "?":
+      shortcutsOpen.value = true;
       break;
     case "escape":
       if (fullscreenId.value) setFullscreen(null);
@@ -226,7 +245,17 @@ watch(
       />
     </div>
     <Transition name="fade">
-      <SettingsModal v-if="settingsOpen" :settings="settings" :updates="updates" @change="changeSettings" @close="settingsOpen = false" />
+      <SettingsModal
+        v-if="settingsOpen"
+        :settings="settings"
+        :updates="updates"
+        @change="changeSettings"
+        @close="settingsOpen = false"
+        @show-shortcuts="showShortcuts"
+      />
+    </Transition>
+    <Transition name="fade">
+      <ShortcutsModal v-if="shortcutsOpen" @close="shortcutsOpen = false" />
     </Transition>
   </main>
 </template>
