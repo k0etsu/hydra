@@ -66,6 +66,14 @@ impl Player {
         }
     }
 
+    /// Buffer sizes for the next file. A YouTube link's player finds out by
+    /// itself if it's live after all.
+    fn set_buffers(&self, live: bool) {
+        for (name, value) in crate::mpv::buffer_options(live) {
+            self.set_property_string(name, value);
+        }
+    }
+
     /// Where the next file starts, in seconds. Set before every load, as mpv
     /// keeps it.
     fn set_start(&self, seconds: f64) {
@@ -505,6 +513,7 @@ pub fn add_stream(state: &AppState, bridge: &Bridge, args: Value) -> Result<Valu
     let guard = state.tiles.lock().unwrap();
     // Removed while streamlink was resolving — nothing left to load into.
     if let Some(tile) = guard.get(&a.tile_id) {
+        tile.player.set_buffers(resolved.live == Some(true));
         tile.player.set_start(0.0);
         tile.player.set_paused(a.paused);
         tile.player.load_url(&resolved.url)?;
@@ -564,6 +573,7 @@ pub fn reload_stream(state: &AppState, bridge: &Bridge, args: Value) -> Result<V
     let tile = guard
         .get(&a.tile_id)
         .ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
+    tile.player.set_buffers(resolved.live == Some(true));
     tile.player.set_start(a.start);
     tile.player.set_paused(a.paused);
     tile.player.load_url(&resolved.url)?;

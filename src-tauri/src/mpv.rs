@@ -169,6 +169,14 @@ pub(crate) fn hwdec_option(default: &str) -> String {
     std::env::var("HYDRA_HWDEC").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| default.to_string())
 }
 
+/// How much a player keeps in memory: ahead of what's playing, and behind it
+/// for skipping back. A live stream only ever has a few seconds ahead, and
+/// can't be skipped. 64 MiB is about 90 s of 1080p60, 32 MiB half that.
+pub(crate) fn buffer_options(live: bool) -> [(&'static str, &'static str); 2] {
+    let (ahead, behind) = if live { ("32MiB", "0") } else { ("64MiB", "32MiB") };
+    [("demuxer-max-bytes", ahead), ("demuxer-max-back-bytes", behind)]
+}
+
 /// MPV_FORMAT_STRING property data: a pointer to a C string.
 pub(crate) unsafe fn property_string(data: *mut c_void) -> Option<String> {
     let s = unsafe { *(data as *const *const c_char) };
@@ -404,8 +412,9 @@ impl MpvInstance {
 
             // Hardware decoders that copy frames back to system memory,
             // which the sw render API needs (see the hwdec comment below):
-            // NVIDIA's first, then the ones every modern GPU has.
-            let hwdec = hwdec_option("nvdec-copy,d3d11va-copy,dxva2-copy");
+            // the one every modern GPU has first. nvdec-copy takes a little
+            // less CPU, but four times the video memory (see gpu_video.rs).
+            let hwdec = hwdec_option("d3d11va-copy,nvdec-copy,dxva2-copy");
             let opts: &[(&str, &str)] = &[
                 ("keep-open", "yes"),
                 // Hold the last frame without pausing: that pause would carry over
@@ -450,18 +459,10 @@ impl MpvInstance {
                 // letting a momentary stall (common with several tiles
                 // competing for CPU) snowball into growing desync/backlog.
                 ("framedrop", "vo"),
-                // Ported from the user's own mpv.conf (tuned for smooth
-                // Twitch playback): a much bigger cache than mpv's tiny
-                // network-stream defaults, and — the important part —
-                // cache-pause=no so a momentary underrun (more likely here
-                // with several tiles competing for CPU/network) doesn't
-                // freeze playback outright; it just plays through with
-                // whatever's buffered and lets framedrop catch up instead.
-                // Sized per-tile (not the user's 500M) since this is
-                // multiplied across N concurrent instances.
+                // Sizes: buffer_options. cache-pause=no: when the buffer runs
+                // dry for a moment, keep playing whatever comes and let
+                // framedrop catch up, instead of freezing.
                 ("cache", "yes"),
-                ("demuxer-max-bytes", "128MiB"),
-                ("demuxer-max-back-bytes", "64MiB"),
                 ("cache-pause", "no"),
                 // Some CDN edges stall mid-stream (data trickles in, cache
                 // fills, but decode position barely advances) with no error
@@ -546,6 +547,11 @@ impl MpvInstance {
                                 serde_json::to_value(MpvEventMsg::FileLoaded).unwrap(),
                             );
                             if let Some(meta) = ytdl_metadata(api.get_property_string, api.free, mpv) {
+                                if matches!(meta, MpvEventMsg::Metadata { live: Some(true), .. }) {
+                                    for (k, v) in buffer_options(true) {
+                                        unsafe { (api.set_property_string)(mpv, cstr(k).as_ptr(), cstr(v).as_ptr()) };
+                                    }
+                                }
                                 bridge_for_thread.send_event(events_channel, serde_json::to_value(meta).unwrap());
                             }
                         }

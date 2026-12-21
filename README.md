@@ -181,8 +181,8 @@ day, so restarting Hydra usually fixes this. If it doesn't, make sure Hydra's fo
 tick **Show debug info**. Hovering a tile then shows how it's being played:
 
 - **GPU · nvdec** or **GPU · d3d11va-copy**: everything runs on your graphics card. This is
-  what you want. NVIDIA cards use `nvdec`; AMD and Intel cards use `d3d11va-copy` (confirmed on
-  AMD).
+  what you want. NVIDIA cards use `nvdec` while video memory allows; everything else uses
+  `d3d11va-copy`.
 - **software decode**: your graphics card couldn't decode this stream, so the CPU does it.
 - **software render**: Hydra couldn't use the graphics card to draw video, so it draws on the
   CPU, which gets slow with many or large tiles. Updating your graphics driver may help.
@@ -285,7 +285,8 @@ without publishing anything.
 |---|---|
 | `HYDRA_FORCE_SW=1` | Skip the GPU renderer and use the software renderer for every tile. |
 | `HYDRA_TOOLS=<folder>` | Look for streamlink, yt-dlp and Deno in this folder instead of `tools/`. |
-| `HYDRA_HWDEC=<value>` | Use this [mpv `hwdec`](https://mpv.io/manual/stable/#options-hwdec) setting instead of the default (`nvdec,d3d11va-copy` for the GPU renderer, `nvdec-copy,d3d11va-copy,dxva2-copy` for the software renderer), e.g. `d3d11va-copy` or `no`. |
+| `HYDRA_HWDEC=<value>` | Use this [mpv `hwdec`](https://mpv.io/manual/stable/#options-hwdec) setting instead of the default (see [Decoding](#decoding)), e.g. `d3d11va-copy` or `no`. |
+| `HYDRA_VRAM_MB=<megabytes>` | Pretend this much video memory is available when choosing a decoder. |
 | `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333` | Exposes the UI to Chrome DevTools at `localhost:9333`. |
 | `HYDRA_VERSION_OVERRIDE=0.1.0` | At build time (`npm start`, `npm run package`): pretend to be that version, to try the update notice. Development builds only check for updates when you click **Check now**. |
 
@@ -311,8 +312,7 @@ itself if the GPU one can't start.
   that's shared with Direct3D 11 via `WGL_NV_DX_interop2` (supported by NVIDIA, AMD and Intel
   drivers), copied into a composition swap chain, and shown as a DirectComposition visual
   positioned under the tile's place in the page. Frames never touch the CPU or the IPC
-  bridge, so the cost doesn't grow with tile size. Decoding uses `nvdec`, or `d3d11va-copy` on
-  other GPUs; mpv's direct `d3d11va`/`dxva2` modes don't work with this OpenGL context.
+  bridge, so the cost doesn't grow with tile size.
 - **Software** (`mpv.rs`, `Tile.vue`): mpv renders raw pixels on the CPU, which are sent
   base64-encoded over IPC and painted onto a `<canvas>`. Slower, and choppier as tiles get
   bigger, but it works without the GPU interop.
@@ -321,6 +321,20 @@ The video visual sits *below* the page. WebView2's background is transparent and
 paint nothing opaque over their video area, so the video shows through while the page's
 status text and hover controls draw on top of it. Wherever neither draws, the window's own
 dark background shows.
+
+### Decoding
+
+With the GPU renderer, each tile picks a decoder when it's added:
+
+| | Works on | Video memory per tile | Frames go |
+|---|---|---|---|
+| `nvdec` | NVIDIA | about 580 MB | straight to the renderer |
+| `d3d11va-copy` | any GPU | about 200 MB | through regular memory, which takes more CPU |
+
+NVIDIA cards use `nvdec` for as many tiles as comfortably fit (all of a 9-tile grid with 8 GB,
+three tiles with 4 GB) and `d3d11va-copy` for the rest. mpv loads NVIDIA's CUDA runtime again for
+every `nvdec` tile, hence the size. mpv's direct `d3d11va` and `dxva2` modes don't work with
+this OpenGL context. The software renderer uses `d3d11va-copy`.
 
 ### Turning a channel into a stream
 

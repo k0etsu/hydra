@@ -48,7 +48,8 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
-    IDXGIDevice, IDXGIFactory2, IDXGISwapChain1, DXGI_PRESENT, DXGI_SCALING_STRETCH,
+    IDXGIAdapter, IDXGIAdapter3, IDXGIDevice, IDXGIFactory2, IDXGISwapChain1,
+    DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_PRESENT, DXGI_QUERY_VIDEO_MEMORY_INFO, DXGI_SCALING_STRETCH,
     DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_DISCARD,
     DXGI_USAGE_RENDER_TARGET_OUTPUT,
 };
@@ -67,9 +68,61 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::bridge::Bridge;
 use crate::host;
 use crate::mpv::{
-    hwdec_option, property_string, ytdl_metadata, MpvEventMsg, MpvFree, MpvGetPropertyString, MpvObserveProperty,
+    buffer_options, hwdec_option, property_string, ytdl_metadata, MpvEventMsg, MpvFree, MpvGetPropertyString, MpvObserveProperty,
     LoadErrors, MpvRequestLogMessages, PositionThrottle, MPV_EVENT_LOG_MESSAGE,
 };
+
+// ─── Choosing a decoder ─────────────────────────────────────────────────────
+// nvdec hands frames straight to OpenGL, so it costs next to no CPU. But mpv
+// loads CUDA for it once per player, some 330 MB of video memory each time: a
+// tile takes about 580 MB, against 200 MB with d3d11va-copy. That one runs on
+// any GPU, but copies every frame through regular memory (with nine 1080p60
+// tiles, 6 CPU cores instead of 1). So nvdec gets used while it fits.
+// mpv's direct d3d11va and dxva2 modes don't work with this OpenGL context.
+
+const NVDEC_TILE_MB: u64 = 600;
+/// Left alone for the other tiles, the page and other programs.
+const SPARE_MB: u64 = 1500;
+
+/// Tiles using nvdec right now.
+static NVDEC_TILES: AtomicUsize = AtomicUsize::new(0);
+
+/// A tile's claim to nvdec, given back when dropped.
+struct NvdecSlot;
+
+impl NvdecSlot {
+    fn take(adapter: &IDXGIAdapter) -> Option<Self> {
+        const NVIDIA: u32 = 0x10DE;
+        if unsafe { adapter.GetDesc() }.ok()?.VendorId != NVIDIA {
+            return None;
+        }
+        // What Windows would currently let this program use in total.
+        let budget = match std::env::var("HYDRA_VRAM_MB").ok().and_then(|v| v.parse().ok()) {
+            Some(mb) => mb,
+            None => {
+                let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+                let adapter = adapter.cast::<IDXGIAdapter3>().ok()?;
+                unsafe { adapter.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut info) }.ok()?;
+                info.Budget / (1024 * 1024)
+            }
+        };
+        NVDEC_TILES
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| nvdec_fits(budget, n as u64).then_some(n + 1))
+            .ok()
+            .map(|_| NvdecSlot)
+    }
+}
+
+impl Drop for NvdecSlot {
+    fn drop(&mut self) {
+        NVDEC_TILES.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Whether one more tile can use nvdec next to `tiles` that already do.
+fn nvdec_fits(budget_mb: u64, tiles: u64) -> bool {
+    (tiles + 1) * NVDEC_TILE_MB + SPARE_MB <= budget_mb
+}
 
 // ─── mpv OpenGL render API (client/render.h) — stable ABI, mirrors the
 // MPV_RENDER_PARAM_SW_* constants already hand-declared in mpv.rs ───────────
@@ -80,7 +133,6 @@ const MPV_RENDER_PARAM_OPENGL_INIT_PARAMS: c_int = 2;
 const MPV_RENDER_PARAM_OPENGL_FBO: c_int = 3;
 const MPV_RENDER_UPDATE_FRAME: u64 = 1;
 
-const DEFAULT_HWDEC: &str = "nvdec,d3d11va-copy";
 
 const MPV_EVENT_NONE: c_int = 0;
 const MPV_EVENT_END_FILE: c_int = 7;
@@ -730,13 +782,12 @@ impl Worker {
             return Err("mpv_create failed".into());
         }
 
-        // Hardware decoders, tried in order: nvdec (NVIDIA, straight to
-        // OpenGL), then d3d11va-copy, which decodes on any modern GPU (AMD,
-        // Intel) and copies frames back. The direct d3d11va and dxva2 modes
-        // don't work with this OpenGL context (tested: CPU decoding even on
-        // NVIDIA), so plain "auto" left other GPUs decoding on the CPU.
-        // HYDRA_HWDEC overrides this to try a specific decoder.
-        let hwdec = hwdec_option(DEFAULT_HWDEC);
+        // HYDRA_HWDEC overrides the choice, to try a specific decoder.
+        let nvdec = NvdecSlot::take(&dxgi_adapter);
+        let hwdec = hwdec_option(if nvdec.is_some() { "nvdec,d3d11va-copy" } else { "d3d11va-copy" });
+        // Which ways of handing decoded frames to OpenGL mpv sets up. For
+        // nvdec that means loading CUDA, whether or not it ends up used.
+        let interop = if hwdec.split(',').any(|d| d == "nvdec") { "cuda" } else { "no" };
         let opts: &[(&str, &str)] = &[
             ("keep-open", "yes"),
             // Hold the last frame without pausing: that pause would carry over
@@ -763,6 +814,7 @@ impl Worker {
             ("input-media-keys", "no"),
             ("media-controls", "no"),
             ("hwdec", hwdec.as_str()),
+            ("gpu-hwdec-interop", interop),
             ("vo", "libmpv"),
             // Only matters when hwdec can't handle a stream and mpv falls
             // back to CPU decode — same N-concurrent-decodes reasoning as
@@ -770,8 +822,6 @@ impl Worker {
             ("vd-lavc-threads", "2"),
             ("framedrop", "vo"),
             ("cache", "yes"),
-            ("demuxer-max-bytes", "128MiB"),
-            ("demuxer-max-back-bytes", "64MiB"),
             ("cache-pause", "no"),
             // Some CDN edges stall mid-stream with no error; mpv has no
             // default timeout for that. Give up after 10s of no progress so
@@ -843,6 +893,11 @@ impl Worker {
                         load_errors.clear();
                         self.bridge.send_event(self.events_channel, serde_json::to_value(MpvEventMsg::FileLoaded).unwrap());
                         if let Some(meta) = ytdl_metadata(api.get_property_string, api.free, mpv) {
+                            if matches!(meta, MpvEventMsg::Metadata { live: Some(true), .. }) {
+                                for (k, v) in buffer_options(true) {
+                                    unsafe { (api.set_property_string)(mpv, cstr(k).as_ptr(), cstr(v).as_ptr()) };
+                                }
+                            }
                             self.bridge.send_event(self.events_channel, serde_json::to_value(meta).unwrap());
                         }
                     }
@@ -983,5 +1038,19 @@ impl Worker {
         });
         crate::log!("[gpu_video] worker {key} stopped");
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::nvdec_fits;
+
+    #[test]
+    fn nvdec_is_used_while_it_fits() {
+        let tiles = |budget| (0..100).take_while(|&n| nvdec_fits(budget, n)).count();
+        assert_eq!(tiles(23_000), 35); // 24 GB card
+        assert_eq!(tiles(7_200), 9); // 8 GB
+        assert_eq!(tiles(3_300), 3); // 4 GB
+        assert_eq!(tiles(1_600), 0); // 2 GB
     }
 }
