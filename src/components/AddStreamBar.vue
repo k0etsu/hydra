@@ -155,12 +155,12 @@ function submit() {
 }
 
 /* Centered in the window, shrinking before it would reach the buttons on
-   either side (the window buttons are the wider group, 3 x 46px). */
+   either side (the gear and window buttons are the wider group, 4 x 46px). */
 .entry {
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
-  width: min(560px, calc(100% - 2 * 150px));
+  width: min(560px, calc(100% - 2 * 196px));
   min-width: 160px;
   display: flex;
 }
