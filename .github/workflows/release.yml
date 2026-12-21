@@ -1,0 +1,58 @@
+# Builds the packaged Windows release (npm run package) with the pinned
+# libmpv (libmpv.json) and, for a v* tag, publishes it as a GitHub release.
+# Run it by hand (Actions > Release > Run workflow) to get the zip as a
+# workflow artifact without publishing anything.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - run: npm ci
+
+      # Also mirrors the pinned archive into this repo's releases the first
+      # time, so it outlives zhongfly's ~1 month retention.
+      - name: Fetch pinned libmpv
+        run: node scripts/fetch-libmpv.mjs --mirror
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - run: npm run package
+
+      - name: Zip
+        id: zip
+        shell: pwsh
+        run: |
+          $name = "hydra-${{ github.ref_type == 'tag' && github.ref_name || github.sha }}-windows-x64.zip"
+          Compress-Archive -Path release/hydra -DestinationPath $name
+          "name=$name" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.zip.outputs.name }}
+          path: ${{ steps.zip.outputs.name }}
+
+      - name: Publish release
+        if: github.ref_type == 'tag'
+        run: gh release create "${{ github.ref_name }}" "${{ steps.zip.outputs.name }}" --title "Hydra ${{ github.ref_name }}" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -40,13 +40,15 @@ Windows only. A personal project.
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp) on `PATH`, for YouTube. YouTube links go to
   mpv as-is and its built-in ytdl hook resolves them (streamlink's YouTube support is
   unreliable, and current YouTube live streams only offer separate video and audio tracks).
-- `libmpv-2.dll`, which isn't in git (~120 MB). Put it at `src-tauri/resources/libmpv-2.dll`,
-  taken from a [Windows libmpv build](https://sourceforge.net/projects/mpv-player-windows/files/libmpv/).
+- `libmpv-2.dll`, which isn't in git (~120 MB). `npm run fetch-libmpv` downloads the pinned
+  build (see [libmpv.json](libmpv.json)), checks its SHA-256 and puts it at
+  `src-tauri/resources/libmpv-2.dll`.
 
 ## Running
 
 ```sh
 npm install
+npm run fetch-libmpv
 npm start
 ```
 
@@ -97,6 +99,17 @@ release/hydra/
 ```
 
 Copy the whole folder anywhere and run `hydra.exe`; streamlink and yt-dlp still have to be on `PATH`.
+
+Pushing a `v*` tag (e.g. `v0.2.0`) runs the [Release workflow](.github/workflows/release.yml), which
+does the same on GitHub Actions and publishes `hydra-<tag>-windows-x64.zip` as a GitHub release.
+
+### Updating libmpv
+
+The build comes from [zhongfly/mpv-winbuild](https://github.com/zhongfly/mpv-winbuild) (the plain
+`mpv-dev-x86_64` archive, which runs on any 64-bit CPU). zhongfly only keeps about a month of
+builds, so the release workflow mirrors the pinned archive as a release of this repo the first
+time it runs. To move to a newer build, update every field in `libmpv.json` from the new
+zhongfly release (its `sha256.txt` has the checksum), run `npm run fetch-libmpv`, and test.
 Release builds serve `ui/` to the page as `https://hydra.example/` through WebView2's
 virtual host mapping, so no dev server is needed.
 

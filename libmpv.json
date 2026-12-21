@@ -1,0 +1,11 @@
+{
+  "comment": "The libmpv build Hydra ships. Change all fields together; see scripts/fetch-libmpv.mjs.",
+  "source": "zhongfly/mpv-winbuild",
+  "release": "2026-12-20-ec87451370",
+  "asset": "mpv-dev-x86_64-20261220-git-ec87451370.7z",
+  "sha256": "c23ca5e3469922acfdf59c1e8d9c14f8c68cdf54db594299ab833be0d5055d8c",
+  "mpvCommit": "ec87451370bfe19ad36976bc27658cce1648828d",
+  "buildRun": "https://github.com/zhongfly/mpv-winbuild/actions/runs/50622360782",
+  "mirrorRepo": "k0etsu/hydra",
+  "mirrorTag": "libmpv-2026-12-20-ec87451370"
+}

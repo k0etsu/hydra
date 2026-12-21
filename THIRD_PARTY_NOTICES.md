@@ -8,18 +8,21 @@ software below. Each keeps its own license.
 
 ### libmpv (`resources/libmpv-2.dll`)
 
-- mpv `v0.41.0-724-g71ebd0840` — <https://github.com/mpv-player/mpv>
-- A prebuilt Windows libmpv made with the
-  [mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake) build
-  scripts (GitHub Actions). It is not part of this repository; see the README
-  for where to get it.
+- The `mpv-dev-x86_64` build from
+  [zhongfly/mpv-winbuild](https://github.com/zhongfly/mpv-winbuild), pinned in
+  [libmpv.json](libmpv.json) (release, file and SHA-256), built from mpv commit
+  [`ec87451370`](https://github.com/mpv-player/mpv/commit/ec87451370bfe19ad36976bc27658cce1648828d)
+  with the [mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake)
+  scripts. The exact archive is mirrored as this repository's
+  `libmpv-2026-12-20-ec87451370` release.
 
 mpv itself is LGPL-2.1-or-later, but this build also contains GPL-only
 libraries (among them x264, x265, Xvid and Rubber Band) alongside FFmpeg,
 OpenSSL 3 (Apache-2.0), dav1d, libaom, SVT-AV1 and LuaJIT, so the DLL as a
 whole is distributed under the **GPL v3**. Its source is the mpv commit above
-plus the mpv-winbuild-cmake sources of the matching build; anyone receiving a
-Hydra release can get both from those links.
+plus the sources the zhongfly build fetched (its build log, linked from the
+mirror release, lists them); anyone receiving a Hydra release can get both from
+those links.
 
 ### Compiled into `hydra.exe` (Rust crates)
 
