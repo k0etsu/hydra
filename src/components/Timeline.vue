@@ -101,7 +101,9 @@ function leave() {
 
 .fill {
   height: 100%;
-  background: #6a5cff;
+  /* The icon's teal, brightened: not the accent purple, which would blend
+     into the outline of a selected tile. */
+  background: #2ad4b2;
 }
 
 .time,
