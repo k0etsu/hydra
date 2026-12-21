@@ -1,5 +1,6 @@
 import { reactive } from "vue";
-import { invoke, serializedSave } from "./bridge";
+import { invoke } from "./bridge";
+import { serializedSave } from "./saved";
 import type { Favorite, TileState } from "./types";
 
 export interface LiveState {

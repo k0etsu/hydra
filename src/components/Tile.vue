@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref } from "vue";
 import { debugText, formatTime, isVod, tileLabel, type TileState } from "../types";
+import GpuVideo from "./GpuVideo.vue";
+import SwVideo from "./SwVideo.vue";
 import TileControls from "./TileControls.vue";
 import PlaybackOverlay from "./PlaybackOverlay.vue";
 import Timeline from "./Timeline.vue";
 import { useIdle } from "../useIdle";
-import type { FramePayload } from "../useTiles";
 
 // favorite: null while the tile's channel isn't known yet (a YouTube video
 // link, until mpv reports its channel) — see favoriteFor in useFavorites.ts.
@@ -19,79 +19,10 @@ const emit = defineEmits<{
   seekTo: [id: string, seconds: number];
   toggleFavorite: [id: string];
   volume: [id: string, level: number];
-  resize: [id: string, width: number, height: number];
-  frameConsumed: [id: string];
-  registerFrameHandler: [id: string, cb: (frame: FramePayload) => void];
 }>();
 
 // Resting the pointer hides it and the hover bar (see useIdle.ts).
 const { idle, wake, leave } = useIdle(() => props.tile.status === "playing");
-
-const canvasRef = ref<HTMLCanvasElement | null>(null);
-let ctx: CanvasRenderingContext2D | null = null;
-let resizeObserver: ResizeObserver | null = null;
-
-// Reverted JPEG decoding (createImageBitmap) — the encoder-side CPU cost
-// (pure-Rust, no system libjpeg-turbo available) made playback worse, not
-// better, on top of an already CPU-constrained decode pipeline. Back to raw
-// RGBA; see the matching revert note in mpv.rs's encode_frame.
-//
-// Base64 decode is new with the Option B IPC bridge (bridge.ts/host.rs):
-// WebView2's PostWebMessageAsJson can only carry JSON, not a raw binary
-// buffer like Tauri's old Channel<Response> did — known CPU cost regression,
-// see the matching note in mpv.rs's encode_frame.
-//
-// The naive atob()+charCodeAt loop below is a classic JS perf trap: atob()
-// itself is native, but the subsequent per-byte JS loop is not, and its cost
-// scales with pixel count — exactly why playback got choppier as tiles got
-// bigger (fewer tiles / larger window). WebView2's Chromium is new enough to
-// have the native Uint8Array.fromBase64 (decodes in native code, no JS loop
-// at all); fall back to the manual loop only if it's ever unavailable.
-const hasNativeBase64 = typeof (Uint8Array as unknown as { fromBase64?: unknown }).fromBase64 === "function";
-
-function decodeBase64ToBytes(data: string): Uint8ClampedArray<ArrayBuffer> {
-  if (hasNativeBase64) {
-    const bytes = (Uint8Array as unknown as { fromBase64: (s: string) => Uint8Array }).fromBase64(data);
-    const pixels = new Uint8ClampedArray(bytes.length);
-    pixels.set(bytes); // bulk memcpy, not an element-wise JS loop
-    return pixels;
-  }
-  const binary = atob(data);
-  const bytes = new Uint8ClampedArray(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return bytes;
-}
-
-function paintFrame(frame: FramePayload) {
-  const { width, height, data } = frame;
-  const pixels = decodeBase64ToBytes(data);
-
-  const canvas = canvasRef.value;
-  if (!canvas || !ctx) return;
-  if (canvas.width !== width) canvas.width = width;
-  if (canvas.height !== height) canvas.height = height;
-  ctx.putImageData(new ImageData(pixels, width, height), 0, 0);
-  emit("frameConsumed", props.tile.id);
-}
-
-onMounted(() => {
-  ctx = canvasRef.value?.getContext("2d") ?? null;
-  emit("registerFrameHandler", props.tile.id, paintFrame);
-
-  const container = canvasRef.value?.parentElement;
-  if (container) {
-    resizeObserver = new ResizeObserver((entries) => {
-      const { width, height } = entries[0].contentRect;
-      emit("resize", props.tile.id, Math.round(width), Math.round(height));
-    });
-    resizeObserver.observe(container);
-  }
-});
-
-onBeforeUnmount(() => {
-  resizeObserver?.disconnect();
-});
-
 
 // Scrolling over the tile: 2% per notch, up is louder.
 function onWheel(e: WheelEvent) {
@@ -111,7 +42,8 @@ function onWheel(e: WheelEvent) {
     @pointerdown="wake"
     @pointerleave="leave"
   >
-    <canvas ref="canvasRef" class="tile-canvas"></canvas>
+    <GpuVideo v-if="tile.renderer === 'gpu'" :id="tile.id" />
+    <SwVideo v-else-if="tile.renderer === 'sw'" :id="tile.id" />
 
     <div v-if="tile.status !== 'playing'" class="tile-overlay" :class="tile.status">
       <span v-if="tile.status === 'loading'">Loading {{ tileLabel(tile) }}…</span>
@@ -163,7 +95,6 @@ function onWheel(e: WheelEvent) {
 <style scoped>
 .tile {
   position: relative;
-  background: #000;
   border: 2px solid transparent;
   border-radius: 4px;
   overflow: hidden;
@@ -173,14 +104,6 @@ function onWheel(e: WheelEvent) {
 
 .tile.focused {
   border-color: #6a5cff;
-}
-
-.tile-canvas {
-  width: 100%;
-  height: 100%;
-  display: block;
-  object-fit: contain;
-  background: #111;
 }
 
 .tile-overlay {
@@ -257,7 +180,7 @@ function onWheel(e: WheelEvent) {
   opacity: 0;
 }
 
-/* Debug info (sidebar checkbox): renderer and decoder, on hover. */
+/* Debug info (Settings), on hover. */
 .debug-info {
   position: absolute;
   top: 6px;

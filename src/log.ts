@@ -15,3 +15,12 @@ export function logUncaught() {
   window.addEventListener("error", (e) => logError("uncaught:", e.message, `${e.filename}:${e.lineno}`));
   window.addEventListener("unhandledrejection", (e) => logError("unhandled:", e.reason));
 }
+
+/** invoke(), for commands whose failure is only worth a line in the log. */
+export async function tell(cmd: string, args?: Record<string, unknown>): Promise<void> {
+  try {
+    await invoke(cmd, args);
+  } catch (e) {
+    logError(`${cmd} failed`, e);
+  }
+}

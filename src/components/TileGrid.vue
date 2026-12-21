@@ -1,19 +1,15 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import Tile from "./Tile.vue";
-import GpuTile from "./GpuTile.vue";
 import type { TileState } from "../types";
-import type { FramePayload } from "../useTiles";
 
-// One ordered list for both renderers, so drag-reorder works across them.
-// A tile shows as GpuTile until add_stream reports it fell back to SW.
 const props = defineProps<{
   tiles: TileState[];
   isFavorite: (tile: TileState) => boolean | null;
   selectedId: string | null;
   // When set, only this tile shows, filling the grid (F in App.vue).
   fullscreenId: string | null;
-  // Show each tile's renderer and decoder (sidebar checkbox).
+  // Show how each tile is played (Settings).
   debug: boolean;
 }>();
 const emit = defineEmits<{
@@ -25,13 +21,7 @@ const emit = defineEmits<{
   seekTo: [id: string, seconds: number];
   toggleFavorite: [id: string];
   volume: [id: string, level: number];
-  resize: [id: string, width: number, height: number];
-  frameConsumed: [id: string];
-  registerFrameHandler: [id: string, cb: (frame: FramePayload) => void];
   dragReorder: [fromId: string, toId: string];
-  gpuRegister: [id: string, el: HTMLElement];
-  gpuUnregister: [id: string];
-  gpuResize: [id: string];
 }>();
 
 // Drag-to-reorder with plain pointer events. HTML5 drag-and-drop doesn't
@@ -112,58 +102,29 @@ const rows = computed(() => Math.max(1, Math.ceil(visibleCount.value / cols.valu
       gridTemplateRows: `repeat(${rows}, 1fr)`,
     }"
   >
-    <template v-for="tile in tiles" :key="tile.id">
-      <Tile
-        v-if="tile.renderer === 'sw'"
-        :tile="tile"
-        :favorite="isFavorite(tile)"
-        :data-tile-id="tile.id"
-        :class="{
-          'drag-source': dragId === tile.id,
-          'drop-target': dropTargetId === tile.id,
-          'fs-main': fullscreenId === tile.id,
-          'fs-hidden': fullscreenId !== null && fullscreenId !== tile.id,
-        }"
-        :selected="selectedId === tile.id"
-        :debug="debug"
-        @remove="(id) => emit('remove', id)"
-        @reload="(id) => emit('reload', id)"
-        @focus="(id) => emit('focus', id)"
-        @toggle-mute="(id) => emit('toggleMute', id)"
-        @play="(id) => emit('play', id)"
-        @seek-to="(id, seconds) => emit('seekTo', id, seconds)"
-        @toggle-favorite="(id) => emit('toggleFavorite', id)"
-        @volume="(id, level) => emit('volume', id, level)"
-        @resize="(id, w, h) => emit('resize', id, w, h)"
-        @frame-consumed="(id) => emit('frameConsumed', id)"
-        @register-frame-handler="(id, cb) => emit('registerFrameHandler', id, cb)"
-      />
-      <GpuTile
-        v-else
-        :tile="tile"
-        :favorite="isFavorite(tile)"
-        :data-tile-id="tile.id"
-        :class="{
-          'drag-source': dragId === tile.id,
-          'drop-target': dropTargetId === tile.id,
-          'fs-main': fullscreenId === tile.id,
-          'fs-hidden': fullscreenId !== null && fullscreenId !== tile.id,
-        }"
-        :selected="selectedId === tile.id"
-        :debug="debug"
-        @remove="(id) => emit('remove', id)"
-        @reload="(id) => emit('reload', id)"
-        @focus="(id) => emit('focus', id)"
-        @toggle-mute="(id) => emit('toggleMute', id)"
-        @play="(id) => emit('play', id)"
-        @seek-to="(id, seconds) => emit('seekTo', id, seconds)"
-        @toggle-favorite="(id) => emit('toggleFavorite', id)"
-        @volume="(id, level) => emit('volume', id, level)"
-        @register="(id, el) => emit('gpuRegister', id, el)"
-        @unregister="(id) => emit('gpuUnregister', id)"
-        @resize="(id) => emit('gpuResize', id)"
-      />
-    </template>
+    <Tile
+      v-for="tile in tiles"
+      :key="tile.id"
+      :tile="tile"
+      :favorite="isFavorite(tile)"
+      :data-tile-id="tile.id"
+      :class="{
+        'drag-source': dragId === tile.id,
+        'drop-target': dropTargetId === tile.id,
+        'fs-main': fullscreenId === tile.id,
+        'fs-hidden': fullscreenId !== null && fullscreenId !== tile.id,
+      }"
+      :selected="selectedId === tile.id"
+      :debug="debug"
+      @remove="(id) => emit('remove', id)"
+      @reload="(id) => emit('reload', id)"
+      @focus="(id) => emit('focus', id)"
+      @toggle-mute="(id) => emit('toggleMute', id)"
+      @play="(id) => emit('play', id)"
+      @seek-to="(id, seconds) => emit('seekTo', id, seconds)"
+      @toggle-favorite="(id) => emit('toggleFavorite', id)"
+      @volume="(id, level) => emit('volume', id, level)"
+    />
   </div>
 </template>
 
@@ -197,8 +158,6 @@ const rows = computed(() => Math.max(1, Math.ceil(visibleCount.value / cols.valu
   user-select: none;
 }
 
-/* Outlines are drawn by the page, which sits above GPU video, so they show
-   on both tile types. */
 .drag-source {
   outline: 2px solid #6a5cff;
   outline-offset: -2px;
@@ -210,7 +169,7 @@ const rows = computed(() => Math.max(1, Math.ceil(visibleCount.value / cols.valu
 }
 
 /* White wash over the whole drop-target tile, above its video, status
-   overlay and control bar (both tile roots are position: relative). */
+   overlay and control bar. */
 .drop-target::after {
   content: "";
   position: absolute;

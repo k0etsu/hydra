@@ -1,6 +1,5 @@
-import { logError } from "./log";
+import { tell } from "./log";
 import { onBeforeUnmount, ref, watch } from "vue";
-import { invoke } from "./bridge";
 
 const IDLE_AFTER_MS = 3000;
 
@@ -10,12 +9,12 @@ let pointerHidden = false;
 function hidePointer(hidden: boolean) {
   if (hidden === pointerHidden) return;
   pointerHidden = hidden;
-  invoke("set_cursor_hidden", { hidden }).catch((e) => logError("set_cursor_hidden failed", e));
+  void tell("set_cursor_hidden", { hidden });
 }
 
 /** Like a video player: once the pointer has rested on a tile for a few
  * seconds, the tile goes idle, which hides the pointer (via the host) and
- * the hover bar (CSS in Tile.vue / GpuTile.vue). Moving, scrolling or
+ * the hover bar (CSS in Tile.vue). Moving, scrolling or
  * leaving the tile wakes it. Resting on the hover bar itself never goes idle, so the
  * controls don't vanish from under the pointer. Only while active() (the
  * tile is playing): offline or loading tiles keep their pointer and text. */

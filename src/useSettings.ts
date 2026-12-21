@@ -1,6 +1,7 @@
 import { logError } from "./log";
 import { reactive } from "vue";
-import { invoke, serializedSave } from "./bridge";
+import { invoke } from "./bridge";
+import { serializedSave } from "./saved";
 
 /** App-wide settings (the gear in the title bar), kept in
  * %APPDATA%\hydra\settings.json — see Settings in commands.rs. */

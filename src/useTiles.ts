@@ -1,27 +1,12 @@
-import { log, logError } from "./log";
+import { reactive, ref } from "vue";
+import { invoke, Channel } from "./bridge";
 import { parseFailure } from "./failure";
-import { reactive, ref, shallowReactive } from "vue";
-import { invoke, Channel, onWindowChange, serializedSave } from "./bridge";
 import { isVideoLink, volumeKey } from "./links";
+import { log, logError, tell } from "./log";
 import { pickHeight } from "./quality";
+import { savedCompressed, savedQualities, savedVolumes, serializedSave } from "./saved";
 import { tileLabel, type PlayerEvent, type Platform, type TileState } from "./types";
-
-// Frame payload shape over the bridge (see mpv.rs's encode_frame): unlike
-// Tauri's old Channel<Response>, which could ship this as a raw binary
-// buffer through wry's ipc:// protocol, WebView2's PostWebMessageAsJson only
-// carries JSON — the pixel bytes are base64-encoded. Known regression, see
-// the matching comment in mpv.rs.
-export interface FramePayload {
-  width: number;
-  height: number;
-  data: string;
-}
-
-interface TileChannels {
-  frames: Channel<FramePayload>;
-  events: Channel<PlayerEvent>;
-  onFrame: (frame: FramePayload) => void;
-}
+import { showFrame, type Frame } from "./video";
 
 const RECONNECT_BASE_DELAY_MS = 3000;
 const RECONNECT_MAX_DELAY_MS = 30000;
@@ -31,46 +16,48 @@ const OFFLINE_RECHECK_MS = 60000;
 const STALL_MS = 20000;
 // What a new mpv player starts at.
 const PLAYER_START_VOLUME = 100;
-// Matches volume-max in the players' mpv options.
+// Matches volume-max in player.rs.
 const MAX_VOLUME = 150;
 
-/** defaultVolume, maxHeight: for channels without their own (Settings).
+/** One timer per tile: setting it again replaces it. */
+function tileTimers() {
+  const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  function clear(id: string) {
+    clearTimeout(timers.get(id));
+    timers.delete(id);
+  }
+  function set(id: string, ms: number, run: () => void) {
+    clear(id);
+    timers.set(
+      id,
+      setTimeout(() => {
+        timers.delete(id);
+        run();
+      }, ms)
+    );
+  }
+  return { set, clear };
+}
+
+/** The open tiles and everything they can do.
+ * defaultVolume, maxHeight: for channels without their own (Settings).
  * settingsLoaded: resolves once that's known; tiles wait for it. */
 export function useTiles(options: { defaultVolume: () => number; maxHeight: () => number; settingsLoaded: Promise<unknown> }) {
   const tiles = reactive<TileState[]>([]);
-  // Non-reactive: holds live Channel objects + per-tile frame callback, keyed by tile id.
-  const channels = shallowReactive(new Map<string, TileChannels>());
-  // Watchdog: mpv can silently never fire FileLoaded or FileEnded (a stalled
-  // network read with no error), so a tile stuck "loading" too long is
-  // treated as failed and retried, same as an explicit FileEnded-while-loading.
-  const loadingTimeouts = new Map<string, ReturnType<typeof setTimeout>>();
-  // Consecutive-failure count per tile, for exponential reconnect backoff —
-  // a persistently-stalling stream (bad CDN edge, offline channel) would
-  // otherwise retry every few seconds forever, repeatedly adding a fresh
-  // streamlink+mpv load on top of whatever else is already playing.
-  const retryCounts = new Map<string, number>();
-  // At most one pending automatic retry per tile. Without this, a manual
-  // reload during a backoff wait left the old timer running too, and each
-  // failing attempt scheduled another — the retries multiplied.
-  const retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  // The outlined tile: the one last clicked. Separate from audio, so muting
+  // it (M) keeps it selected and it can be unmuted again.
+  const selectedId = ref<string | null>(null);
 
-  function clearRetryTimer(id: string) {
-    const t = retryTimers.get(id);
-    if (t) {
-      clearTimeout(t);
-      retryTimers.delete(id);
-    }
-  }
+  // mpv can get stuck loading without an error, so that counts as a failure
+  // after a while.
+  const loadingTimers = tileTimers();
+  // The next automatic retry.
+  const retryTimers = tileTimers();
+  // Failures in a row, for waiting longer each time.
+  const retryCounts = new Map<string, number>();
 
   function scheduleRetry(id: string, delay: number) {
-    clearRetryTimer(id);
-    retryTimers.set(
-      id,
-      setTimeout(() => {
-        retryTimers.delete(id);
-        void reload(id, false);
-      }, delay)
-    );
+    retryTimers.set(id, delay, () => void reload(id, false));
   }
 
   /** The channel isn't live: say so, and quietly check again periodically
@@ -78,45 +65,19 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
   function markOffline(id: string) {
     const tile = findTile(id);
     if (!tile) return;
-    clearLoadingTimeout(id);
+    loadingTimers.clear(id);
     retryCounts.delete(id);
     if (tile.status !== "offline") log(`${tile.channel}: offline`);
     tile.status = "offline";
     tile.errorMessage = `${tileLabel(tile)} is offline`;
     scheduleRetry(id, OFFLINE_RECHECK_MS);
   }
-  // GPU tiles: DOM elements whose rect each tile's composition visual is
-  // placed over (registered by GpuTile.vue). At most one set_gpu_bounds
-  // call per tile is in flight, so a window being resized doesn't queue up
-  // outdated rects. Requests arriving meanwhile mark the tile dirty instead,
-  // and the latest rect is sent once the in-flight call returns.
-  const gpuElements = new Map<string, HTMLElement>();
-  // Last size sent per GPU tile, reused when the tile is hidden (see
-  // syncBounds) so hiding and showing it doesn't resize its video.
-  const lastGpuSize = new Map<string, { width: number; height: number }>();
-  // The outlined tile: the one last clicked. Separate from audio, so muting
-  // it (M) keeps it selected and it can be unmuted again.
-  const selectedId = ref<string | null>(null);
-  const boundsInFlight = new Set<string>();
-  const boundsDirty = new Set<string>();
-
-  // Window resizes and DPI changes (pushed by host.rs) can move GPU tiles
-  // without resizing them, which GpuTile.vue's ResizeObserver won't see.
-  onWindowChange(() => syncAllBounds());
-
-  function clearLoadingTimeout(id: string) {
-    const t = loadingTimeouts.get(id);
-    if (t) {
-      clearTimeout(t);
-      loadingTimeouts.delete(id);
-    }
-  }
 
   /** Schedules an automatic reconnect with exponential backoff (3s, 6s, 12s... capped at 30s). */
   function scheduleReconnect(id: string, reason = "") {
     const tile = findTile(id);
     if (!tile) return;
-    clearLoadingTimeout(id);
+    loadingTimers.clear(id);
     tile.status = "reconnecting";
     tile.errorMessage = reason || undefined;
     const attempt = (retryCounts.get(id) ?? 0) + 1;
@@ -134,8 +95,8 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
     if (kind === "offline") {
       markOffline(id);
     } else if (kind === "fatal") {
-      clearLoadingTimeout(id);
-      clearRetryTimer(id);
+      loadingTimers.clear(id);
+      retryTimers.clear(id);
       log(`${tile.channel}: gave up: ${message}`);
       tile.status = "error";
       tile.errorMessage = message;
@@ -163,55 +124,12 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
     return tiles.find((t) => t.id === id);
   }
 
-  // Loaded once, before the first tile starts (see restore/addStream).
-  let volumes: Promise<Map<string, number>> | null = null;
-  function loadVolumes(): Promise<Map<string, number>> {
-    volumes ??= invoke<Record<string, number>>("load_volumes")
-      .then((v) => new Map(Object.entries(v ?? {})))
-      .catch((e) => {
-        logError("load_volumes failed", e);
-        return new Map<string, number>();
-      });
-    return volumes;
-  }
-  const persistVolumes = serializedSave(async () =>
-    invoke("save_volumes", { volumes: Object.fromEntries(await loadVolumes()) })
-  );
-  // Channels with the compressor on, same keys as volumes.
-  let compressed: Promise<Set<string>> | null = null;
-  function loadCompressed(): Promise<Set<string>> {
-    compressed ??= invoke<string[]>("load_compressed")
-      .then((c) => new Set(c ?? []))
-      .catch((e) => {
-        logError("load_compressed failed", e);
-        return new Set<string>();
-      });
-    return compressed;
-  }
-  const persistCompressed = serializedSave(async () =>
-    invoke("save_compressed", { channels: [...(await loadCompressed())] })
-  );
-
-  let qualities: Promise<Map<string, number>> | null = null;
-  function loadQualities(): Promise<Map<string, number>> {
-    qualities ??= invoke<Record<string, number>>("load_qualities")
-      .then((q) => new Map(Object.entries(q ?? {})))
-      .catch((e) => {
-        logError("load_qualities failed", e);
-        return new Map<string, number>();
-      });
-    return qualities;
-  }
-  const persistQualities = serializedSave(async () =>
-    invoke("save_qualities", { qualities: Object.fromEntries(await loadQualities()) })
-  );
-
   async function newTile(id: string, platform: Platform, channel: string): Promise<TileState> {
     await options.settingsLoaded;
     const key = volumeKey(platform, channel);
-    const volume = (await loadVolumes()).get(key) ?? options.defaultVolume();
-    const quality = (await loadQualities()).get(key) ?? null;
-    const compressor = (await loadCompressed()).has(key);
+    const volume = (await savedVolumes.get()).get(key) ?? options.defaultVolume();
+    const quality = (await savedQualities.get()).get(key) ?? null;
+    const compressor = (await savedCompressed.get()).has(key);
     return { id, platform, channel, muted: true, volume, quality, compressor, status: "loading" };
   }
 
@@ -230,11 +148,11 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
     const before = tile.quality ?? options.maxHeight();
     tile.quality = quality;
     requality(tile, before, quality ?? options.maxHeight());
-    const saved = await loadQualities();
+    const saved = await savedQualities.get();
     const key = volumeKey(tile.platform, tile.channel);
     if (quality === null) saved.delete(key);
     else saved.set(key, quality);
-    void persistQualities();
+    void savedQualities.save();
   }
 
   /** The default quality changed: tiles that follow it change right away. */
@@ -255,10 +173,10 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
       if (t) t.compressor = !on;
       return;
     }
-    const saved = await loadCompressed();
+    const saved = await savedCompressed.get();
     if (on) saved.add(volumeKey(tile.platform, tile.channel));
     else saved.delete(volumeKey(tile.platform, tile.channel));
-    void persistCompressed();
+    void savedCompressed.save();
   }
 
   async function setVolume(id: string, level: number) {
@@ -269,23 +187,19 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
     tile.volume = volume;
     // Always kept, even when it equals the default: a volume you picked
     // shouldn't move when the default changes.
-    (await loadVolumes()).set(volumeKey(tile.platform, tile.channel), volume);
-    void persistVolumes();
-    try {
-      await invoke("set_volume", { tileId: id, level: volume / 100 });
-    } catch (e) {
-      logError("set_volume failed", e);
-    }
+    (await savedVolumes.get()).set(volumeKey(tile.platform, tile.channel), volume);
+    void savedVolumes.save();
+    await tell("set_volume", { tileId: id, level: volume / 100 });
   }
 
   /** The default volume changed: tiles whose channel has no volume of its
    * own follow it right away. */
   async function applyDefaultVolume(level: number) {
-    const saved = await loadVolumes();
+    const saved = await savedVolumes.get();
     for (const tile of tiles) {
       if (saved.has(volumeKey(tile.platform, tile.channel)) || tile.volume === level) continue;
       tile.volume = level;
-      invoke("set_volume", { tileId: tile.id, level: level / 100 }).catch((e) => logError("set_volume failed", e));
+      void tell("set_volume", { tileId: tile.id, level: level / 100 });
     }
   }
 
@@ -295,12 +209,6 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
     })
   );
 
-  /** Registers the canvas paint callback for a tile; called by Tile.vue on mount. */
-  function setFrameHandler(id: string, cb: (frame: FramePayload) => void) {
-    const ch = channels.get(id);
-    if (ch) ch.onFrame = cb;
-  }
-
   async function startPlayback(tileId: string) {
     // Always mutate through the reactive proxy the tiles array hands back —
     // holding on to the plain object passed into push() bypasses Vue's
@@ -309,12 +217,9 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
     if (!tile) return;
     const { platform, channel } = tile;
 
-    const frames = new Channel<FramePayload>();
+    const frames = new Channel<Frame>();
     const events = new Channel<PlayerEvent>();
-    const entry: TileChannels = { frames, events, onFrame: () => {} };
-    channels.set(tileId, entry);
-
-    frames.onmessage = (frame) => entry.onFrame(frame);
+    frames.onmessage = (frame) => showFrame(tileId, frame);
     events.onmessage = (msg) => handleEvent(tileId, msg);
 
     tile.status = "loading";
@@ -339,28 +244,20 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
       fail(tileId, e);
     } finally {
       // Removed before the host knew the tile: remove its player now.
-      if (!findTile(tileId)) void invoke("remove_stream", { tileId }).catch((e) => logError("remove_stream failed", e));
+      if (!findTile(tileId)) void tell("remove_stream", { tileId });
     }
   }
 
   function startLoadingTimeout(id: string) {
-    clearLoadingTimeout(id);
-    loadingTimeouts.set(
-      id,
-      setTimeout(() => {
-        if (findTile(id)?.status === "loading") scheduleReconnect(id);
-      }, LOADING_TIMEOUT_MS)
-    );
+    loadingTimers.set(id, LOADING_TIMEOUT_MS, () => {
+      if (findTile(id)?.status === "loading") scheduleReconnect(id);
+    });
   }
 
   /** A new player starts at 100% with no compressor; apply the tile's saved settings. */
   async function applyAudio(tile: TileState) {
-    try {
-      if (tile.volume !== PLAYER_START_VOLUME) await invoke("set_volume", { tileId: tile.id, level: tile.volume / 100 });
-      if (tile.compressor) await invoke("set_compressor", { tileId: tile.id, on: true });
-    } catch (e) {
-      logError("applying saved audio settings failed", tile.id, e);
-    }
+    if (tile.volume !== PLAYER_START_VOLUME) await tell("set_volume", { tileId: tile.id, level: tile.volume / 100 });
+    if (tile.compressor) await tell("set_compressor", { tileId: tile.id, on: true });
   }
 
   function handleEvent(id: string, msg: PlayerEvent) {
@@ -369,9 +266,8 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
     if (msg.event === "Renderer") {
       tile.renderer = msg.data.renderer;
       void applyAudio(tile);
-      void syncBounds(id);
     } else if (msg.event === "FileLoaded") {
-      clearLoadingTimeout(id);
+      loadingTimers.clear(id);
       retryCounts.delete(id);
       tile.status = "playing";
       tile.errorMessage = undefined;
@@ -384,7 +280,7 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
       // A YouTube video link that turns out to be a live stream: it was
       // loaded paused like a video, so start it.
       if (msg.data.live && isVideoLink(tile)) {
-        invoke("set_paused", { tileId: id, paused: false }).catch((e) => logError("set_paused failed", e));
+        void tell("set_paused", { tileId: id, paused: false });
       }
     } else if (msg.event === "DurationChange") {
       // mpv loses the duration for a moment mid-skip; a video keeps its own.
@@ -405,7 +301,7 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
       // The stream finished; mpv is holding its last frame.
       if (tile.status !== "playing") return;
       if (isVideoLink(tile)) {
-        clearRetryTimer(id);
+        retryTimers.clear(id);
         tile.status = "ended";
         tile.errorMessage = `${tileLabel(tile)}: ended`;
         return;
@@ -429,12 +325,6 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
   async function addStream(platform: Platform, channel: string) {
     const id = crypto.randomUUID();
     tiles.push(await newTile(id, platform, channel));
-    // Deliberately not awaited: restore() goes tiles.push() -> startPlayback()
-    // with no gap, and only that path has been reliably rendering video on a
-    // cold WebView2 profile — addStream() used to await this IPC round trip
-    // (save_layout) before startPlayback(), the one structural difference
-    // between the two for a single, isolated tile. Matching restore()'s
-    // immediate timing here to test/fix that.
     void persist();
     await startPlayback(id);
   }
@@ -443,21 +333,13 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
     const idx = tiles.findIndex((t) => t.id === id);
     if (idx === -1) return;
     tiles.splice(idx, 1);
-    channels.delete(id);
-    gpuElements.delete(id);
-    lastGpuSize.delete(id);
-    boundsDirty.delete(id);
     if (selectedId.value === id) selectedId.value = null;
-    clearLoadingTimeout(id);
-    clearRetryTimer(id);
+    loadingTimers.clear(id);
+    retryTimers.clear(id);
     retryCounts.delete(id);
     lastMoved.delete(id);
     await persist();
-    try {
-      await invoke("remove_stream", { tileId: id });
-    } catch (e) {
-      logError("remove_stream failed", e);
-    }
+    await tell("remove_stream", { tileId: id });
   }
 
   /** manual: from the reload button (or a fresh start), as opposed to an
@@ -466,7 +348,7 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
   async function reload(id: string, manual = true) {
     const tile = findTile(id);
     if (!tile) return;
-    clearRetryTimer(id);
+    retryTimers.clear(id);
     // The reload button plays; an automatic retry leaves a paused video paused.
     const paused = !manual && isVideoLink(tile) && tile.paused === true;
     // It also picks a video up where it broke off.
@@ -510,11 +392,7 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
   async function focus(id: string) {
     selectedId.value = id;
     for (const t of tiles) t.muted = t.id !== id;
-    try {
-      await invoke("set_focus", { tileId: id });
-    } catch (e) {
-      logError("set_focus failed", e);
-    }
+    await tell("set_focus", { tileId: id });
   }
 
   /** Esc: nothing selected, nothing audible. */
@@ -541,11 +419,7 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
   async function togglePause(id: string) {
     const tile = findTile(id);
     if (!tile || tile.status !== "playing" || tile.live !== false) return;
-    try {
-      await invoke("toggle_pause", { tileId: id });
-    } catch (e) {
-      logError("toggle_pause failed", e);
-    }
+    await tell("toggle_pause", { tileId: id });
   }
 
   /** Arrow keys: skip a video forward or back. */
@@ -553,11 +427,7 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
     const tile = findTile(id);
     if (!tile || tile.status !== "playing" || tile.live !== false) return;
     flash(tile, `${seconds > 0 ? "+" : "−"}${Math.abs(seconds)} s`);
-    try {
-      await invoke("seek", { tileId: id, seconds });
-    } catch (e) {
-      logError("seek failed", e);
-    }
+    await tell("seek", { tileId: id, seconds });
   }
 
   /** The timeline: jump to a position in a video. */
@@ -565,105 +435,14 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
     const tile = findTile(id);
     if (!tile || tile.status !== "playing" || tile.live !== false) return;
     tile.position = seconds; // the line shouldn't jump back until mpv gets there
-    try {
-      await invoke("seek", { tileId: id, seconds, absolute: true });
-    } catch (e) {
-      logError("seek failed", e);
-    }
+    await tell("seek", { tileId: id, seconds, absolute: true });
   }
 
   async function toggleMute(id: string) {
     const tile = findTile(id);
     if (!tile) return;
     tile.muted = !tile.muted;
-    try {
-      await invoke("set_mute", { tileId: id, muted: tile.muted });
-    } catch (e) {
-      logError("set_mute failed", e);
-    }
-  }
-
-  async function resizeTile(id: string, width: number, height: number, attempt = 0) {
-    try {
-      await invoke("resize_tile", { tileId: id, width, height });
-    } catch {
-      // The most common cause here isn't a torn-down tile — it's the
-      // opposite: Tile.vue's ResizeObserver fires almost immediately on
-      // mount, often before add_stream (still resolving via the slow
-      // streamlink subprocess) has registered the tile on the Rust side.
-      // Silently dropping that meant the mpv instance kept its 1x1 default
-      // size forever, rendering a single flat-color pixel stretched over
-      // the whole tile until something else (e.g. a window resize)
-      // happened to fire the observer again. Retry briefly instead.
-      if (attempt < 15 && findTile(id)) {
-        setTimeout(() => resizeTile(id, width, height, attempt + 1), 300);
-      }
-    }
-  }
-
-  async function frameConsumed(id: string) {
-    try {
-      await invoke("frame_consumed", { tileId: id });
-    } catch (e) {
-      logError("frame_consumed failed", id, e);
-    }
-  }
-
-  function registerGpuElement(id: string, el: HTMLElement) {
-    gpuElements.set(id, el);
-    void syncBounds(id);
-  }
-
-  function unregisterGpuElement(id: string) {
-    gpuElements.delete(id);
-    boundsDirty.delete(id);
-  }
-
-  /** Converts a GPU tile's DOM rect to client-area physical pixels and
-   * moves/resizes its video visual to match. */
-  async function syncBounds(id: string) {
-    if (boundsInFlight.has(id)) {
-      boundsDirty.add(id);
-      return;
-    }
-    const el = gpuElements.get(id);
-    // Not yet known to be a GPU tile on the Rust side — startPlayback()
-    // syncs once add_stream says so.
-    if (!el || findTile(id)?.renderer !== "gpu") return;
-    const rect = el.getBoundingClientRect();
-    let x: number, y: number, width: number, height: number;
-    if (rect.width < 1 || rect.height < 1) {
-      // Hidden (e.g. another tile is fullscreen). The video is a native
-      // layer, not part of the DOM, so it wouldn't hide with the element —
-      // park it far off-screen at its last size instead.
-      const last = lastGpuSize.get(id);
-      if (!last) return;
-      ({ width, height } = last);
-      x = -100_000;
-      y = -100_000;
-    } else {
-      const scale = window.devicePixelRatio;
-      x = Math.round(rect.left * scale);
-      y = Math.round(rect.top * scale);
-      width = Math.round(rect.right * scale) - x;
-      height = Math.round(rect.bottom * scale) - y;
-      lastGpuSize.set(id, { width, height });
-    }
-
-    boundsInFlight.add(id);
-    try {
-      await invoke("set_gpu_bounds", { tileId: id, x, y, width, height });
-    } catch (e) {
-      logError("set_gpu_bounds failed", id, e);
-    } finally {
-      boundsInFlight.delete(id);
-    }
-    if (boundsDirty.delete(id)) void syncBounds(id);
-  }
-
-  /** Call whenever any tile might have moved, to reposition every GPU tile. */
-  function syncAllBounds() {
-    for (const id of gpuElements.keys()) void syncBounds(id);
+    await tell("set_mute", { tileId: id, muted: tile.muted });
   }
 
   async function restore() {
@@ -695,13 +474,6 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
     setQuality,
     applyDefaultQuality,
     toggleCompressor,
-    resizeTile,
-    frameConsumed,
-    setFrameHandler,
-    registerGpuElement,
-    unregisterGpuElement,
-    syncBounds,
-    syncAllBounds,
     restore,
   };
 }
