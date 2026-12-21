@@ -1,0 +1,4 @@
+# Link the C runtime into hydra.exe, so it doesn't need the Visual C++
+# Redistributable installed (VCRUNTIME140.dll).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
