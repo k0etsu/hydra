@@ -1,7 +1,8 @@
 // npm run bench: what Hydra costs with 1, 4 and 9 tiles of 1080p60 video, and
 // with 4 paused ones. For comparing before and after a change on the same PC;
 // close other heavy programs first. `npm run bench -- sw` measures the
-// software renderer. See app.mjs.
+// software renderer; a number (`-- 4`) measures only that many tiles. Hydra's
+// environment variables apply, like HYDRA_HWDEC. See app.mjs.
 import { execFile } from "node:child_process";
 import { cpus } from "node:os";
 import { join } from "node:path";
@@ -13,9 +14,12 @@ const video = testVideo({ name: "bench-1080p60-8M", size: "1920x1080", fps: 60, 
 const server = await serve([video]);
 const env = process.argv.includes("sw") ? { HYDRA_FORCE_SW: "1" } : {};
 
+const only = Number(process.argv.slice(2).find((a) => /^\d+$/.test(a)));
+const runs = only ? [[`${only} tiles`, only, true]] : [["1 tile", 1, true], ["4 tiles", 4, true], ["9 tiles", 9, true], ["4 paused", 4, false]];
+
 const rows = {};
 try {
-  for (const [name, count, play] of [["1 tile", 1, true], ["4 tiles", 4, true], ["9 tiles", 9, true], ["4 paused", 4, false]]) {
+  for (const [name, count, play] of runs) {
     const app = await launch({ env, tiles: Array.from({ length: count }, (_, i) => ({ id: `t${i}`, url: server.url(video, `?${i}`) })) });
     try {
       const window = app.sinceStart();

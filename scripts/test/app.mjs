@@ -229,6 +229,7 @@ export async function launch({ tiles, env = {}, settings = {} }) {
         await cleanUp();
       },
     };
+    await app.until(`!!window.__hostBridge && !!document.querySelector(".add-bar")`, "the page");
     return app;
   } catch (e) {
     child.kill();
