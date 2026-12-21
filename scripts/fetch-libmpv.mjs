@@ -81,6 +81,8 @@ try {
       "-R", pin.mirrorRepo,
       "--title", `libmpv ${pin.release}`,
       "--notes", notes,
+      // Not a Hydra release: keep it off the repo's "Latest" spot.
+      "--prerelease",
       "--latest=false",
     ]);
     console.log(`mirrored to ${pin.mirrorRepo} release ${pin.mirrorTag}`);
