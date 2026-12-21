@@ -77,7 +77,7 @@ const MAX_VOLUME = 150;
       <label class="row toggle-row">
         <div class="text">
           <span class="label">Check automatically</span>
-          <p>Once a day, with one request to GitHub. Hydra never updates itself.</p>
+          <p>When Hydra starts and once a day after, with one request to GitHub. Hydra never updates itself.</p>
         </div>
         <input
           type="checkbox"

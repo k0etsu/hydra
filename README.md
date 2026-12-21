@@ -117,11 +117,11 @@ The **gear** at the top right opens Settings:
 
 - **Default volume**: the volume for every channel you haven't set one for, including ones
   already open. Channels you've adjusted keep their own volume.
-- **Updates**: Hydra looks for a new release once a day (one request to GitHub, in the
-  background). When there is one, a dot appears on the gear, and Settings offers **Get update**
+- **Updates**: Hydra looks for a new release every time it starts, and once a day while it
+  stays open (one request to GitHub, in the background). When there is one, a dot appears on the gear, and Settings offers **Get update**
   (opens the release page in your browser) or **Skip** for that version. Hydra never downloads
   or installs anything by itself. **Check now** checks right away, and **Check automatically**
-  turns the daily check off.
+  turns the automatic checks off.
 - **Show debug info**: see [Troubleshooting](#troubleshooting).
 
 Press **Esc** or click outside the dialog to close it.

@@ -17,8 +17,8 @@ function isNewer(a: string, b: string): boolean {
   return false;
 }
 
-/** Looks for a newer Hydra release: once at startup and then at most once a
- * day, in the background, with one request to GitHub's public API (which
+/** Looks for a newer Hydra release: every time Hydra starts and once a day
+ * while it stays open, in the background, with one request to GitHub's public API (which
  * leaves out pre-releases). Never interrupts anything: a newer release only
  * puts a dot on the gear, and the Updates section in Settings says more. */
 export function useUpdates(
@@ -56,13 +56,18 @@ export function useUpdates(
   }
 
   // Development builds don't check by themselves (Check now still works).
-  function checkIfDue() {
-    if (!settings.checkUpdates || import.meta.env.DEV) return;
-    if (settings.lastUpdateCheck === null || Date.now() - settings.lastUpdateCheck > CHECK_EVERY_MS) void check();
-  }
-  void settingsLoaded.then(checkIfDue);
-  // Hydra can stay open for days.
-  setInterval(checkIfDue, 60 * 60 * 1000);
+  const autoCheck = () => settings.checkUpdates && !import.meta.env.DEV;
+  // Every launch: a release can come out at any time, and one request per
+  // start is nothing.
+  void settingsLoaded.then(() => {
+    if (autoCheck()) void check();
+  });
+  // And daily while Hydra stays open, which can be for days.
+  setInterval(() => {
+    if (autoCheck() && (settings.lastUpdateCheck === null || Date.now() - settings.lastUpdateCheck > CHECK_EVERY_MS)) {
+      void check();
+    }
+  }, 60 * 60 * 1000);
 
   function openRelease() {
     const url = settings.latestUrl ?? RELEASES_PAGE;
