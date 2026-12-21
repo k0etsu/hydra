@@ -12,9 +12,12 @@
     "start": "concurrently -k \"npm:dev\" \"npm:rust:dev\"",
     "fetch-libmpv": "node scripts/fetch-libmpv.mjs",
     "fetch-tools": "node scripts/fetch-tools.mjs",
-    "package": "npm run build && cargo build --release --manifest-path src-tauri/Cargo.toml && node scripts/package.mjs",
+    "package": "npm run build:release && node scripts/package.mjs",
     "test": "vitest run",
-    "check": "vue-tsc --noEmit && vitest run && cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings && cargo test --manifest-path src-tauri/Cargo.toml"
+    "check": "vue-tsc --noEmit && vitest run && cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings && cargo test --manifest-path src-tauri/Cargo.toml",
+    "smoke": "npm run build:release && node scripts/test/smoke.mjs",
+    "build:release": "npm run build && cargo build --release --manifest-path src-tauri/Cargo.toml",
+    "bench": "npm run build:release && node scripts/test/bench.mjs"
   },
   "dependencies": {
     "vue": "^3.5.13"

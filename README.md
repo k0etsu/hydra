@@ -226,6 +226,14 @@ npm start
 `npm start` runs the Vite dev server (port 1420, with hot reload) and a debug build of the
 app together. Debug builds load the UI from the dev server.
 
+### Tests
+
+| Command | What it does |
+|---|---|
+| `npm run check` | Type check, lint and unit tests. GitHub runs the same on every push. |
+| `npm run smoke` | Builds a release exe and drives it through its main features on both renderers: playback, skipping, reload, fullscreen, menus, closing. Works offline with generated videos, and leaves your own Hydra, its data and your mouse alone. |
+| `npm run bench` | CPU, GPU and memory use with 1, 4 and 9 tiles, to compare before and after a change (`npm run bench -- sw` for the software renderer). |
+
 ### Build a release
 
 ```sh
@@ -335,14 +343,13 @@ streamlink, yt-dlp and Deno are what run; copies installed on the PC are the fal
 | `src/useFavorites.ts` | Favorites and live checks |
 | `src/useSettings.ts`, `src/useUpdates.ts` | App-wide settings; the update check |
 | `src/components/` | Title bar (`AddStreamBar.vue`), tile grid, tiles (`Tile.vue` software, `GpuTile.vue` GPU), hover controls, favorites panel, settings dialog |
-| `scripts/` | Fetching pinned binaries, packaging |
+| `scripts/` | Fetching pinned binaries, packaging, smoke test and benchmark (`scripts/test/`) |
 
 ### Limitations
 
 - Windows only, 64-bit only.
 - Twitch and YouTube only.
 - No chat.
-- No automated tests.
 
 ## License
 
