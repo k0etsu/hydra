@@ -202,7 +202,7 @@ watch(
         @play="playVideo"
         @seek-to="tileActions.seekTo"
         @volume="tileActions.setVolume"
-        @drag-reorder="tileActions.reorder"
+        @drag-reorder="tileActions.swap"
       />
     </div>
     <ContextMenu

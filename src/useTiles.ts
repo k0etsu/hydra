@@ -414,12 +414,12 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
     }
   }
 
-  function reorder(fromId: string, toId: string) {
-    const fromIdx = tiles.findIndex((t) => t.id === fromId);
-    const toIdx = tiles.findIndex((t) => t.id === toId);
-    if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return;
-    const [moved] = tiles.splice(fromIdx, 1);
-    tiles.splice(toIdx, 0, moved);
+  /** Two tiles trade places (dragging one onto the other, Ctrl+Shift+arrows). */
+  function swap(aId: string, bId: string) {
+    const a = tiles.findIndex((t) => t.id === aId);
+    const b = tiles.findIndex((t) => t.id === bId);
+    if (a === -1 || b === -1 || a === b) return;
+    [tiles[a], tiles[b]] = [tiles[b], tiles[a]];
     void persist();
   }
 
@@ -495,7 +495,7 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
     addStream,
     removeStream,
     reload,
-    reorder,
+    swap,
     focus,
     selectedId,
     deselectAll,
