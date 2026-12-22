@@ -11,6 +11,10 @@ import { showFrame, type Frame } from "./video";
 const RECONNECT_BASE_DELAY_MS = 3000;
 const RECONNECT_MAX_DELAY_MS = 30000;
 const LOADING_TIMEOUT_MS = 15000;
+// YouTube's loading includes yt-dlp looking the video up, which can take
+// longer than that while YouTube makes it prove it isn't a bot. Giving up
+// would only start the lookup over.
+const YOUTUBE_LOADING_TIMEOUT_MS = 45000;
 const OFFLINE_RECHECK_MS = 60000;
 // A playing tile whose position hasn't moved for this long has died quietly.
 const STALL_MS = 20000;
@@ -284,7 +288,8 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
   }
 
   function startLoadingTimeout(id: string) {
-    loadingTimers.set(id, LOADING_TIMEOUT_MS, () => {
+    const youtube = findTile(id)?.platform === "youtube";
+    loadingTimers.set(id, youtube ? YOUTUBE_LOADING_TIMEOUT_MS : LOADING_TIMEOUT_MS, () => {
       const tile = findTile(id);
       // Twitch's ads before a stream: it starts once they're over.
       if (tile?.status === "loading" && inAdBreak(tile)) startLoadingTimeout(id);
