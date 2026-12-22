@@ -449,19 +449,26 @@ async function runAdding() {
         await channels([first, "gamma"]);
         await app.key("Escape");
       },
-      async "a link dropped on a tile plays there, elsewhere it's added"() {
-        await app.drop(V, { ...link("https://www.twitch.tv/epsilon"), over: () => app.until(`${q(V)}.classList.contains("drop-target")`, "the tile lit up") });
+      async "a link dropped in a tile's middle, or with Shift, plays there; elsewhere it's added"() {
+        const T = "[data-tile-id]:first-child";
+        const replacing = (tile) => `${q(tile)}.classList.contains("drop-target") && !!${q(".drop-middle.active")}`;
+        await app.drop(V, { ...link("https://www.twitch.tv/epsilon"), over: () => app.until(replacing(V), "the tile lit up") });
         await channels(["epsilon", "gamma"]);
-        await app.drop(".add-bar", { ...link("@zeta"), over: () => app.until(q(".drop-hint"), "the drop hint") });
+        const adding = `!!${q(".drop-hint")} && !${q(T)}.classList.contains("drop-target")`;
+        await app.drop(T, { ...link("@zeta"), fx: 0.1, fy: 0.1, over: () => app.until(adding, "the drop hint") });
         await channels(["epsilon", "gamma", "@zeta"]);
-        assert.equal(await app.evaluate(`!!${q(".drop-hint")}`), false);
+        await app.drop(T, { ...link("twitch.tv/eta"), fx: 0.1, fy: 0.1, shift: true, over: () => app.until(replacing(T), "the tile lit up") });
+        await channels(["eta", "gamma", "@zeta"]);
+        await app.drop(".add-bar", { ...link("@theta") });
+        await channels(["eta", "gamma", "@zeta", "@theta"]);
+        assert.equal(await app.evaluate(`!!${q(".drop-hint")} || !!${q(".drop-middle")}`), false);
       },
       async "a dropped file isn't opened in Hydra's place"() {
         assert.ok(!app.log().includes("dropping links in won't work"), "the window takes drops");
         await app.drop(".add-bar", { files: [join(streams, "gamma.json")] });
         await sleep(500);
         assert.equal(await app.evaluate("location.href"), "https://hydra.example/index.html");
-        await channels(["epsilon", "gamma", "@zeta"]);
+        await channels(["eta", "gamma", "@zeta", "@theta"]);
       },
     });
   } finally {

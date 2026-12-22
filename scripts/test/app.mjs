@@ -229,15 +229,16 @@ export async function launch({ tiles, env = {}, settings = {}, files = {} }) {
       /** Pastes text, as Ctrl+V on the window would, without the clipboard. */
       paste: (text) =>
         evaluate(`(() => { const d = new DataTransfer(); d.setData("text/plain", ${JSON.stringify(text)}); document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true })); })()`),
-      /** Drags something in from another app and drops it on an element:
-       * items [{mimeType, data}], or files (paths). over() runs mid-drag. */
-      async drop(selector, { items = [], files, over } = {}) {
+      /** Drags something in from another app and drops it on an element, at
+       * a fraction of its size (default: centre): items [{mimeType, data}],
+       * or files (paths). over() runs mid-drag. */
+      async drop(selector, { items = [], files, over, fx = 0.5, fy = 0.5, shift = false } = {}) {
         const p = await evaluate(
-          `(() => { const r = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect(); return r && [r.left + r.width / 2, r.top + r.height / 2]; })()`
+          `(() => { const r = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect(); return r && [r.left + r.width * ${fx}, r.top + r.height * ${fy}]; })()`
         );
         if (!p) throw new Error(`nothing to drop on: ${selector}`);
         const data = { items, files, dragOperationsMask: 1 | 2 };
-        const drag = (type) => send("Input.dispatchDragEvent", { type, x: p[0], y: p[1], data });
+        const drag = (type) => send("Input.dispatchDragEvent", { type, x: p[0], y: p[1], data, modifiers: shift ? 8 : 0 });
         await drag("dragEnter");
         await drag("dragOver");
         await over?.();

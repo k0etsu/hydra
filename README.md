@@ -65,8 +65,9 @@ There are two quicker ways:
 - **Paste.** Copy a Twitch or YouTube link (or an `@handle`) and press `Ctrl`+`V` anywhere in
   Hydra. A bare name goes into the box for you to confirm with **Enter**, since any copied
   word could look like one. Other text is ignored.
-- **Drag.** Drag a link, or the icon at the left of your browser's address bar, into Hydra.
-  Drop it on a tile to play it there instead, or anywhere else to add it.
+- **Drag.** Drag a link, or the icon at the left of your browser's address bar, into Hydra,
+  and drop it anywhere to add it. To play it in a tile instead, drop it in the middle of that
+  tile (a box shows where), or hold `Shift` as you drop it anywhere on the tile.
 
 Each stream becomes a tile, and the grid rearranges itself to fit. Drag a tile onto another
 to swap their places, or use `Ctrl`+`Shift`+arrows.
@@ -281,7 +282,7 @@ app together. Debug builds load the UI from the dev server.
 | Command | What it does |
 |---|---|
 | `npm run check` | Type check, lint and unit tests. GitHub runs the same on every push. |
-| `npm run smoke` | Builds a release exe and drives it through its main features on both renderers: playback, skipping, reload, fullscreen, menus, closing, catching up on live streams. Also puts it through streams that fail: offline, broken off, deleted, ad breaks; and checks that the window can be dragged and resized and comes back where it was, and that videos continue where you left them. Works offline with generated videos, and leaves your own Hydra, its data and your mouse alone. |
+| `npm run smoke` | Builds a release exe and drives it through its main features on both renderers: playback, skipping, reload, fullscreen, menus, closing, catching up on live streams. Also puts it through streams that fail: offline, broken off, deleted, ad breaks; and checks that the window can be dragged and resized and comes back where it was, that videos continue where you left them, and the ways to add streams (pasting, dropping, suggestions). Works offline with generated videos, and leaves your own Hydra, its data and your mouse alone. |
 | `npm run bench` | CPU, GPU and memory use with 1, 4 and 9 tiles, to compare before and after a change (`npm run bench -- sw` for the software renderer). |
 
 ### Build a release

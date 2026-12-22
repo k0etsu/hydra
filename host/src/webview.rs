@@ -19,7 +19,7 @@ use windows::Win32::System::Ole::{
     IDropTarget, IDropTarget_Impl, OleInitialize, RegisterDragDrop, ReleaseStgMedium, RevokeDragDrop, CF_UNICODETEXT,
     DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_NONE,
 };
-use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
+use windows::Win32::System::SystemServices::{MK_SHIFT, MODIFIERKEYS_FLAGS};
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClientRect, LoadCursorW, PostMessageW, SetCursor, HCURSOR, IDC_ARROW, WM_APP, WM_MOUSEWHEEL,
@@ -148,8 +148,8 @@ struct ListenArgs {
     channel: u32,
 }
 
-/// Where dropped text goes: {text, x, y}, the point in the page's pixels
-/// times the window's scale.
+/// Where dropped text goes: {text, x, y, shift}, the point in the page's
+/// pixels times the window's scale, and whether Shift was held.
 pub fn listen_for_drops(_state: &AppState, bridge: &Bridge, args: Value) -> std::result::Result<Value, String> {
     let a: ListenArgs = arg(args)?;
     *DROPS.lock().unwrap() = Some((bridge.clone(), a.channel));
@@ -235,11 +235,12 @@ impl IDropTarget_Impl for DropTarget_Impl {
         Ok(())
     }
 
-    fn Drop(&self, data: Ref<'_, IDataObject>, _keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> windows::core::Result<()> {
+    fn Drop(&self, data: Ref<'_, IDataObject>, keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> windows::core::Result<()> {
         self.tell_page(|c, _| unsafe { c.DragLeave() });
         let point = self.client(pt);
         if let (Some(text), Some((bridge, channel))) = (data.as_ref().and_then(dropped_text), DROPS.lock().unwrap().as_ref()) {
-            bridge.send_event(*channel, serde_json::json!({ "text": text, "x": point.x, "y": point.y }));
+            let shift = keys.0 & MK_SHIFT.0 != 0;
+            bridge.send_event(*channel, serde_json::json!({ "text": text, "x": point.x, "y": point.y, "shift": shift }));
         }
         unsafe { *effect = self.effect.get() };
         Ok(())

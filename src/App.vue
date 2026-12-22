@@ -16,6 +16,7 @@ import { useUpdates } from "./useUpdates";
 import { placeAllVideos } from "./video";
 import { favoriteFor, favoriteKey, useFavorites, useRecent } from "./useFavorites";
 import { parseInput, readStreams } from "./links";
+import { inside, middleOf, type Box } from "./grid";
 import type { Favorite, TileState } from "./types";
 
 const { settings, loaded: settingsLoaded, update: updateSettings } = useSettings();
@@ -190,17 +191,30 @@ function onPaste(e: ClipboardEvent) {
 onMounted(() => window.addEventListener("paste", onPaste));
 onUnmounted(() => window.removeEventListener("paste", onPaste));
 
-// A link dragged in from a browser: dropped on a tile, it plays there
-// instead; anywhere else, it's added. The page sees the drag go by, to show
-// where it would go, and the host hands over what's dropped (webview.rs).
-const linkDrag = ref<{ over: string | null } | null>(null);
+// A link dragged in from a browser is added, unless it's dropped in the
+// middle of a tile, or with Shift held anywhere on one: then it plays there
+// instead. The page sees the drag go by, to show where it would go, and the
+// host hands over what's dropped (webview.rs).
+interface DropTarget {
+  tile: string | null;
+  // The tile's middle, in the page's pixels.
+  middle: Box | null;
+  replace: boolean;
+}
+const linkDrag = ref<DropTarget | null>(null);
 // The drag left the window (or ended) unless it shows up again right away:
 // moving between elements leaves one before entering the next.
 let leftTimer: ReturnType<typeof setTimeout> | undefined;
 const LEFT_MS = 150;
 
 const anyDialog = () => settingsOpen.value || shortcutsOpen.value;
-const tileAt = (el: Element | null) => el?.closest("[data-tile-id]")?.getAttribute("data-tile-id") ?? null;
+
+function dropTarget(el: Element | null, x: number, y: number, shift: boolean): DropTarget {
+  const tile = el?.closest("[data-tile-id]");
+  if (!tile) return { tile: null, middle: null, replace: false };
+  const middle = middleOf(tile.getBoundingClientRect());
+  return { tile: tile.getAttribute("data-tile-id"), middle, replace: shift || inside(middle, x, y) };
+}
 
 function onDragOver(e: DragEvent) {
   // Never open what's dragged in in Hydra's place.
@@ -208,7 +222,7 @@ function onDragOver(e: DragEvent) {
   clearTimeout(leftTimer);
   const types = e.dataTransfer?.types ?? [];
   const text = types.includes("text/uri-list") || types.includes("text/plain");
-  linkDrag.value = text && !anyDialog() ? { over: tileAt(e.target as Element) } : null;
+  linkDrag.value = text && !anyDialog() ? dropTarget(e.target as Element, e.clientX, e.clientY, e.shiftKey) : null;
 }
 
 function onDragLeave() {
@@ -216,21 +230,23 @@ function onDragLeave() {
   leftTimer = setTimeout(() => (linkDrag.value = null), LEFT_MS);
 }
 
-function dropped(text: string, tile: string | null) {
+function dropped(text: string, { tile, replace }: DropTarget) {
   clearTimeout(leftTimer);
   linkDrag.value = null;
   const found = readStreams(text);
   if (!found || anyDialog()) return;
   // Dragged on purpose: a name counts too.
-  if (!tile || found.items.length > 1) return addFound({ ...found, sure: true });
+  if (!tile || !replace || found.items.length > 1) return addFound({ ...found, sure: true });
   void tileActions.replaceStream(tile, ...parseInput(found.items[0]), (newId) => {
     if (fullscreenId.value === tile) fullscreenId.value = newId;
   });
 }
 
-const drops = new Channel<{ text: string; x: number; y: number }>();
-drops.onmessage = ({ text, x, y }) =>
-  dropped(text, tileAt(document.elementFromPoint(x / devicePixelRatio, y / devicePixelRatio)));
+const drops = new Channel<{ text: string; x: number; y: number; shift: boolean }>();
+drops.onmessage = ({ text, x, y, shift }) => {
+  const [px, py] = [x / devicePixelRatio, y / devicePixelRatio];
+  dropped(text, dropTarget(document.elementFromPoint(px, py), px, py, shift));
+};
 onMounted(() => void tell("listen_for_drops", { channel: drops }));
 
 // The page's own drop only comes from DevTools (the smoke test): the host
@@ -238,7 +254,7 @@ onMounted(() => void tell("listen_for_drops", { channel: drops }));
 function onDrop(e: DragEvent) {
   e.preventDefault();
   const links = e.dataTransfer?.getData("text/uri-list").split(/\r?\n/).filter((l) => !l.startsWith("#")).join("\n");
-  dropped(links || (e.dataTransfer?.getData("text/plain") ?? ""), tileAt(e.target as Element));
+  dropped(links || (e.dataTransfer?.getData("text/plain") ?? ""), dropTarget(e.target as Element, e.clientX, e.clientY, e.shiftKey));
 }
 
 const dragEvents = { dragenter: onDragOver, dragover: onDragOver, dragleave: onDragLeave, drop: onDrop } as const;
@@ -299,17 +315,34 @@ watch(
         @remove="favs.remove"
         @refresh="refreshFavorites"
       />
+      <template v-if="linkDrag">
+        <div v-if="!linkDrag.replace" class="drop-hint">
+          <span>Drop to add the stream · in the middle of a tile, or with Shift, to play it there</span>
+        </div>
+        <div
+          v-if="linkDrag.middle"
+          class="drop-middle"
+          :class="{ active: linkDrag.replace }"
+          :style="{
+            left: `${linkDrag.middle.left}px`,
+            top: `${linkDrag.middle.top}px`,
+            width: `${linkDrag.middle.width}px`,
+            height: `${linkDrag.middle.height}px`,
+          }"
+        >
+          {{ linkDrag.replace ? "Drop to play it here" : "Drop here to play it in this tile" }}
+        </div>
+      </template>
       <div v-if="tiles.length === 0" class="empty-hint">
         Add a Twitch name, @YouTube handle, or link above, paste one, or drop one here to start watching.
       </div>
-      <div v-if="linkDrag && !linkDrag.over" class="drop-hint">Drop to add the stream</div>
       <TileGrid
         v-else
         :tiles="tiles"
         :selected-id="selectedId"
         :fullscreen-id="fullscreenId"
         :debug="settings.debugInfo"
-        :link-over-id="linkDrag?.over ?? null"
+        :link-over-id="linkDrag?.replace ? linkDrag.tile : null"
         :is-favorite="favs.isFavorite"
         @toggle-favorite="toggleFavorite"
         @remove="tileActions.removeStream"
@@ -387,13 +420,43 @@ body {
   inset: 8px;
   z-index: 5;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
   border: 2px dashed #6a5cff;
   border-radius: 8px;
-  background: rgba(17, 17, 17, 0.6);
-  font-size: 18px;
+  background: rgba(17, 17, 17, 0.25);
   pointer-events: none;
+}
+
+.drop-hint span,
+.drop-middle {
+  font-size: 15px;
+  background: rgba(17, 17, 17, 0.85);
+  border-radius: 6px;
+}
+
+.drop-hint span {
+  margin-top: 12px;
+  padding: 6px 12px;
+}
+
+.drop-middle {
+  position: fixed;
+  z-index: 6;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  text-align: center;
+  border: 2px dashed #888;
+  background: rgba(17, 17, 17, 0.6);
+  pointer-events: none;
+}
+
+.drop-middle.active {
+  border: 2px solid #fff;
+  background: rgba(106, 92, 255, 0.6);
 }
 
 .empty-hint {

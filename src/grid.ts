@@ -16,3 +16,24 @@ export function neighbor(index: number, count: number, direction: Direction): nu
   if (direction === "down" && Math.floor(index / cols) < lastRow) return count - 1;
   return null;
 }
+
+export interface Box {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+// Of a tile's width and height.
+const MIDDLE = 0.4;
+
+/** The middle of a tile, where a link dropped replaces its stream (App.vue). */
+export function middleOf(tile: Box): Box {
+  const width = tile.width * MIDDLE;
+  const height = tile.height * MIDDLE;
+  return { left: tile.left + (tile.width - width) / 2, top: tile.top + (tile.height - height) / 2, width, height };
+}
+
+export function inside(box: Box, x: number, y: number): boolean {
+  return x >= box.left && x <= box.left + box.width && y >= box.top && y <= box.top + box.height;
+}
