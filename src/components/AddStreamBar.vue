@@ -1,19 +1,80 @@
 <script setup lang="ts">
 import { logError } from "../log";
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { invoke, onWindowChange } from "../bridge";
-import { parseInput } from "../links";
-import type { Platform } from "../types";
+import { parseInput, splitInput } from "../links";
+import { favoriteKey } from "../useFavorites";
+import type { Favorite, Platform } from "../types";
 
-// updateAvailable: a dot on the gear (useUpdates.ts).
-defineProps<{ favoritesOpen: boolean; updateAvailable: boolean }>();
+// updateAvailable: a dot on the gear (useUpdates.ts). suggestions:
+// favorites, then recent channels, the latest first.
+const props = defineProps<{ favoritesOpen: boolean; updateAvailable: boolean; suggestions: Favorite[] }>();
 const emit = defineEmits<{
   add: [platform: Platform, channel: string];
+  open: [favorite: Favorite];
   toggleFavorites: [];
   openSettings: [];
 }>();
 
 const channel = ref("");
+const input = ref<HTMLInputElement>();
+
+const SUGGESTIONS_SHOWN = 6;
+const focused = ref(false);
+// Esc hides them until the text changes; -1: none picked (Enter adds the text).
+const dismissed = ref(false);
+const picked = ref(-1);
+
+/** What a channel is called, without its link around it. */
+function label(f: Favorite): string {
+  return f.channel.replace(/^https:\/\/www\.youtube\.com\//, "").replace(/\/live$/, "");
+}
+
+const shown = computed(() => {
+  const text = channel.value.trim().toLowerCase();
+  if (!focused.value || dismissed.value || !text || splitInput(text).length > 1) return [];
+  const seen = new Set<string>();
+  return props.suggestions
+    .filter((f) => {
+      const key = favoriteKey(f);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return label(f).toLowerCase().includes(text) || !!f.name?.toLowerCase().includes(text);
+    })
+    .slice(0, SUGGESTIONS_SHOWN);
+});
+
+watch(channel, () => {
+  dismissed.value = false;
+  picked.value = -1;
+});
+
+function onKeydown(e: KeyboardEvent) {
+  const count = shown.value.length;
+  if (!count) return;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    // Past either end: back to the typed text.
+    const next = picked.value + (e.key === "ArrowDown" ? 1 : -1);
+    picked.value = next >= count ? -1 : next < -1 ? count - 1 : next;
+    e.preventDefault();
+  } else if (e.key === "Escape") {
+    dismissed.value = true;
+    e.stopPropagation();
+  }
+}
+
+function open(f: Favorite) {
+  emit("open", f);
+  channel.value = "";
+}
+
+/** The box, ready for typing, with text in it if given (a bare name
+ * pasted on the window, to confirm with Enter). */
+function focus(text?: string) {
+  if (text !== undefined) channel.value = text;
+  input.value?.focus();
+}
+defineExpose({ focus });
 
 // This bar is also the window's title bar (window.rs draws none): its empty
 // space drags the window (CSS app-region), and it has the window buttons.
@@ -29,9 +90,9 @@ function windowAction(action: "minimize" | "toggleMaximize" | "close") {
 }
 
 function submit() {
-  const input = channel.value.trim();
-  if (!input) return;
-  emit("add", ...parseInput(input));
+  const suggestion = shown.value[picked.value];
+  if (suggestion) return open(suggestion);
+  for (const item of splitInput(channel.value)) emit("add", ...parseInput(item));
   channel.value = "";
 }
 </script>
@@ -49,8 +110,28 @@ function submit() {
       ☰
     </button>
     <div class="entry">
-      <input v-model="channel" placeholder="Twitch name, @YouTube handle, or link" />
+      <input
+        ref="input"
+        v-model="channel"
+        placeholder="Twitch name, @YouTube handle, or link"
+        @focus="focused = true"
+        @blur="focused = false"
+        @keydown="onKeydown"
+      />
       <button type="submit" class="add" title="Add stream (Enter)">+</button>
+      <ul v-if="shown.length" class="suggestions">
+        <li
+          v-for="(f, i) in shown"
+          :key="favoriteKey(f)"
+          :class="{ picked: i === picked }"
+          @mousedown.prevent="open(f)"
+          @mousemove="picked = i"
+        >
+          <span class="name">{{ f.name ?? label(f) }}</span>
+          <span v-if="f.name && f.name.toLowerCase() !== label(f).toLowerCase()" class="sub">{{ label(f) }}</span>
+          <span class="platform">{{ f.platform === "twitch" ? "Twitch" : "YouTube" }}</span>
+        </li>
+      </ul>
     </div>
     <div class="caption">
       <button
@@ -174,6 +255,49 @@ function submit() {
 
 .entry .add:hover {
   background: #7d70ff;
+}
+
+.suggestions {
+  position: absolute;
+  top: 28px;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+  background: #222;
+  border: 1px solid #444;
+  border-radius: 4px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+  app-region: no-drag;
+}
+
+.suggestions li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 5px 10px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.suggestions li.picked {
+  background: #333;
+}
+
+.suggestions .sub {
+  color: #999;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.suggestions .platform {
+  margin-left: auto;
+  color: #888;
+  font-size: 11px;
 }
 
 .caption {

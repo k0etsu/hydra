@@ -13,7 +13,8 @@ import { useShortcuts } from "./useShortcuts";
 import { useTileMenu } from "./useTileMenu";
 import { useUpdates } from "./useUpdates";
 import { placeAllVideos } from "./video";
-import { favoriteFor, favoriteKey, useFavorites } from "./useFavorites";
+import { favoriteFor, favoriteKey, useFavorites, useRecent } from "./useFavorites";
+import { parseInput, readStreams } from "./links";
 import type { Favorite, TileState } from "./types";
 
 const { settings, loaded: settingsLoaded, update: updateSettings } = useSettings();
@@ -27,6 +28,7 @@ const tileActions = useTiles({
 const { tiles, selectedId, focus, reload, togglePause } = tileActions;
 
 const favs = useFavorites();
+const { recent, remember } = useRecent();
 const favoritesOpen = ref(false);
 const settingsOpen = ref(false);
 const shortcutsOpen = ref(false);
@@ -134,7 +136,110 @@ const { menu, menuItems } = useTileMenu(tileActions, {
   toggleFavorite,
   isFavorite: favs.isFavorite,
 });
-useShortcuts(tileActions, { menu, shortcutsOpen, settingsOpen, favoritesOpen, fullscreenId, setFullscreen });
+
+const addBar = ref<InstanceType<typeof AddStreamBar>>();
+
+/** / or Ctrl+L, or a name pasted on the window: the add box, which isn't
+ * there in fullscreen. */
+async function focusAddBox(text?: string) {
+  if (fullscreenId.value) setFullscreen(null);
+  await nextTick();
+  addBar.value?.focus(text);
+}
+
+useShortcuts(tileActions, {
+  menu,
+  shortcutsOpen,
+  settingsOpen,
+  favoritesOpen,
+  fullscreenId,
+  setFullscreen,
+  focusAddBox: () => void focusAddBox(),
+});
+
+// The add box suggests favorites, then channels watched lately: each tile's
+// channel once it has played (a typo never does).
+const suggestions = computed(() => [...favs.favorites, ...[...recent].reverse()]);
+watch(
+  () => tiles.map((t) => (t.author ? favoriteFor(t) : null)).filter((f) => f !== null),
+  (now, before) => {
+    const known = new Set(before?.map(favoriteKey));
+    for (const f of now) if (!known.has(favoriteKey(f))) remember(f);
+  }
+);
+
+/** Streams that didn't come through the add box. A name might be any word
+ * someone copied, so it waits in the box for Enter. */
+function addFound(found: { items: string[]; sure: boolean }) {
+  if (!found.sure) return void focusAddBox(found.items.join(" "));
+  if (fullscreenId.value) setFullscreen(null);
+  for (const item of found.items) void tileActions.addStream(...parseInput(item));
+}
+
+// Ctrl+V anywhere but a text box adds what's pasted, if it names streams.
+function onPaste(e: ClipboardEvent) {
+  const target = e.target as HTMLElement;
+  if (target.closest("input, textarea, select") || target.isContentEditable) return;
+  if (settingsOpen.value || shortcutsOpen.value) return;
+  const found = readStreams(e.clipboardData?.getData("text/plain") ?? "");
+  if (!found) return;
+  e.preventDefault();
+  addFound(found);
+}
+onMounted(() => window.addEventListener("paste", onPaste));
+onUnmounted(() => window.removeEventListener("paste", onPaste));
+
+// A link dragged in from a browser (webview.rs passes drags on): dropped on
+// a tile, it plays there instead; anywhere else, it's added. Every drag is
+// taken, even ones that can't be dropped, or the page would open what's
+// dropped in place of Hydra.
+const linkDrag = ref<{ over: string | null } | null>(null);
+let dragDepth = 0;
+
+function droppable(e: DragEvent) {
+  const types = e.dataTransfer?.types ?? [];
+  return !settingsOpen.value && !shortcutsOpen.value && (types.includes("text/uri-list") || types.includes("text/plain"));
+}
+
+const tileAt = (e: DragEvent) => (e.target as Element).closest?.("[data-tile-id]")?.getAttribute("data-tile-id") ?? null;
+
+function onDragEnter() {
+  dragDepth++;
+}
+
+function onDragOver(e: DragEvent) {
+  e.preventDefault();
+  const ok = droppable(e);
+  if (e.dataTransfer) e.dataTransfer.dropEffect = !ok ? "none" : /copy|all|uninit/i.test(e.dataTransfer.effectAllowed) ? "copy" : "link";
+  linkDrag.value = ok ? { over: tileAt(e) } : null;
+}
+
+function onDragLeave() {
+  if (--dragDepth <= 0) {
+    dragDepth = 0;
+    linkDrag.value = null;
+  }
+}
+
+function onDrop(e: DragEvent) {
+  e.preventDefault();
+  dragDepth = 0;
+  linkDrag.value = null;
+  if (!droppable(e)) return;
+  const links = e.dataTransfer?.getData("text/uri-list").split(/\r?\n/).filter((l) => !l.startsWith("#")).join("\n");
+  const found = readStreams(links || (e.dataTransfer?.getData("text/plain") ?? ""));
+  if (!found) return;
+  const tile = tileAt(e);
+  // Dragged on purpose: a name counts too.
+  if (!tile || found.items.length > 1) return addFound({ ...found, sure: true });
+  void tileActions.replaceStream(tile, ...parseInput(found.items[0]), (newId) => {
+    if (fullscreenId.value === tile) fullscreenId.value = newId;
+  });
+}
+
+const dragEvents = { dragenter: onDragEnter, dragover: onDragOver, dragleave: onDragLeave, drop: onDrop } as const;
+onMounted(() => Object.entries(dragEvents).forEach(([name, f]) => window.addEventListener(name, f as EventListener)));
+onUnmounted(() => Object.entries(dragEvents).forEach(([name, f]) => window.removeEventListener(name, f as EventListener)));
 
 // A press anywhere outside the favorites panel closes it. The ☰ button
 // toggles it itself, so it's left out. The press still does its normal job
@@ -168,9 +273,12 @@ watch(
   <main class="app">
     <AddStreamBar
       v-show="!fullscreenId"
+      ref="addBar"
       :favorites-open="favoritesOpen"
       :update-available="updates.showDot.value"
+      :suggestions="suggestions"
       @add="tileActions.addStream"
+      @open="openFavorite"
       @toggle-favorites="favoritesOpen = !favoritesOpen"
       @open-settings="settingsOpen = true"
     />
@@ -185,14 +293,16 @@ watch(
         @refresh="refreshFavorites"
       />
       <div v-if="tiles.length === 0" class="empty-hint">
-        Add a Twitch name, @YouTube handle, or link above to start watching.
+        Add a Twitch name, @YouTube handle, or link above, paste one, or drop one here to start watching.
       </div>
+      <div v-if="linkDrag && !linkDrag.over" class="drop-hint">Drop to add the stream</div>
       <TileGrid
         v-else
         :tiles="tiles"
         :selected-id="selectedId"
         :fullscreen-id="fullscreenId"
         :debug="settings.debugInfo"
+        :link-over-id="linkDrag?.over ?? null"
         :is-favorite="favs.isFavorite"
         @toggle-favorite="toggleFavorite"
         @remove="tileActions.removeStream"
@@ -263,6 +373,20 @@ body {
   position: relative;
   flex: 1;
   min-height: 0;
+}
+
+.drop-hint {
+  position: absolute;
+  inset: 8px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px dashed #6a5cff;
+  border-radius: 8px;
+  background: rgba(17, 17, 17, 0.6);
+  font-size: 18px;
+  pointer-events: none;
 }
 
 .empty-hint {

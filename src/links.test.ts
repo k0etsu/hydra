@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isVideoLink, linkTime, pageUrl, pageUrlAtPosition, parseInput, videoKey, volumeKey } from "./links";
+import { isVideoLink, linkTime, pageUrl, pageUrlAtPosition, parseInput, readStreams, splitInput, videoKey, volumeKey } from "./links";
 import type { TileState } from "./types";
 
 const tile = (t: Partial<TileState>): TileState => ({
@@ -76,4 +76,29 @@ it("links to a video's current position", () => {
   expect(pageUrlAtPosition(tile({ ...vod, position: 0 }))).toBeNull();
   expect(pageUrlAtPosition(tile({ ...vod, live: true }))).toBeNull();
   expect(pageUrlAtPosition(tile({ ...vod, channel: "https://clips.twitch.tv/Abc" }))).toBeNull();
+});
+
+it("splits names and links", () => {
+  expect(splitInput(" xqc, @lofigirl\nhttps://youtu.be/aBc  shroud,,")).toEqual(["xqc", "@lofigirl", "https://youtu.be/aBc", "shroud"]);
+});
+
+describe("readStreams", () => {
+  it.each([
+    ["https://www.twitch.tv/ludwig", { items: ["https://www.twitch.tv/ludwig"], sure: true }],
+    ["twitch.tv/ludwig\n@lofigirl", { items: ["twitch.tv/ludwig", "@lofigirl"], sure: true }],
+    ["https://m.youtube.com/watch?v=aBc", { items: ["https://m.youtube.com/watch?v=aBc"], sure: true }],
+    ["ludwig", { items: ["ludwig"], sure: false }],
+    ["ludwig, @lofigirl", { items: ["ludwig", "@lofigirl"], sure: false }],
+  ])("%s", (text, found) => expect(readStreams(text)).toEqual(found));
+
+  it.each([
+    "",
+    "check this out twitch.tv/ludwig",
+    "https://example.com/ludwig",
+    "https://www.youtube.com/",
+    "hi",
+    "a sentence, copied",
+    "C:\\Users\\me\\file.txt",
+    "@x",
+  ])("not %j", (text) => expect(readStreams(text)).toBeNull());
 });

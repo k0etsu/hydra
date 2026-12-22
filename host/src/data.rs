@@ -66,6 +66,8 @@ macro_rules! data_file {
 
 data_file!(load_layout, save_layout, "layout.json", "tiles": Vec<SavedTile>);
 data_file!(load_favorites, save_favorites, "favorites.json", "favorites": Vec<Favorite>);
+// Channels watched lately, the latest last: the add box suggests them.
+data_file!(load_recent, save_recent, "recent.json", "recent": Vec<Favorite>);
 // Per channel, with keys the page makes (volumeKey in links.ts): the volume
 // (0-150), the quality cap (quality.rs), and whether the compressor is on.
 data_file!(load_volumes, save_volumes, "volumes.json", "volumes": BTreeMap<String, u8>);

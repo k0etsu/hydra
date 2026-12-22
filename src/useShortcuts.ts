@@ -17,6 +17,7 @@ export function useShortcuts(
     favoritesOpen: Ref<boolean>;
     fullscreenId: Ref<string | null>;
     setFullscreen: (id: string | null) => void;
+    focusAddBox: () => void;
   }
 ) {
   /** Ctrl+arrow: select the tile in that direction (in fullscreen, show it
@@ -45,9 +46,9 @@ export function useShortcuts(
         return;
       }
     }
-    // Ctrl only goes with the arrows (other tiles).
+    // Ctrl only goes with the arrows (other tiles) and L (the add box).
     const arrow = e.key.toLowerCase() in SKIP;
-    if ((e.ctrlKey && !arrow) || e.altKey || e.metaKey) return;
+    if ((e.ctrlKey && !arrow && e.key.toLowerCase() !== "l") || e.altKey || e.metaKey) return;
     // A dialog open: Esc (or ? for the shortcuts panel) closes it, and the
     // tile shortcuts wait.
     if (app.shortcutsOpen.value) {
@@ -70,6 +71,11 @@ export function useShortcuts(
       return;
     }
     const selected = tiles.selectedId.value;
+    if (e.key === "/" || (e.ctrlKey && e.key.toLowerCase() === "l")) {
+      app.focusAddBox();
+      e.preventDefault();
+      return;
+    }
     switch (e.key.toLowerCase()) {
       case "m":
         if (selected) void tiles.toggleMute(selected);

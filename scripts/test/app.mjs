@@ -108,7 +108,7 @@ async function freePort() {
 }
 
 const KEYS = {
-  Escape: 27, " ": 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40,
+  Escape: 27, " ": 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Enter: 13, "/": 191,
 };
 
 /** tiles to restore at startup: [{id, url}], or {id, platform, channel}. */
@@ -222,8 +222,26 @@ export async function launch({ tiles, env = {}, settings = {}, files = {} }) {
       async key(key, { ctrl = false, shift = false } = {}) {
         const code = KEYS[key] ?? key.toUpperCase().charCodeAt(0);
         const event = { key, windowsVirtualKeyCode: code, modifiers: (ctrl ? 2 : 0) | (shift ? 8 : 0) };
-        await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...event });
+        // Enter types a character, which is what submits a form.
+        await send("Input.dispatchKeyEvent", key === "Enter" ? { type: "keyDown", text: "\r", ...event } : { type: "rawKeyDown", ...event });
         await send("Input.dispatchKeyEvent", { type: "keyUp", ...event });
+      },
+      /** Pastes text, as Ctrl+V on the window would, without the clipboard. */
+      paste: (text) =>
+        evaluate(`(() => { const d = new DataTransfer(); d.setData("text/plain", ${JSON.stringify(text)}); document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true })); })()`),
+      /** Drags something in from another app and drops it on an element:
+       * items [{mimeType, data}], or files (paths). over() runs mid-drag. */
+      async drop(selector, { items = [], files, over } = {}) {
+        const p = await evaluate(
+          `(() => { const r = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect(); return r && [r.left + r.width / 2, r.top + r.height / 2]; })()`
+        );
+        if (!p) throw new Error(`nothing to drop on: ${selector}`);
+        const data = { items, files, dragOperationsMask: 1 | 2 };
+        const drag = (type) => send("Input.dispatchDragEvent", { type, x: p[0], y: p[1], data });
+        await drag("dragEnter");
+        await drag("dragOver");
+        await over?.();
+        await drag("drop");
       },
       /** The page only: video is drawn outside it. */
       async screenshot(file) {

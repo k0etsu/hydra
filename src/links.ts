@@ -29,6 +29,37 @@ export function parseInput(input: string): [Platform, string] {
   return ["twitch", input];
 }
 
+/** Names and links, separated by spaces, commas or lines. */
+export function splitInput(text: string): string[] {
+  return text.split(/[\s,]+/).filter(Boolean);
+}
+
+const STREAM_HOSTS = ["twitch.tv", "clips.twitch.tv", "youtube.com", "youtu.be"];
+
+/** Whether text that wasn't typed into the add box names a stream: surely
+ * (a Twitch or YouTube link, an @handle), maybe (a word that could be a
+ * Twitch name), or not at all. */
+export function streamKind(item: string): "sure" | "maybe" | null {
+  if (/^@[\w.-]{3,30}$/.test(item)) return "sure";
+  if (/^\w{4,25}$/.test(item)) return "maybe";
+  try {
+    const url = new URL(/^https?:\/\//.test(item) ? item : `https://${item}`);
+    if (STREAM_HOSTS.includes(url.hostname.replace(/^(www|m)\./, "")) && url.pathname.length > 1) return "sure";
+  } catch {
+    // not a URL
+  }
+  return null;
+}
+
+/** The streams pasted or dropped text names, and whether it surely names
+ * them all. Null if any of it doesn't look like a stream. */
+export function readStreams(text: string): { items: string[]; sure: boolean } | null {
+  const items = splitInput(text);
+  const kinds = items.map(streamKind);
+  if (!items.length || kinds.includes(null)) return null;
+  return { items, sure: kinds.every((k) => k === "sure") };
+}
+
 /** A single video (YouTube video, Twitch VOD or clip), not a channel:
  * nothing to recheck once it ends. Mirrors streamlink::check_live. */
 export function isVideoLink(tile: Pick<TileState, "platform" | "channel">): boolean {

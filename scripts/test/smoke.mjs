@@ -383,6 +383,92 @@ async function runPositions() {
   }
 }
 
+/** Ways to add streams besides typing one: several at once, pasting,
+ * dropping, the keys to the add box, and its suggestions. */
+async function runAdding() {
+  const streams = mkdtempSync(join(tmpdir(), "hydra-streams-"));
+  for (const channel of ["gamma", "epsilon"]) {
+    const best = { url: server.url(live) };
+    writeFileSync(join(streams, `${channel}.json`), JSON.stringify({ streams: { best }, metadata: { author: channel, title: channel } }));
+  }
+  const app = await launch({ env: { HYDRA_TOOLS: fakeTools(), HYDRA_FAKE_STREAMS: streams }, tiles: [{ id: "video", url: server.url(video) }] });
+  const channels = async (want) => {
+    const now = () => app.dataFile("layout.json").map((t) => t.channel);
+    for (let i = 0; i < 30 && JSON.stringify(now()) !== JSON.stringify(want); i++) await sleep(100);
+    assert.deepEqual(now(), want);
+  };
+  const input = q(".add-bar input");
+  const inBox = () => app.evaluate(`[document.activeElement === ${input}, ${input}.value]`);
+  const type = (text) => app.evaluate(`(() => { const i = ${input}; i.focus(); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event("input")); })()`);
+  const link = (url) => ({ items: [{ mimeType: "text/uri-list", data: url }, { mimeType: "text/plain", data: url }] });
+  const first = server.url(video);
+  try {
+    return await report("Adding", app, {
+      async "/ and Ctrl+L go to the add box"() {
+        await app.until(`${q(V)}`, "the tile");
+        await app.key("/");
+        assert.deepEqual(await inBox(), [true, ""]);
+        await app.key("Escape");
+        assert.deepEqual(await inBox(), [false, ""]);
+        await app.key("l", { ctrl: true });
+        assert.deepEqual(await inBox(), [true, ""]);
+        await app.key("Escape");
+      },
+      async "several at once"() {
+        await type("alpha, beta");
+        await app.evaluate(`${input}.closest("form").requestSubmit()`);
+        await channels([first, "alpha", "beta"]);
+        for (let i = 0; i < 2; i++) await app.click(`[data-tile-id]:last-child [title="Remove tile"]`);
+        await channels([first]);
+      },
+      async "a pasted link is added"() {
+        await app.evaluate("document.activeElement.blur()");
+        await app.paste("https://www.twitch.tv/gamma");
+        await channels([first, "gamma"]);
+      },
+      async "a pasted name waits in the box, other text is ignored"() {
+        await app.paste("delta");
+        assert.deepEqual(await inBox(), [true, "delta"]);
+        await type("");
+        await app.evaluate("document.activeElement.blur()");
+        await app.paste("hello there, see https://example.com/");
+        await sleep(300);
+        assert.deepEqual(await inBox(), [false, ""]);
+        await channels([first, "gamma"]);
+      },
+      async "suggests channels watched lately"() {
+        await app.until(`${q("[data-tile-id]:last-child .tile-title")}?.textContent === "gamma"`, "gamma to play");
+        assert.deepEqual(app.dataFile("recent.json"), [{ platform: "twitch", channel: "gamma", name: "gamma" }]);
+        await type("GAM");
+        await app.until(`${q(".suggestions li")}?.textContent.includes("gamma")`, "the suggestion");
+        await app.key("ArrowDown");
+        await app.key("Enter");
+        // It's open already: Enter selects its tile.
+        await app.until(`${q("[data-tile-id]:last-child")}.classList.contains("focused")`, "gamma selected");
+        assert.deepEqual(await inBox(), [true, ""]);
+        await channels([first, "gamma"]);
+        await app.key("Escape");
+      },
+      async "a link dropped on a tile plays there, elsewhere it's added"() {
+        await app.drop(V, { ...link("https://www.twitch.tv/epsilon"), over: () => app.until(`${q(V)}.classList.contains("drop-target")`, "the tile lit up") });
+        await channels(["epsilon", "gamma"]);
+        await app.drop(".add-bar", { ...link("@zeta"), over: () => app.until(q(".drop-hint"), "the drop hint") });
+        await channels(["epsilon", "gamma", "@zeta"]);
+        assert.equal(await app.evaluate(`!!${q(".drop-hint")}`), false);
+      },
+      async "a dropped file isn't opened in Hydra's place"() {
+        assert.ok(!app.log().includes("dropping links in won't work"), "the window takes drops");
+        await app.drop(".add-bar", { files: [join(streams, "gamma.json")] });
+        await sleep(500);
+        assert.equal(await app.evaluate("location.href"), "https://hydra.example/index.html");
+        await channels(["epsilon", "gamma", "@zeta"]);
+      },
+    });
+  } finally {
+    rmSync(streams, { recursive: true, force: true });
+  }
+}
+
 async function runWindow() {
   const PLACE = [140, 120, 1100, 760];
   let saved;
@@ -444,6 +530,7 @@ const results = await Promise.allSettled([
   runFailures(),
   runWindow(),
   runPositions(),
+  runAdding(),
 ]);
 server.close();
 for (const r of results) if (r.status === "rejected") console.error(r.reason);

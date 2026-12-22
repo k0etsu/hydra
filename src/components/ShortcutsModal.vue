@@ -34,12 +34,15 @@ const groups: { title: string; note?: string; items: { keys: string[]; action: s
       { keys: ["Right-click"], action: "A tile's menu" },
       { keys: ["Scroll"], action: "Over a tile: volume ±2%" },
       { keys: ["Drag"], action: "A tile onto another: swap them" },
+      { keys: ["Drag"], action: "A link from your browser: add it, or onto a tile: play it there" },
       { keys: ["Double-click"], action: "The title bar: maximize or restore" },
     ],
   },
   {
     title: "App",
     items: [
+      { keys: ["/"], action: "Go to the add box (also Ctrl+L)" },
+      { keys: ["Ctrl", "V"], action: "Add the pasted link or @handle" },
       { keys: ["?"], action: "Show or hide this panel" },
       { keys: ["Esc"], action: "Leave fullscreen, close a panel, or deselect and mute all" },
     ],

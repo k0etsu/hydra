@@ -12,6 +12,8 @@ const props = defineProps<{
   fullscreenId: string | null;
   // Show how each tile is played (Settings).
   debug: boolean;
+  // A link from another app is being dragged over this tile.
+  linkOverId: string | null;
 }>();
 const emit = defineEmits<{
   remove: [id: string];
@@ -25,10 +27,8 @@ const emit = defineEmits<{
   dragReorder: [fromId: string, toId: string];
 }>();
 
-// Drag-to-reorder with plain pointer events. HTML5 drag-and-drop doesn't
-// work here: it runs through OLE, and a composition-hosted WebView2 only
-// gets drag events if the host window forwards them (it doesn't), so every
-// drag was cancelled right after dragstart. Press on a tile, move past a
+// Drag-to-reorder with plain pointer events (HTML5 drag-and-drop is for
+// links dragged in from other apps, App.vue). Press on a tile, move past a
 // small threshold, release over another tile.
 const DRAG_THRESHOLD_PX = 6;
 const gridRef = ref<HTMLElement | null>(null);
@@ -110,7 +110,7 @@ const rows = computed(() => Math.max(1, Math.ceil(visibleCount.value / cols.valu
       :data-tile-id="tile.id"
       :class="{
         'drag-source': dragId === tile.id,
-        'drop-target': dropTargetId === tile.id,
+        'drop-target': dropTargetId === tile.id || linkOverId === tile.id,
         'fs-main': fullscreenId === tile.id,
         'fs-hidden': fullscreenId !== null && fullscreenId !== tile.id,
       }"

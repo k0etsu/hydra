@@ -56,6 +56,18 @@ type decides what plays:
 | A YouTube channel link (`youtube.com/@handle`, `/channel/…`) | Same as `@handle` |
 | A YouTube video link (`watch?v=…`, `youtu.be/…`) | That video, past stream or live stream |
 
+To add several at once, separate them with spaces or commas: `xqc, shroud, @lofigirl`. As
+you type, the box suggests your favorites and channels you've watched lately; pick one with
+the arrow keys and **Enter**, or click it. `/` or `Ctrl`+`L` takes you to the box.
+
+There are two quicker ways:
+
+- **Paste.** Copy a Twitch or YouTube link (or an `@handle`) and press `Ctrl`+`V` anywhere in
+  Hydra. A bare name goes into the box for you to confirm with **Enter**, since any copied
+  word could look like one. Other text is ignored.
+- **Drag.** Drag a link, or the icon at the left of your browser's address bar, into Hydra.
+  Drop it on a tile to play it there instead, or anywhere else to add it.
+
 Each stream becomes a tile, and the grid rearranges itself to fit. Drag a tile onto another
 to swap their places, or use `Ctrl`+`Shift`+arrows.
 
@@ -140,6 +152,8 @@ Press `?` in Hydra to see them all, mouse actions included.
 | `F` | Fullscreen the selected tile (fills the monitor); `F` again to go back |
 | `Ctrl`+arrow | Select the tile to the left, right, above or below (in fullscreen: show it) |
 | `Ctrl`+`Shift`+arrow | Move the selected tile that way, swapping places with the tile there |
+| `/` or `Ctrl`+`L` | Go to the box at the top |
+| `Ctrl`+`V` | Add the Twitch or YouTube link you copied (a name goes into the box) |
 | `Space` | Pause or play a video |
 | `←` / `→` | Skip a video back or forward 5 seconds |
 | `↓` / `↑` | Skip a video back or forward 60 seconds |
@@ -224,6 +238,7 @@ Hydra has been tested on NVIDIA and AMD. If it misbehaves on your hardware, a
 |---|---|
 | Open streams and their order | `%APPDATA%\hydra\layout.json` |
 | Favorites | `%APPDATA%\hydra\favorites.json` |
+| The last 30 channels you watched, for suggestions | `%APPDATA%\hydra\recent.json` |
 | Per-channel volume | `%APPDATA%\hydra\volumes.json` |
 | Per-channel quality | `%APPDATA%\hydra\qualities.json` |
 | Where you were in the last 500 videos | `%APPDATA%\hydra\positions.json` |
@@ -391,7 +406,7 @@ streamlink, yt-dlp and Deno are what run; copies installed on the PC are the fal
 | `host/src/lib.rs` | Startup: bundled tools on `PATH`, yt-dlp updates, WebView2 check |
 | `host/src/host.rs` | Runs the window: its layers, and what other threads want done with them |
 | `host/src/window.rs` | The window: title bar, fullscreen, remembering its place |
-| `host/src/webview.rs` | Hosting WebView2: mouse, cursor, focus |
+| `host/src/webview.rs` | Hosting WebView2: mouse, cursor, focus, links dropped in |
 | `host/src/ipc.rs`, `src/bridge.ts` | Messages between the page and the host; the list of commands |
 | `host/src/commands.rs` | Commands for tiles |
 | `host/src/data.rs` | Hydra's files, and the commands for them |

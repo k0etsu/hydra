@@ -33,6 +33,26 @@ export function favoriteFor(tile: TileState): Favorite | null {
   return null;
 }
 
+const RECENT_KEPT = 30;
+
+/** Channels watched lately, the latest last, for the add box's suggestions. */
+export function useRecent() {
+  const recent = reactive<Favorite[]>([]);
+  void invoke<Favorite[]>("load_recent").then((saved) => recent.unshift(...(saved ?? [])));
+  const persist = serializedSave(() => invoke("save_recent", { recent }));
+
+  function remember(f: Favorite) {
+    const key = favoriteKey(f);
+    const i = recent.findIndex((x) => favoriteKey(x) === key);
+    if (i !== -1) recent.splice(i, 1);
+    recent.push(f);
+    recent.splice(0, recent.length - RECENT_KEPT);
+    void persist();
+  }
+
+  return { recent, remember };
+}
+
 export function useFavorites() {
   const favorites = reactive<Favorite[]>([]);
   const live = reactive(new Map<string, LiveState>());

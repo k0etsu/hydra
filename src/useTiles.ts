@@ -292,8 +292,11 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
     });
   }
 
-  /** A new player starts at 100% with no compressor; apply the tile's saved settings. */
+  /** A new player starts muted at 100% with no compressor; apply the
+   * tile's settings. A tile can be selected before it has a player
+   * (replaceStream). */
   async function applyAudio(tile: TileState) {
+    if (!tile.muted) await tell("set_mute", { tileId: tile.id, muted: false });
     if (tile.volume !== PLAYER_START_VOLUME) await tell("set_volume", { tileId: tile.id, level: tile.volume / 100 });
     if (tile.compressor) await tell("set_compressor", { tileId: tile.id, on: true });
   }
@@ -379,17 +382,36 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
     await startPlayback(id);
   }
 
-  async function removeStream(id: string) {
-    const idx = tiles.findIndex((t) => t.id === id);
-    if (idx === -1) return;
-    tiles.splice(idx, 1);
-    if (selectedId.value === id) selectedId.value = null;
+  /** A tile that's gone from the list: its timers and its player. */
+  async function stop(id: string) {
     loadingTimers.clear(id);
     retryTimers.clear(id);
     retryCounts.delete(id);
     lastMoved.delete(id);
     await persist();
     await tell("remove_stream", { tileId: id });
+  }
+
+  async function removeStream(id: string) {
+    const idx = tiles.findIndex((t) => t.id === id);
+    if (idx === -1) return;
+    tiles.splice(idx, 1);
+    if (selectedId.value === id) selectedId.value = null;
+    await stop(id);
+  }
+
+  /** Another stream in a tile's place (a link dropped on it): a new tile,
+   * which placed() hears about as soon as it's there. */
+  async function replaceStream(id: string, platform: Platform, channel: string, placed?: (newId: string) => void) {
+    const newId = crypto.randomUUID();
+    const tile = await newTile(newId, platform, channel);
+    const idx = tiles.findIndex((t) => t.id === id);
+    if (idx === -1) return;
+    tiles.splice(idx, 1, tile);
+    placed?.(newId);
+    if (selectedId.value === id) void focus(newId);
+    void stop(id);
+    await startPlayback(newId);
   }
 
   /** manual: from the reload button (or a fresh start), as opposed to an
@@ -514,6 +536,7 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
     tiles,
     addStream,
     removeStream,
+    replaceStream,
     reload,
     swap,
     focus,
