@@ -38,10 +38,10 @@ export interface TileState {
   // A Twitch ad break, which Hydra skips: the stream stops until it's over.
   // seconds: its length, 0 if not known.
   adBreak?: { since: number; seconds: number };
-  // Live streams: seconds mpv has that haven't played yet, and whether it's
-  // playing a little fast to get closer to live (CatchUp in player.rs).
+  // Live streams: seconds mpv has that haven't played yet, and the speed it
+  // plays at to stay close to live (CatchUp in player.rs).
   buffered?: number;
-  catchingUp?: boolean;
+  speed?: number;
   // mpv's current decoder ("nvdec", "d3d11va-copy", ... or "no" for
   // software), shown with debug info on.
   decoder?: string;
@@ -68,7 +68,7 @@ export type PlayerEvent =
   | { event: "Height"; data: { lines: number } }
   | { event: "Decoder"; data: { hwdec: string } }
   | { event: "AdBreak"; data: { seconds: number } }
-  | { event: "Buffer"; data: { seconds: number; catching_up: boolean } }
+  | { event: "Buffer"; data: { seconds: number; speed: number } }
   | {
       event: "Metadata";
       data: { author: string | null; title: string | null; channel_url: string | null; live: boolean | null };
@@ -103,9 +103,17 @@ export function debugText(tile: TileState): string {
       : tile.decoder === "no" ? "software decode" : tile.decoder;
   const buffer =
     tile.live && tile.buffered !== undefined
-      ? ` · ${tile.buffered.toFixed(1)} s buffered${tile.catchingUp ? ", catching up" : ""}`
+      ? ` · ${tile.buffered.toFixed(1)} s buffered${speedText(tile.speed ?? 1)}`
       : "";
   return `${renderer} · ${decoder}${tile.height ? ` · ${tile.height}p` : ""}${buffer}`;
+}
+
+/** ", catching up (+5%)", ", holding back (−2%)", or nothing at normal speed. */
+function speedText(speed: number): string {
+  const percent = Math.round((speed - 1) * 100);
+  if (percent > 0) return `, catching up (+${percent}%)`;
+  if (percent < 0) return `, holding back (−${-percent}%)`;
+  return "";
 }
 
 /** Whether a tile is in an ad break (adBreak) that should be over by now,

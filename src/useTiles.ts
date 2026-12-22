@@ -344,7 +344,7 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
       tile.adBreak = { since: Date.now(), seconds: msg.data.seconds };
     } else if (msg.event === "Buffer") {
       tile.buffered = msg.data.seconds;
-      tile.catchingUp = msg.data.catching_up;
+      tile.speed = msg.data.speed;
     } else if (msg.event === "Decoder") {
       tile.decoder = msg.data.hwdec;
     } else if (msg.event === "Ended") {

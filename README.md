@@ -66,8 +66,10 @@ own.
 
 **Delay:** live streams play as close to live as they safely can. Twitch channels use Twitch's
 low-latency mode, as the Twitch site does. A stream that's behind, right after it opens or
-after a hiccup, plays faster (up to 15%, at the same pitch) until it's about a second from the
-newest part of the stream.
+after a hiccup, plays a little faster (up to 8%, at the same pitch) until it's about a second
+from the newest part of the stream it can have. One whose parts come in a little slower than
+real time plays a little slower instead, so it doesn't freeze. The speed changes gradually,
+so you don't hear it jump.
 
 **Twitch ads** are skipped. During an ad break the tile says so and holds the last picture;
 the stream comes back by itself once it's over.
@@ -205,8 +207,9 @@ played, and the height of its picture:
 - **software render**: Hydra couldn't use the graphics card to draw video, so it draws on the
   CPU, which gets slow with many or large tiles. Updating your graphics driver may help.
 
-Live streams also show how many seconds Hydra has in hand (**buffered**), and **catching up**
-while one plays a little fast to get closer to live.
+Live streams also show how many seconds Hydra has in hand (**buffered**), **catching up**
+while one plays a little fast to get closer to live, and **holding back** while one plays a
+little slow so it doesn't run out.
 
 A lower **video quality** in Settings helps in every case, and hardly shows on small tiles.
 

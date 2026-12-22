@@ -42,8 +42,8 @@ pub enum PlayerEvent {
     /// it's over: its length in seconds, 0 if not known (relay.rs).
     AdBreak { seconds: u32 },
     /// A live stream: how many seconds of it mpv has that haven't played
-    /// yet, and whether it's playing a little fast to catch up (CatchUp).
-    Buffer { seconds: f64, catching_up: bool },
+    /// yet, and the speed it's playing at to stay close to live (CatchUp).
+    Buffer { seconds: f64, speed: f64 },
     /// Channel name and stream title, from streamlink or yt-dlp.
     /// channel_url: YouTube only, so a tile opened from a video link can be
     /// favorited as its channel.
@@ -416,7 +416,7 @@ impl Events<'_> {
         }
         if self.buffer_sent.is_none_or(|at| at.elapsed() >= Duration::from_secs(1)) {
             self.buffer_sent = Some(Instant::now());
-            self.send(PlayerEvent::Buffer { seconds, catching_up: self.catch_up.fast() });
+            self.send(PlayerEvent::Buffer { seconds, speed: self.catch_up.speed });
         }
     }
 
@@ -474,68 +474,110 @@ impl Events<'_> {
 
 /// Live streams fall behind: mpv starts a few seconds back from the newest
 /// part, and each time it runs dry, the stream picks up from where it was.
-/// This watches what mpv has that hasn't played yet. If over a few seconds
-/// that never got below a safe margin, the stream could be that much closer
-/// to live, so it plays faster until it's down to the margin: noticeably when
-/// it's far behind, hardly for the last bit. mpv keeps the pitch.
-#[derive(Default)]
+/// This keeps one about a second from the newest part it can have.
+///
+/// What mpv has in hand goes up by a part each time one comes in, and down
+/// as it plays: the lowest point, just before the next part, is how much
+/// closer to live it could be. Watched over a few parts (their length is
+/// measured from those jumps), the speed follows how far that is from the
+/// margin: a little faster when it could be closer, a little slower when
+/// it's cutting it fine (some streams come in a bit slower than real time).
+/// The speed only ever glides, so the sound doesn't jump; mpv keeps the
+/// pitch. Each time a stream runs dry anyway, it keeps more in hand.
 struct CatchUp {
-    /// What was buffered when, over the last WINDOW.
+    /// What was buffered when, over the last few parts.
     samples: VecDeque<(Instant, f64)>,
     /// Since when it's been watching (again).
     since: Option<Instant>,
-    /// The speed it's playing at.
-    speed: Option<f64>,
+    /// The length of the stream's parts, in seconds, once seen.
+    part: Option<f64>,
+    /// Seconds kept in hand on top of MARGIN, since running dry.
+    extra: f64,
+    /// The speed it's playing at, and when that last changed.
+    speed: f64,
+    changed: Option<Instant>,
+}
+
+impl Default for CatchUp {
+    fn default() -> Self {
+        CatchUp { samples: VecDeque::new(), since: None, part: None, extra: 0.0, speed: 1.0, changed: None }
+    }
 }
 
 impl CatchUp {
-    /// Long enough to see the lowest point of most streams, just before their
-    /// next part comes in.
-    const WINDOW: Duration = Duration::from_secs(6);
     /// Seconds kept in hand, so a part of the stream that comes late
-    /// doesn't make it stop.
+    /// doesn't make it stop, at first and at most.
     const MARGIN: f64 = 1.0;
-    /// Catching up starts when it could be this much closer.
-    const START_OVER: f64 = 0.5;
-    /// (more to catch up on than, speed)
-    const SPEEDS: [(f64, f64); 2] = [(2.0, 1.15), (0.0, 1.08)];
+    const MOST_MARGIN: f64 = 3.0;
+    /// Speed per second of difference from the margin, within these limits.
+    const PER_SECOND: f64 = 0.02;
+    const SLOWEST: f64 = 0.97;
+    const FASTEST: f64 = 1.08;
+    /// Closer to the margin than this is close enough.
+    const CLOSE_ENOUGH: f64 = 0.25;
+    /// How much the speed can change per second.
+    const GLIDE: f64 = 0.005;
 
-    fn fast(&self) -> bool {
-        self.speed.is_some()
+    fn margin(&self) -> f64 {
+        Self::MARGIN + self.extra
+    }
+
+    /// Watched over this long: two and a half parts.
+    fn window(&self) -> Duration {
+        Duration::from_secs_f64((self.part.unwrap_or(2.0) * 2.5).clamp(4.0, 20.0))
     }
 
     /// Returns the speed to play at, when that changes.
     fn update(&mut self, now: Instant, buffered: f64) -> Option<f64> {
         if buffered < 0.1 {
-            // Ran dry: it's as close as it gets for now. Watch afresh.
+            // Ran dry (not just before the first part): keep more in hand,
+            // and watch afresh.
+            if !self.samples.is_empty() {
+                self.extra = (self.extra + 0.5).min(Self::MOST_MARGIN - Self::MARGIN);
+                crate::log!("[player] a live stream ran dry; keeping {:.1}s in hand", self.margin());
+            }
             self.samples.clear();
             self.since = Some(now);
-            return self.set(None);
+            return self.set(now, 1.0);
+        }
+        if let Some(&(_, before)) = self.samples.back() {
+            let rise = buffered - before;
+            if rise > 0.3 {
+                self.part = Some(self.part.map_or(rise, |part| part * 0.7 + rise * 0.3));
+            }
         }
         let since = *self.since.get_or_insert(now);
         self.samples.push_back((now, buffered));
-        while self.samples.front().is_some_and(|(at, _)| now.duration_since(*at) > Self::WINDOW) {
+        let window = self.window();
+        while self.samples.front().is_some_and(|(at, _)| now.duration_since(*at) > window) {
             self.samples.pop_front();
         }
-        if self.fast() && buffered < Self::MARGIN {
-            return self.set(None);
-        }
-        if now.duration_since(since) < Self::WINDOW {
+        if now.duration_since(since) < window {
             return None;
         }
-        let spare = self.samples.iter().map(|(_, s)| *s).fold(f64::MAX, f64::min) - Self::MARGIN;
-        if !self.fast() && spare < Self::START_OVER {
+        let lowest = self.samples.iter().map(|(_, s)| *s).fold(f64::MAX, f64::min);
+        let off = lowest - self.margin();
+        let target = if off.abs() < Self::CLOSE_ENOUGH {
+            1.0
+        } else {
+            (1.0 + off * Self::PER_SECOND).clamp(Self::SLOWEST, Self::FASTEST)
+        };
+        let since_change = self.changed.map_or(1.0, |at| now.duration_since(at).as_secs_f64());
+        let step = (Self::GLIDE * since_change).min(Self::GLIDE * 2.0);
+        let speed = self.speed + (target - self.speed).clamp(-step, step);
+        // Small steps only, in thousandths.
+        let speed = (speed * 1000.0).round() / 1000.0;
+        if speed == self.speed {
             return None;
         }
-        let speed = Self::SPEEDS.iter().find(|(over, _)| spare > *over).map(|(_, speed)| *speed);
-        // Fast already: down to the margin before going back to normal.
-        self.set(speed.or(self.speed))
+        self.set(now, speed)
     }
 
-    fn set(&mut self, speed: Option<f64>) -> Option<f64> {
+    fn set(&mut self, now: Instant, speed: f64) -> Option<f64> {
         (self.speed != speed).then(|| {
             self.speed = speed;
-            speed.unwrap_or(1.0)
+            self.changed = Some(now);
+            speed
         })
     }
 }
@@ -565,34 +607,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn live_streams_catch_up_to_a_safe_margin() {
+    fn live_streams_glide_to_a_safe_margin() {
         let start = Instant::now();
         let at = |s: f64| start + Duration::from_secs_f64(s);
         // Parts of 2 s arriving as they're due: in hand, low to low + 2.
-        let sawtooth = |t: f64, low: f64| if t % 2.0 == 0.0 { low + 2.0 } else { low };
+        let sawtooth = |t: f64, low: f64| if (t / 2.0).floor() % 2.0 == 0.0 { low + 2.0 } else { low };
+        let run = |c: &mut CatchUp, from: u32, to: u32, low: f64| {
+            let mut speeds = Vec::new();
+            for i in from * 4..to * 4 {
+                let t = i as f64 / 4.0;
+                if let Some(speed) = c.update(at(t), sawtooth(t, low)) {
+                    speeds.push(speed);
+                }
+            }
+            speeds
+        };
 
-        // 10 s to spare: fast, then less fast, then normal at the margin.
+        // 9 s more than the margin: speeds up, a little at a time.
         let mut c = CatchUp::default();
-        for t in 0..6 {
-            assert_eq!(c.update(at(t as f64), sawtooth(t as f64, 11.0)), None, "watches a moment first");
-        }
-        assert_eq!(c.update(at(6.0), 13.0), Some(1.15));
-        assert_eq!(c.update(at(7.0), 11.0), None);
-        assert_eq!(c.update(at(8.0), 2.5), Some(1.08), "less to go");
-        assert_eq!(c.update(at(14.0), 1.5), None);
-        assert_eq!(c.update(at(15.0), 0.9), Some(1.0), "down to the margin");
-        for t in 16..60 {
-            assert_eq!(c.update(at(t as f64), sawtooth(t as f64, 1.2)), None, "close enough");
-        }
+        let speeds = run(&mut c, 0, 60, 10.0);
+        assert!((c.part.unwrap() - 2.0).abs() < 0.1, "parts of {:?} s", c.part);
+        assert!(!speeds.is_empty());
+        assert!(speeds.windows(2).all(|w| (w[1] - w[0]).abs() <= 0.011), "glides: {speeds:?}");
+        assert_eq!(c.speed, CatchUp::FASTEST);
 
-        // Running dry starts over: no catching up right after.
+        // At the margin: normal speed again, gliding there.
+        let speeds = run(&mut c, 60, 120, 1.1);
+        assert_eq!(c.speed, 1.0, "{speeds:?}");
+
+        // Cutting it fine: a little slower.
         let mut c = CatchUp::default();
-        assert_eq!(c.update(at(0.0), 0.0), None);
-        for t in 1..6 {
-            assert_eq!(c.update(at(t as f64), 2.0), None);
-        }
-        assert_eq!(c.update(at(6.0), 2.0), Some(1.08));
-        assert_eq!(c.update(at(7.0), 0.0), Some(1.0));
+        run(&mut c, 0, 60, 0.4);
+        assert!(c.speed < 1.0 && c.speed >= CatchUp::SLOWEST, "{}", c.speed);
+
+        // Running dry: normal speed, and more in hand from then on.
+        assert_eq!(c.update(at(60.0), 0.0), Some(1.0));
+        assert_eq!(c.margin(), 1.5);
+        assert_eq!(c.update(at(60.1), 0.0), None, "nothing in hand yet: not counted twice");
     }
 
     #[test]
