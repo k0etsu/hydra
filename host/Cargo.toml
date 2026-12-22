@@ -44,12 +44,19 @@ windows = { version = "=0.61.3", features = [
     # webview.rs: links dragged in from other apps.
     "Win32_System_Ole",
     "Win32_System_SystemServices",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Memory",
+    "Win32_System_DataExchange",
     # gl.rs: the OpenGL context mpv draws with.
     "Win32_Graphics_OpenGL",
 ] }
 # The same version windows uses: webview.rs's drop target (#[implement]) needs it by name.
 windows-core = "=0.61.2"
 webview2-com = "0.38"
+
+[target.'cfg(windows)'.dev-dependencies]
+# webview.rs's tests: something to drag.
+windows = { version = "=0.61.3", features = ["Win32_UI_Shell_Common"] }
 
 [build-dependencies]
 # Compiles hydra.rc (the app icon) into the exe — see build.rs.

@@ -132,6 +132,7 @@ fn lookup_command(cmd: &str) -> Option<CommandFn> {
         "set_fullscreen" => window::set_fullscreen,
         "window_control" => window::window_control,
         "set_cursor_hidden" => webview::set_cursor_hidden,
+        "listen_for_drops" => webview::listen_for_drops,
         _ => return None,
     })
 }

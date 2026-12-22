@@ -9,6 +9,7 @@ import SettingsModal from "./components/SettingsModal.vue";
 import ShortcutsModal from "./components/ShortcutsModal.vue";
 import ContextMenu from "./components/ContextMenu.vue";
 import { tell } from "./log";
+import { Channel } from "./bridge";
 import { useShortcuts } from "./useShortcuts";
 import { useTileMenu } from "./useTileMenu";
 import { useUpdates } from "./useUpdates";
@@ -189,47 +190,37 @@ function onPaste(e: ClipboardEvent) {
 onMounted(() => window.addEventListener("paste", onPaste));
 onUnmounted(() => window.removeEventListener("paste", onPaste));
 
-// A link dragged in from a browser (webview.rs passes drags on): dropped on
-// a tile, it plays there instead; anywhere else, it's added. Every drag is
-// taken, even ones that can't be dropped, or the page would open what's
-// dropped in place of Hydra.
+// A link dragged in from a browser: dropped on a tile, it plays there
+// instead; anywhere else, it's added. The page sees the drag go by, to show
+// where it would go, and the host hands over what's dropped (webview.rs).
 const linkDrag = ref<{ over: string | null } | null>(null);
-let dragDepth = 0;
+// The drag left the window (or ended) unless it shows up again right away:
+// moving between elements leaves one before entering the next.
+let leftTimer: ReturnType<typeof setTimeout> | undefined;
+const LEFT_MS = 150;
 
-function droppable(e: DragEvent) {
-  const types = e.dataTransfer?.types ?? [];
-  return !settingsOpen.value && !shortcutsOpen.value && (types.includes("text/uri-list") || types.includes("text/plain"));
-}
-
-const tileAt = (e: DragEvent) => (e.target as Element).closest?.("[data-tile-id]")?.getAttribute("data-tile-id") ?? null;
-
-function onDragEnter() {
-  dragDepth++;
-}
+const anyDialog = () => settingsOpen.value || shortcutsOpen.value;
+const tileAt = (el: Element | null) => el?.closest("[data-tile-id]")?.getAttribute("data-tile-id") ?? null;
 
 function onDragOver(e: DragEvent) {
+  // Never open what's dragged in in Hydra's place.
   e.preventDefault();
-  const ok = droppable(e);
-  if (e.dataTransfer) e.dataTransfer.dropEffect = !ok ? "none" : /copy|all|uninit/i.test(e.dataTransfer.effectAllowed) ? "copy" : "link";
-  linkDrag.value = ok ? { over: tileAt(e) } : null;
+  clearTimeout(leftTimer);
+  const types = e.dataTransfer?.types ?? [];
+  const text = types.includes("text/uri-list") || types.includes("text/plain");
+  linkDrag.value = text && !anyDialog() ? { over: tileAt(e.target as Element) } : null;
 }
 
 function onDragLeave() {
-  if (--dragDepth <= 0) {
-    dragDepth = 0;
-    linkDrag.value = null;
-  }
+  clearTimeout(leftTimer);
+  leftTimer = setTimeout(() => (linkDrag.value = null), LEFT_MS);
 }
 
-function onDrop(e: DragEvent) {
-  e.preventDefault();
-  dragDepth = 0;
+function dropped(text: string, tile: string | null) {
+  clearTimeout(leftTimer);
   linkDrag.value = null;
-  if (!droppable(e)) return;
-  const links = e.dataTransfer?.getData("text/uri-list").split(/\r?\n/).filter((l) => !l.startsWith("#")).join("\n");
-  const found = readStreams(links || (e.dataTransfer?.getData("text/plain") ?? ""));
-  if (!found) return;
-  const tile = tileAt(e);
+  const found = readStreams(text);
+  if (!found || anyDialog()) return;
   // Dragged on purpose: a name counts too.
   if (!tile || found.items.length > 1) return addFound({ ...found, sure: true });
   void tileActions.replaceStream(tile, ...parseInput(found.items[0]), (newId) => {
@@ -237,9 +228,25 @@ function onDrop(e: DragEvent) {
   });
 }
 
-const dragEvents = { dragenter: onDragEnter, dragover: onDragOver, dragleave: onDragLeave, drop: onDrop } as const;
+const drops = new Channel<{ text: string; x: number; y: number }>();
+drops.onmessage = ({ text, x, y }) =>
+  dropped(text, tileAt(document.elementFromPoint(x / devicePixelRatio, y / devicePixelRatio)));
+onMounted(() => void tell("listen_for_drops", { channel: drops }));
+
+// The page's own drop only comes from DevTools (the smoke test): the host
+// keeps the real ones.
+function onDrop(e: DragEvent) {
+  e.preventDefault();
+  const links = e.dataTransfer?.getData("text/uri-list").split(/\r?\n/).filter((l) => !l.startsWith("#")).join("\n");
+  dropped(links || (e.dataTransfer?.getData("text/plain") ?? ""), tileAt(e.target as Element));
+}
+
+const dragEvents = { dragenter: onDragOver, dragover: onDragOver, dragleave: onDragLeave, drop: onDrop } as const;
 onMounted(() => Object.entries(dragEvents).forEach(([name, f]) => window.addEventListener(name, f as EventListener)));
-onUnmounted(() => Object.entries(dragEvents).forEach(([name, f]) => window.removeEventListener(name, f as EventListener)));
+onUnmounted(() => {
+  Object.entries(dragEvents).forEach(([name, f]) => window.removeEventListener(name, f as EventListener));
+  clearTimeout(leftTimer);
+});
 
 // A press anywhere outside the favorites panel closes it. The ☰ button
 // toggles it itself, so it's left out. The press still does its normal job

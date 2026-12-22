@@ -3,17 +3,22 @@
 //! videos can go right below the page. In return, everything Windows would
 //! send to that window (mouse, focus, cursor, size) is passed on from here.
 
-use std::cell::RefCell;
-use std::sync::{mpsc, Arc};
+use std::cell::{Cell, RefCell};
+use std::sync::{mpsc, Arc, Mutex};
 
 use serde_json::Value;
 use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
-use windows::core::{implement, Interface, Ref, HSTRING, PCWSTR};
+use windows::core::{implement, w, Interface, Ref, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, POINTL, RECT, WPARAM};
 use windows::Win32::Graphics::DirectComposition::IDCompositionVisual;
 use windows::Win32::Graphics::Gdi::ScreenToClient;
-use windows::Win32::System::Com::IDataObject;
-use windows::Win32::System::Ole::{IDropTarget, IDropTarget_Impl, OleInitialize, RegisterDragDrop, RevokeDragDrop, DROPEFFECT};
+use windows::Win32::System::Com::{IDataObject, DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL};
+use windows::Win32::System::DataExchange::RegisterClipboardFormatW;
+use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+use windows::Win32::System::Ole::{
+    IDropTarget, IDropTarget_Impl, OleInitialize, RegisterDragDrop, ReleaseStgMedium, RevokeDragDrop, CF_UNICODETEXT,
+    DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_NONE,
+};
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -125,48 +130,150 @@ pub fn close(hwnd: HWND) {
     HOST.with(|host| *host.borrow_mut() = None);
 }
 
-/// Links dragged in from a browser go to the page (App.vue), like the
-/// mouse does: Windows tells the window, which has to pass it on.
+/// Links dragged in from a browser. WebView2 hears about the drag like it
+/// does the mouse, so the page can show where it would go, but not about
+/// the drop: it can turn one into a cancelled drag. The link goes to the
+/// page from here instead, on the channel listen_for_drops gave.
 fn accept_drops(hwnd: HWND) {
-    let target: IDropTarget = DropTarget(hwnd).into();
+    let target: IDropTarget = DropTarget { hwnd, effect: Cell::new(DROPEFFECT_NONE) }.into();
     if let Err(e) = unsafe { OleInitialize(None).and_then(|()| RegisterDragDrop(hwnd, &target)) } {
         crate::log!("[webview] dropping links in won't work: {e}");
     }
 }
 
+static DROPS: Mutex<Option<(Bridge, u32)>> = Mutex::new(None);
+
+#[derive(serde::Deserialize)]
+struct ListenArgs {
+    channel: u32,
+}
+
+/// Where dropped text goes: {text, x, y}, the point in the page's pixels
+/// times the window's scale.
+pub fn listen_for_drops(_state: &AppState, bridge: &Bridge, args: Value) -> std::result::Result<Value, String> {
+    let a: ListenArgs = arg(args)?;
+    *DROPS.lock().unwrap() = Some((bridge.clone(), a.channel));
+    Ok(Value::Null)
+}
+
+/// What a browser gives for a dragged link (or text): the link, or the text.
+fn dropped_text(data: &IDataObject) -> Option<String> {
+    let link = unsafe { RegisterClipboardFormatW(w!("UniformResourceLocatorW")) } as u16;
+    [link, CF_UNICODETEXT.0].into_iter().find_map(|format| unsafe {
+        let wanted = FORMATETC {
+            cfFormat: format,
+            ptd: std::ptr::null_mut(),
+            dwAspect: DVASPECT_CONTENT.0,
+            lindex: -1,
+            tymed: TYMED_HGLOBAL.0 as u32,
+        };
+        let mut medium = data.GetData(&wanted).ok()?;
+        let global = medium.u.hGlobal;
+        let chars = GlobalLock(global) as *const u16;
+        let text = (!chars.is_null()).then(|| {
+            let all = std::slice::from_raw_parts(chars, GlobalSize(global) / 2);
+            String::from_utf16_lossy(&all[..all.iter().position(|&c| c == 0).unwrap_or(all.len())])
+        });
+        let _ = GlobalUnlock(global);
+        ReleaseStgMedium(&mut medium);
+        text.filter(|t| !t.trim().is_empty())
+    })
+}
+
 #[implement(IDropTarget)]
-struct DropTarget(HWND);
+struct DropTarget {
+    hwnd: HWND,
+    /// What the drag gets: copy (or link, if that's all the source allows)
+    /// when it carries text, otherwise nothing.
+    effect: Cell<DROPEFFECT>,
+}
 
 impl DropTarget {
-    /// The page's controller, and a point on the screen in the page's terms.
-    fn forward(&self, pt: &POINTL, f: impl FnOnce(&ICoreWebView2CompositionController3, POINT) -> windows::core::Result<()>) -> windows::core::Result<()> {
+    fn client(&self, pt: &POINTL) -> POINT {
         let mut point = POINT { x: pt.x, y: pt.y };
-        unsafe { let _ = ScreenToClient(self.0, &mut point); }
-        HOST.with(|host| match host.borrow().as_ref() {
-            Some((composition_controller, _)) => f(&composition_controller.cast()?, point),
-            None => Ok(()),
-        })
+        unsafe { let _ = ScreenToClient(self.hwnd, &mut point); }
+        point
+    }
+
+    /// Tells WebView2, which only shows the drag. What it would make of the
+    /// drag doesn't count.
+    fn tell_page(&self, f: impl FnOnce(&ICoreWebView2CompositionController3, *mut u32) -> windows::core::Result<()>) {
+        HOST.with(|host| {
+            if let Some(c) = host.borrow().as_ref().and_then(|(c, _)| c.cast().ok()) {
+                let mut ignored = DROPEFFECT_COPY.0;
+                let _ = f(&c, &mut ignored);
+            }
+        });
     }
 }
 
 impl IDropTarget_Impl for DropTarget_Impl {
     fn DragEnter(&self, data: Ref<'_, IDataObject>, keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> windows::core::Result<()> {
-        self.forward(pt, |c, point| unsafe { c.DragEnter(data.as_ref(), keys.0, point, effect.cast()) })
+        let allowed = unsafe { *effect };
+        let text = data.as_ref().and_then(dropped_text).is_some();
+        self.effect.set(match () {
+            _ if !text => DROPEFFECT_NONE,
+            _ if allowed.0 & DROPEFFECT_COPY.0 != 0 => DROPEFFECT_COPY,
+            _ if allowed.0 & DROPEFFECT_LINK.0 != 0 => DROPEFFECT_LINK,
+            _ => DROPEFFECT_NONE,
+        });
+        let point = self.client(pt);
+        self.tell_page(|c, ignored| unsafe { c.DragEnter(data.as_ref(), keys.0, point, ignored) });
+        unsafe { *effect = self.effect.get() };
+        Ok(())
     }
 
     fn DragOver(&self, keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> windows::core::Result<()> {
-        self.forward(pt, |c, point| unsafe { c.DragOver(keys.0, point, effect.cast()) })
+        let point = self.client(pt);
+        self.tell_page(|c, ignored| unsafe { c.DragOver(keys.0, point, ignored) });
+        unsafe { *effect = self.effect.get() };
+        Ok(())
     }
 
     fn DragLeave(&self) -> windows::core::Result<()> {
-        HOST.with(|host| match host.borrow().as_ref() {
-            Some((composition_controller, _)) => unsafe { composition_controller.cast::<ICoreWebView2CompositionController3>()?.DragLeave() },
-            None => Ok(()),
-        })
+        self.tell_page(|c, _| unsafe { c.DragLeave() });
+        Ok(())
     }
 
-    fn Drop(&self, data: Ref<'_, IDataObject>, keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> windows::core::Result<()> {
-        self.forward(pt, |c, point| unsafe { c.Drop(data.as_ref(), keys.0, point, effect.cast()) })
+    fn Drop(&self, data: Ref<'_, IDataObject>, _keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> windows::core::Result<()> {
+        self.tell_page(|c, _| unsafe { c.DragLeave() });
+        let point = self.client(pt);
+        if let (Some(text), Some((bridge, channel))) = (data.as_ref().and_then(dropped_text), DROPS.lock().unwrap().as_ref()) {
+            bridge.send_event(*channel, serde_json::json!({ "text": text, "x": point.x, "y": point.y }));
+        }
+        unsafe { *effect = self.effect.get() };
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::System::Com::STGMEDIUM;
+    use windows::Win32::System::Memory::{GlobalAlloc, GMEM_MOVEABLE};
+    use windows::Win32::UI::Shell::SHCreateDataObject;
+
+    fn dragged(format: u16, text: &str) -> IDataObject {
+        unsafe {
+            let data: IDataObject = SHCreateDataObject(None, None, None::<&IDataObject>).unwrap();
+            let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
+            let global = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2).unwrap();
+            std::ptr::copy_nonoverlapping(wide.as_ptr(), GlobalLock(global) as *mut u16, wide.len());
+            let _ = GlobalUnlock(global);
+            let format = FORMATETC { cfFormat: format, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
+            let mut medium = STGMEDIUM { tymed: TYMED_HGLOBAL.0 as u32, ..Default::default() };
+            medium.u.hGlobal = global;
+            data.SetData(&format, &medium, true).unwrap();
+            data
+        }
+    }
+
+    #[test]
+    fn reads_dragged_links_and_text() {
+        let link = unsafe { RegisterClipboardFormatW(w!("UniformResourceLocatorW")) } as u16;
+        assert_eq!(dropped_text(&dragged(link, "https://www.twitch.tv/xqc")).as_deref(), Some("https://www.twitch.tv/xqc"));
+        assert_eq!(dropped_text(&dragged(CF_UNICODETEXT.0, "xqc, shroud")).as_deref(), Some("xqc, shroud"));
+        assert_eq!(dropped_text(&dragged(CF_UNICODETEXT.0, " ")), None);
     }
 }
 
