@@ -506,7 +506,9 @@ impl Default for CatchUp {
 
 impl CatchUp {
     /// Seconds kept in hand, so a part of the stream that comes late
-    /// doesn't make it stop, at first and at most.
+    /// doesn't make it stop: at first half a part, between these, and at
+    /// most MOST_MARGIN after running dry.
+    const LEAST_MARGIN: f64 = 0.5;
     const MARGIN: f64 = 1.0;
     const MOST_MARGIN: f64 = 3.0;
     /// Speed per second of difference from the margin, within these limits.
@@ -514,12 +516,13 @@ impl CatchUp {
     const SLOWEST: f64 = 0.97;
     const FASTEST: f64 = 1.08;
     /// Closer to the margin than this is close enough.
-    const CLOSE_ENOUGH: f64 = 0.25;
+    const CLOSE_ENOUGH: f64 = 0.15;
     /// How much the speed can change per second.
     const GLIDE: f64 = 0.005;
 
     fn margin(&self) -> f64 {
-        Self::MARGIN + self.extra
+        let first = self.part.map_or(Self::MARGIN, |part| (part / 2.0).clamp(Self::LEAST_MARGIN, Self::MARGIN));
+        (first + self.extra).min(Self::MOST_MARGIN)
     }
 
     /// Watched over this long: two and a half parts.
@@ -533,7 +536,7 @@ impl CatchUp {
             // Ran dry (not just before the first part): keep more in hand,
             // and watch afresh.
             if !self.samples.is_empty() {
-                self.extra = (self.extra + 0.5).min(Self::MOST_MARGIN - Self::MARGIN);
+                self.extra = (self.extra + 0.5).min(Self::MOST_MARGIN - Self::LEAST_MARGIN);
                 crate::log!("[player] a live stream ran dry; keeping {:.1}s in hand", self.margin());
             }
             self.samples.clear();
@@ -641,9 +644,14 @@ mod tests {
         assert!(c.speed < 1.0 && c.speed >= CatchUp::SLOWEST, "{}", c.speed);
 
         // Running dry: normal speed, and more in hand from then on.
+        assert_eq!(c.margin(), 1.0, "half a part, of 2 s");
         assert_eq!(c.update(at(60.0), 0.0), Some(1.0));
         assert_eq!(c.margin(), 1.5);
         assert_eq!(c.update(at(60.1), 0.0), None, "nothing in hand yet: not counted twice");
+        // Short parts: a smaller margin.
+        c.part = Some(1.0);
+        c.extra = 0.0;
+        assert_eq!(c.margin(), CatchUp::LEAST_MARGIN);
     }
 
     #[test]
