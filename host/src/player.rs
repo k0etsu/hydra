@@ -386,6 +386,10 @@ impl Events<'_> {
                 self.errors.clear();
                 self.send(PlayerEvent::FileLoaded);
                 self.ytdl_details(mpv);
+                if let Some(id) = mpv.get("track-list").as_deref().and_then(original_audio) {
+                    crate::log!("[player] playing the original audio (track {id}), not a dub");
+                    let _ = mpv.set("aid", &id.to_string());
+                }
             }
             Event::EndFile { failed: true } => self.fail(),
             Event::Property { name, value: Value::Double(seconds) } if name == "demuxer-cache-duration" => {
@@ -610,6 +614,25 @@ impl PositionThrottle {
     }
 }
 
+/// The audio track to switch to, if the one playing isn't the original. Some
+/// YouTube videos come with dubs YouTube made itself ("… - dubbed-auto"),
+/// which the master manifest lists first; a browser plays the original
+/// ("… - original").
+fn original_audio(tracks: &str) -> Option<i64> {
+    let tracks: serde_json::Value = serde_json::from_str(tracks).ok()?;
+    let audio: Vec<_> = tracks.as_array()?.iter().filter(|t| t["type"] == "audio").collect();
+    let title = |t: &&serde_json::Value| t["title"].as_str().unwrap_or_default().to_owned();
+    let original = audio.iter().find(|t| title(t).ends_with("- original"));
+    let undubbed = || audio.iter().find(|t| !title(t).contains("dubbed"));
+    let selected = audio.iter().find(|t| t["selected"] == true);
+    let wanted = match selected {
+        Some(s) if original.is_some() => original.filter(|o| o["id"] != s["id"])?,
+        Some(s) if title(s).contains("dubbed") => undubbed()?,
+        _ => return None,
+    };
+    wanted["id"].as_i64()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -673,5 +696,24 @@ mod tests {
         assert!(t.should_send(5.0), "a skip back");
         std::thread::sleep(Duration::from_millis(520));
         assert!(t.should_send(5.5));
+    }
+
+    #[test]
+    fn plays_the_original_audio_not_a_dub() {
+        let tracks = |list: &[(i64, &str, bool)]| {
+            let list: Vec<_> = list
+                .iter()
+                .map(|(id, title, selected)| serde_json::json!({ "id": id, "type": "audio", "title": title, "selected": selected }))
+                .chain([serde_json::json!({ "id": 1, "type": "video", "selected": true })])
+                .collect();
+            serde_json::Value::from(list).to_string()
+        };
+        let dubbed = [(9, "Deutsch (Deutschland) - dubbed-auto", true), (10, "es-US - dubbed-auto", false), (16, "American English - original", false)];
+        assert_eq!(original_audio(&tracks(&dubbed)), Some(16));
+        let unmarked = [(1, "Deutsch - dubbed-auto", true), (2, "English", false)];
+        assert_eq!(original_audio(&tracks(&unmarked)), Some(2));
+        assert_eq!(original_audio(&tracks(&[(16, "American English - original", true), (9, "Deutsch - dubbed-auto", false)])), None);
+        assert_eq!(original_audio(&tracks(&[(1, "", true)])), None);
+        assert_eq!(original_audio(&tracks(&[])), None);
     }
 }

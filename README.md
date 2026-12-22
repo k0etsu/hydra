@@ -117,6 +117,9 @@ The line along the bottom of a tile marks it as a video and shows how far in you
 streams don't have one. Point at it to see times, and click or drag to jump. A paused video
 shows its length in the corner, and the hover bar shows the position and length.
 
+Some YouTube videos come with dubs YouTube made automatically. Hydra always plays the
+original audio, as your browser does.
+
 Hydra remembers where you were in a video. After a restart, or when you add the same video
 again, it's back at that point, paused. One you watched for less than a minute, or to the end,
 starts from the beginning. If the link you add has a time in it (`t=1h2m5s`), it starts there.
