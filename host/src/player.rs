@@ -481,7 +481,8 @@ impl Events<'_> {
 /// closer to live it could be. Watched over a few parts (their length is
 /// measured from those jumps), the speed follows how far that is from the
 /// margin: a little faster when it could be closer, a little slower when
-/// it's cutting it fine (some streams come in a bit slower than real time).
+/// it's cutting it fine (some streams come in a bit slower than real time,
+/// and a late part would make them stop).
 /// The speed only ever glides, so the sound doesn't jump; mpv keeps the
 /// pitch. Each time a stream runs dry anyway, it keeps more in hand.
 struct CatchUp {
@@ -560,7 +561,11 @@ impl CatchUp {
         }
         let lowest = self.samples.iter().map(|(_, s)| *s).fold(f64::MAX, f64::min);
         let off = lowest - self.margin();
-        let target = if off.abs() < Self::CLOSE_ENOUGH {
+        // A stream that comes in steadily rather than in parts (a Twitch
+        // relay) can be low on what's in hand and still fine: it's only
+        // held back once it has run dry.
+        let at_risk = self.part.is_some() || self.extra > 0.0;
+        let target = if off.abs() < Self::CLOSE_ENOUGH || (off < 0.0 && !at_risk) {
             1.0
         } else {
             (1.0 + off * Self::PER_SECOND).clamp(Self::SLOWEST, Self::FASTEST)
@@ -648,6 +653,11 @@ mod tests {
         assert_eq!(c.update(at(60.0), 0.0), Some(1.0));
         assert_eq!(c.margin(), 1.5);
         assert_eq!(c.update(at(60.1), 0.0), None, "nothing in hand yet: not counted twice");
+        // Coming in steadily, with little in hand: no reason to hold back.
+        let mut steady = CatchUp::default();
+        for i in 0..240 {
+            assert_eq!(steady.update(at(i as f64 / 4.0), 0.6), None);
+        }
         // Short parts: a smaller margin.
         c.part = Some(1.0);
         c.extra = 0.0;
