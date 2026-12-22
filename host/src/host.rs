@@ -120,7 +120,7 @@ pub fn run(ui: Ui, state: Arc<AppState>) -> windows::core::Result<()> {
 
     window::connect(None);
     QUEUES.set(None);
-    webview::close();
+    webview::close(hwnd);
     unsafe {
         let _ = DestroyWindow(hwnd);
     }

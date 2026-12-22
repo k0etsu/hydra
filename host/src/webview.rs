@@ -8,10 +8,13 @@ use std::sync::{mpsc, Arc};
 
 use serde_json::Value;
 use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
-use windows::core::{Interface, HSTRING, PCWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::core::{implement, Interface, Ref, HSTRING, PCWSTR};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, POINTL, RECT, WPARAM};
 use windows::Win32::Graphics::DirectComposition::IDCompositionVisual;
 use windows::Win32::Graphics::Gdi::ScreenToClient;
+use windows::Win32::System::Com::IDataObject;
+use windows::Win32::System::Ole::{IDropTarget, IDropTarget_Impl, OleInitialize, RegisterDragDrop, RevokeDragDrop, DROPEFFECT};
+use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClientRect, LoadCursorW, PostMessageW, SetCursor, HCURSOR, IDC_ARROW, WM_APP, WM_MOUSEWHEEL,
@@ -72,6 +75,7 @@ pub fn create(hwnd: HWND, layer: &IDCompositionVisual) -> webview2_com::Result<I
         settings.SetAreDevToolsEnabled(cfg!(debug_assertions))?;
         HOST.with(|host| *host.borrow_mut() = Some((composition_controller, controller)));
         fit(hwnd);
+        accept_drops(hwnd);
         Ok(webview)
     }
 }
@@ -116,8 +120,54 @@ pub fn load(webview: &ICoreWebView2, ui: Ui, state: Arc<AppState>, bridge: Bridg
     Ok(())
 }
 
-pub fn close() {
+pub fn close(hwnd: HWND) {
+    unsafe { let _ = RevokeDragDrop(hwnd); }
     HOST.with(|host| *host.borrow_mut() = None);
+}
+
+/// Links dragged in from a browser go to the page (App.vue), like the
+/// mouse does: Windows tells the window, which has to pass it on.
+fn accept_drops(hwnd: HWND) {
+    let target: IDropTarget = DropTarget(hwnd).into();
+    if let Err(e) = unsafe { OleInitialize(None).and_then(|()| RegisterDragDrop(hwnd, &target)) } {
+        crate::log!("[webview] dropping links in won't work: {e}");
+    }
+}
+
+#[implement(IDropTarget)]
+struct DropTarget(HWND);
+
+impl DropTarget {
+    /// The page's controller, and a point on the screen in the page's terms.
+    fn forward(&self, pt: &POINTL, f: impl FnOnce(&ICoreWebView2CompositionController3, POINT) -> windows::core::Result<()>) -> windows::core::Result<()> {
+        let mut point = POINT { x: pt.x, y: pt.y };
+        unsafe { let _ = ScreenToClient(self.0, &mut point); }
+        HOST.with(|host| match host.borrow().as_ref() {
+            Some((composition_controller, _)) => f(&composition_controller.cast()?, point),
+            None => Ok(()),
+        })
+    }
+}
+
+impl IDropTarget_Impl for DropTarget_Impl {
+    fn DragEnter(&self, data: Ref<'_, IDataObject>, keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> windows::core::Result<()> {
+        self.forward(pt, |c, point| unsafe { c.DragEnter(data.as_ref(), keys.0, point, effect.cast()) })
+    }
+
+    fn DragOver(&self, keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> windows::core::Result<()> {
+        self.forward(pt, |c, point| unsafe { c.DragOver(keys.0, point, effect.cast()) })
+    }
+
+    fn DragLeave(&self) -> windows::core::Result<()> {
+        HOST.with(|host| match host.borrow().as_ref() {
+            Some((composition_controller, _)) => unsafe { composition_controller.cast::<ICoreWebView2CompositionController3>()?.DragLeave() },
+            None => Ok(()),
+        })
+    }
+
+    fn Drop(&self, data: Ref<'_, IDataObject>, keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> windows::core::Result<()> {
+        self.forward(pt, |c, point| unsafe { c.Drop(data.as_ref(), keys.0, point, effect.cast()) })
+    }
 }
 
 /// The window has the keyboard: give it to the page.

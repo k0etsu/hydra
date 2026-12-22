@@ -41,9 +41,14 @@ windows = { version = "=0.61.3", features = [
     "Win32_System_SystemInformation",
     # webview.rs: TrackMouseEvent, so the page hears when the mouse leaves.
     "Win32_UI_Input_KeyboardAndMouse",
+    # webview.rs: links dragged in from other apps.
+    "Win32_System_Ole",
+    "Win32_System_SystemServices",
     # gl.rs: the OpenGL context mpv draws with.
     "Win32_Graphics_OpenGL",
 ] }
+# The same version windows uses: webview.rs's drop target (#[implement]) needs it by name.
+windows-core = "=0.61.2"
 webview2-com = "0.38"
 
 [build-dependencies]
