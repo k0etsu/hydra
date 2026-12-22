@@ -411,12 +411,12 @@ impl Events<'_> {
         if !self.live || self.paused {
             return;
         }
-        if let Some(fast) = self.catch_up.update(Instant::now(), seconds) {
-            let _ = mpv.set("speed", if fast { CATCH_UP_SPEED } else { "1" });
+        if let Some(speed) = self.catch_up.update(Instant::now(), seconds) {
+            let _ = mpv.set("speed", &speed.to_string());
         }
         if self.buffer_sent.is_none_or(|at| at.elapsed() >= Duration::from_secs(1)) {
             self.buffer_sent = Some(Instant::now());
-            self.send(PlayerEvent::Buffer { seconds, catching_up: self.catch_up.fast });
+            self.send(PlayerEvent::Buffer { seconds, catching_up: self.catch_up.fast() });
         }
     }
 
@@ -472,57 +472,70 @@ impl Events<'_> {
     }
 }
 
-/// How fast a live stream plays to catch up: hard to notice, and mpv keeps
-/// the pitch.
-const CATCH_UP_SPEED: &str = "1.08";
-
 /// Live streams fall behind: mpv starts a few seconds back from the newest
 /// part, and each time it runs dry, the stream picks up from where it was.
-/// This watches what mpv has that hasn't played yet. If over a while that
-/// never got below a safe margin, the stream could be that much closer to
-/// live, so it plays a little fast until it's down to the margin.
+/// This watches what mpv has that hasn't played yet. If over a few seconds
+/// that never got below a safe margin, the stream could be that much closer
+/// to live, so it plays faster until it's down to the margin: noticeably when
+/// it's far behind, hardly for the last bit. mpv keeps the pitch.
 #[derive(Default)]
 struct CatchUp {
     /// What was buffered when, over the last WINDOW.
     samples: VecDeque<(Instant, f64)>,
     /// Since when it's been watching (again).
     since: Option<Instant>,
-    fast: bool,
+    /// The speed it's playing at.
+    speed: Option<f64>,
 }
 
 impl CatchUp {
-    const WINDOW: Duration = Duration::from_secs(20);
+    /// Long enough to see the lowest point of most streams, just before their
+    /// next part comes in.
+    const WINDOW: Duration = Duration::from_secs(6);
     /// Seconds kept in hand, so a part of the stream that comes late
     /// doesn't make it stop.
-    const MARGIN: f64 = 1.5;
+    const MARGIN: f64 = 1.0;
+    /// Catching up starts when it could be this much closer.
+    const START_OVER: f64 = 0.5;
+    /// (more to catch up on than, speed)
+    const SPEEDS: [(f64, f64); 2] = [(2.0, 1.15), (0.0, 1.08)];
 
-    /// Returns whether to play fast, when that changes.
-    fn update(&mut self, now: Instant, buffered: f64) -> Option<bool> {
+    fn fast(&self) -> bool {
+        self.speed.is_some()
+    }
+
+    /// Returns the speed to play at, when that changes.
+    fn update(&mut self, now: Instant, buffered: f64) -> Option<f64> {
         if buffered < 0.1 {
             // Ran dry: it's as close as it gets for now. Watch afresh.
             self.samples.clear();
             self.since = Some(now);
-            return self.set(false);
+            return self.set(None);
         }
         let since = *self.since.get_or_insert(now);
         self.samples.push_back((now, buffered));
         while self.samples.front().is_some_and(|(at, _)| now.duration_since(*at) > Self::WINDOW) {
             self.samples.pop_front();
         }
-        if self.fast {
-            return if buffered < Self::MARGIN { self.set(false) } else { None };
+        if self.fast() && buffered < Self::MARGIN {
+            return self.set(None);
         }
-        let lowest = self.samples.iter().map(|(_, s)| *s).fold(f64::MAX, f64::min);
-        if now.duration_since(since) >= Self::WINDOW && lowest > Self::MARGIN + 0.5 {
-            return self.set(true);
+        if now.duration_since(since) < Self::WINDOW {
+            return None;
         }
-        None
+        let spare = self.samples.iter().map(|(_, s)| *s).fold(f64::MAX, f64::min) - Self::MARGIN;
+        if !self.fast() && spare < Self::START_OVER {
+            return None;
+        }
+        let speed = Self::SPEEDS.iter().find(|(over, _)| spare > *over).map(|(_, speed)| *speed);
+        // Fast already: down to the margin before going back to normal.
+        self.set(speed.or(self.speed))
     }
 
-    fn set(&mut self, fast: bool) -> Option<bool> {
-        (self.fast != fast).then(|| {
-            self.fast = fast;
-            fast
+    fn set(&mut self, speed: Option<f64>) -> Option<f64> {
+        (self.speed != speed).then(|| {
+            self.speed = speed;
+            speed.unwrap_or(1.0)
         })
     }
 }
@@ -555,26 +568,31 @@ mod tests {
     fn live_streams_catch_up_to_a_safe_margin() {
         let start = Instant::now();
         let at = |s: f64| start + Duration::from_secs_f64(s);
-        let mut c = CatchUp::default();
-        // Parts of 2 s arriving as they're due, 4-6 s in hand: 2.5 s to spare.
+        // Parts of 2 s arriving as they're due: in hand, low to low + 2.
         let sawtooth = |t: f64, low: f64| if t % 2.0 == 0.0 { low + 2.0 } else { low };
-        for t in 0..20 {
-            assert_eq!(c.update(at(t as f64), sawtooth(t as f64, 4.0)), None, "watches a while first");
+
+        // 10 s to spare: fast, then less fast, then normal at the margin.
+        let mut c = CatchUp::default();
+        for t in 0..6 {
+            assert_eq!(c.update(at(t as f64), sawtooth(t as f64, 11.0)), None, "watches a moment first");
         }
-        assert_eq!(c.update(at(20.0), 6.0), Some(true));
-        assert_eq!(c.update(at(21.0), 3.0), None);
-        assert_eq!(c.update(at(22.0), 1.4), Some(false), "down to the margin");
-        for t in 23..60 {
-            assert_eq!(c.update(at(t as f64), sawtooth(t as f64, 1.4)), None, "close enough");
+        assert_eq!(c.update(at(6.0), 13.0), Some(1.15));
+        assert_eq!(c.update(at(7.0), 11.0), None);
+        assert_eq!(c.update(at(8.0), 2.5), Some(1.08), "less to go");
+        assert_eq!(c.update(at(14.0), 1.5), None);
+        assert_eq!(c.update(at(15.0), 0.9), Some(1.0), "down to the margin");
+        for t in 16..60 {
+            assert_eq!(c.update(at(t as f64), sawtooth(t as f64, 1.2)), None, "close enough");
         }
+
         // Running dry starts over: no catching up right after.
         let mut c = CatchUp::default();
         assert_eq!(c.update(at(0.0), 0.0), None);
-        for t in 1..20 {
-            assert_eq!(c.update(at(t as f64), 5.0), None);
+        for t in 1..6 {
+            assert_eq!(c.update(at(t as f64), 2.0), None);
         }
-        assert_eq!(c.update(at(20.0), 5.0), Some(true));
-        assert_eq!(c.update(at(21.0), 0.0), Some(false));
+        assert_eq!(c.update(at(6.0), 2.0), Some(1.08));
+        assert_eq!(c.update(at(7.0), 0.0), Some(1.0));
     }
 
     #[test]

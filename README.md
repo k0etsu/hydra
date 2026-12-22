@@ -65,8 +65,9 @@ and goes back to waiting the same way. If a stream drops or stalls, Hydra reconn
 own.
 
 **Delay:** live streams play as close to live as they safely can. Twitch channels use Twitch's
-low-latency mode, as the Twitch site does. A stream that falls behind, after a hiccup say,
-plays a few percent faster until it's caught up, which is hard to notice.
+low-latency mode, as the Twitch site does. A stream that's behind, right after it opens or
+after a hiccup, plays faster (up to 15%, at the same pitch) until it's about a second from the
+newest part of the stream.
 
 **Twitch ads** are skipped. During an ad break the tile says so and holds the last picture;
 the stream comes back by itself once it's over.
