@@ -35,6 +35,13 @@ export interface TileState {
   paused?: boolean;
   // Brief feedback in the middle of the tile ("+5 s"); n restarts it.
   flash?: { text: string; n: number };
+  // A Twitch ad break, which Hydra skips: the stream stops until it's over.
+  // seconds: its length, 0 if not known.
+  adBreak?: { since: number; seconds: number };
+  // Live streams: seconds mpv has that haven't played yet, and whether it's
+  // playing a little fast to get closer to live (CatchUp in player.rs).
+  buffered?: number;
+  catchingUp?: boolean;
   // mpv's current decoder ("nvdec", "d3d11va-copy", ... or "no" for
   // software), shown with debug info on.
   decoder?: string;
@@ -60,6 +67,8 @@ export type PlayerEvent =
   | { event: "Qualities"; data: { heights: number[] } }
   | { event: "Height"; data: { lines: number } }
   | { event: "Decoder"; data: { hwdec: string } }
+  | { event: "AdBreak"; data: { seconds: number } }
+  | { event: "Buffer"; data: { seconds: number; catching_up: boolean } }
   | {
       event: "Metadata";
       data: { author: string | null; title: string | null; channel_url: string | null; live: boolean | null };
@@ -92,7 +101,18 @@ export function debugText(tile: TileState): string {
     tile.decoder === undefined
       ? tile.status === "playing" ? "decoder ?" : "not playing"
       : tile.decoder === "no" ? "software decode" : tile.decoder;
-  return `${renderer} · ${decoder}${tile.height ? ` · ${tile.height}p` : ""}`;
+  const buffer =
+    tile.live && tile.buffered !== undefined
+      ? ` · ${tile.buffered.toFixed(1)} s buffered${tile.catchingUp ? ", catching up" : ""}`
+      : "";
+  return `${renderer} · ${decoder}${tile.height ? ` · ${tile.height}p` : ""}${buffer}`;
+}
+
+/** Whether a tile is in an ad break (adBreak) that should be over by now,
+ * with some time to spare, or one of unknown length. */
+export function inAdBreak(tile: TileState, now = Date.now()): boolean {
+  if (!tile.adBreak) return false;
+  return now < tile.adBreak.since + ((tile.adBreak.seconds || 180) + 30) * 1000;
 }
 
 /** Short display name: the channel's own name once known, otherwise what

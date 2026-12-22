@@ -35,6 +35,9 @@ windows = { version = "=0.61.3", features = [
     "Win32_UI_HiDpi",
     "Win32_UI_Shell",
     "Win32_System_Threading",
+    # relay.rs: streamlink stops along with Hydra.
+    "Win32_System_JobObjects",
+    "Win32_Security",
     "Win32_System_SystemInformation",
     # webview.rs: TrackMouseEvent, so the page hears when the mouse leaves.
     "Win32_UI_Input_KeyboardAndMouse",

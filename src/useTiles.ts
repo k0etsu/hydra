@@ -5,7 +5,7 @@ import { isVideoLink, linkTime, videoKey, volumeKey } from "./links";
 import { log, logError, tell } from "./log";
 import { pickHeight } from "./quality";
 import { savedCompressed, savedPositions, savedQualities, savedVolumes, serializedSave } from "./saved";
-import { tileLabel, worthResuming, type PlayerEvent, type Platform, type TileState } from "./types";
+import { inAdBreak, tileLabel, worthResuming, type PlayerEvent, type Platform, type TileState } from "./types";
 import { showFrame, type Frame } from "./video";
 
 const RECONNECT_BASE_DELAY_MS = 3000;
@@ -14,6 +14,9 @@ const LOADING_TIMEOUT_MS = 15000;
 const OFFLINE_RECHECK_MS = 60000;
 // A playing tile whose position hasn't moved for this long has died quietly.
 const STALL_MS = 20000;
+// How long after an ad break starts the stream can still be playing what it
+// had before.
+const AD_BREAK_SETTLE_MS = 5000;
 // How far behind the saved position of a playing video can be.
 const SAVE_POSITION_MS = 5000;
 // What a new mpv player starts at.
@@ -116,6 +119,7 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
     for (const tile of tiles) {
       const moved = lastMoved.get(tile.id);
       if (tile.status !== "playing" || tile.paused || !moved || Date.now() - moved < STALL_MS) continue;
+      if (inAdBreak(tile)) continue;
       log(`${tile.channel}: stalled at ${tile.position}s`);
       lastMoved.delete(tile.id);
       void reload(tile.id, false);
@@ -254,6 +258,7 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
 
     tile.status = "loading";
     tile.errorMessage = undefined;
+    tile.adBreak = undefined;
     try {
       // Only confirms mpv's loadfile command was *issued* — actual playback
       // is confirmed by the FileLoaded event in handleEvent(), so status
@@ -280,7 +285,10 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
 
   function startLoadingTimeout(id: string) {
     loadingTimers.set(id, LOADING_TIMEOUT_MS, () => {
-      if (findTile(id)?.status === "loading") scheduleReconnect(id);
+      const tile = findTile(id);
+      // Twitch's ads before a stream: it starts once they're over.
+      if (tile?.status === "loading" && inAdBreak(tile)) startLoadingTimeout(id);
+      else if (tile?.status === "loading") scheduleReconnect(id);
     });
   }
 
@@ -316,7 +324,12 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
       // mpv loses the duration for a moment mid-skip; a video keeps its own.
       if (msg.data.seconds > 0 || tile.live !== false) tile.duration = msg.data.seconds;
     } else if (msg.event === "TimeUpdate") {
-      if (msg.data.seconds !== tile.position) lastMoved.set(id, Date.now());
+      if (msg.data.seconds !== tile.position) {
+        lastMoved.set(id, Date.now());
+        // Moving again after an ad break (the first seconds are what was
+        // already buffered).
+        if (tile.adBreak && Date.now() - tile.adBreak.since > AD_BREAK_SETTLE_MS) tile.adBreak = undefined;
+      }
       tile.position = msg.data.seconds;
       void rememberPosition(tile);
     } else if (msg.event === "PauseChange") {
@@ -326,6 +339,12 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
       tile.qualities = msg.data.heights;
     } else if (msg.event === "Height") {
       tile.height = msg.data.lines;
+    } else if (msg.event === "AdBreak") {
+      log(`${tile.channel}: ad break${msg.data.seconds ? ` of ${msg.data.seconds}s` : ""}`);
+      tile.adBreak = { since: Date.now(), seconds: msg.data.seconds };
+    } else if (msg.event === "Buffer") {
+      tile.buffered = msg.data.seconds;
+      tile.catchingUp = msg.data.catching_up;
     } else if (msg.event === "Decoder") {
       tile.decoder = msg.data.hwdec;
     } else if (msg.event === "Ended") {
@@ -389,6 +408,7 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
     const video = tile.live === undefined ? isVideoLink(tile) : !tile.live;
     const start = video && !startOver ? tile.position ?? 0 : 0;
     const quiet = !manual && tile.status === "offline";
+    tile.adBreak = undefined;
     if (!quiet) {
       tile.status = "loading";
       tile.errorMessage = undefined;

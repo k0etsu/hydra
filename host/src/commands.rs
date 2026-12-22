@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use crate::ipc::Bridge;
 use crate::player::{LoadArgs, Player, PlayerEvent, Video};
+use crate::relay::Relay;
 use crate::streamlink;
 
 #[derive(Deserialize)]
@@ -30,11 +31,33 @@ struct Tile {
     channel: String,
     /// The frontend Channel this tile's PlayerEvents go to.
     events: u32,
+    /// What serves the stream, if anything (relay.rs).
+    relay: Option<Relay>,
+}
+
+impl Tile {
+    /// Plays what was found. The relay serving the stream before goes a
+    /// moment later: right away, mpv could read the end of the old stream
+    /// before switching, and take it for the stream having ended.
+    fn load(&mut self, bridge: &Bridge, mut resolved: streamlink::Resolved, how: &LoadArgs) -> Result<(), String> {
+        self.player.load(&resolved, how)?;
+        if let Some(old) = std::mem::replace(&mut self.relay, resolved.relay.take()) {
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                drop(old);
+            });
+        }
+        // Picks up a title change since the tile was added.
+        send_metadata(bridge, self.events, resolved);
+        Ok(())
+    }
 }
 
 /// resolve_stream, with errors the way the page wants them (failure.rs).
-fn resolve(platform: &str, channel: &str, max_height: u32) -> Result<streamlink::Resolved, String> {
-    streamlink::resolve_stream(platform, channel, max_height).map_err(|e| {
+fn resolve(bridge: &Bridge, events: u32, platform: &str, channel: &str, max_height: u32) -> Result<streamlink::Resolved, String> {
+    let bridge = bridge.clone();
+    let on_ad_break = Box::new(move |seconds| PlayerEvent::AdBreak { seconds }.send(&bridge, events));
+    streamlink::resolve_stream(platform, channel, max_height, Some(on_ad_break)).map_err(|e| {
         crate::log!("[tile] {platform} {channel}: {e}");
         crate::failure::describe(&e)
     })
@@ -197,7 +220,7 @@ pub fn add_stream(state: &AppState, bridge: &Bridge, args: Value) -> Result<Valu
     // failing with "no such tile" until resolution finishes.
     state.tiles.lock().unwrap().insert(
         a.tile_id.clone(),
-        Tile { player, platform: a.platform.clone(), channel: a.channel.clone(), events: a.events },
+        Tile { player, platform: a.platform.clone(), channel: a.channel.clone(), events: a.events, relay: None },
     );
 
     // Told right away, not with the reply: that only comes if the channel is
@@ -205,12 +228,10 @@ pub fn add_stream(state: &AppState, bridge: &Bridge, args: Value) -> Result<Valu
     // After registering it, as the page answers with where to draw.
     PlayerEvent::Renderer { renderer }.send(bridge, a.events);
 
-    let resolved = resolve(&a.platform, &a.channel, a.load.max_height)?;
-    let guard = state.tiles.lock().unwrap();
+    let resolved = resolve(bridge, a.events, &a.platform, &a.channel, a.load.max_height)?;
     // Removed while streamlink was resolving — nothing left to load into.
-    if let Some(tile) = guard.get(&a.tile_id) {
-        tile.player.load(&resolved, &a.load)?;
-        send_metadata(bridge, a.events, resolved);
+    if let Some(tile) = state.tiles.lock().unwrap().get_mut(&a.tile_id) {
+        tile.load(bridge, resolved, &a.load)?;
     }
     Ok(Value::Null)
 }
@@ -251,15 +272,12 @@ pub fn reload_stream(state: &AppState, bridge: &Bridge, args: Value) -> Result<V
     // frame_consumed() needs this same lock on every rendered SW frame, for
     // every tile, so holding it here stalls every other tile's render loop
     // (visible as all other videos freezing) for as long as resolution takes.
-    let (platform, channel) =
-        state.with_tile(&a.tile_id, |tile| Ok((tile.platform.clone(), tile.channel.clone())))?;
-    let resolved = resolve(&platform, &channel, a.load.max_height)?;
-    state.with_tile(&a.tile_id, |tile| {
-        tile.player.load(&resolved, &a.load)?;
-        // Picks up a title change since the tile was added.
-        send_metadata(bridge, tile.events, resolved);
-        Ok(Value::Null)
-    })
+    let (platform, channel, events) =
+        state.with_tile(&a.tile_id, |tile| Ok((tile.platform.clone(), tile.channel.clone(), tile.events)))?;
+    let resolved = resolve(bridge, events, &platform, &channel, a.load.max_height)?;
+    let mut tiles = state.tiles.lock().unwrap();
+    let tile = tiles.get_mut(&a.tile_id).ok_or_else(|| format!("no such tile: {}", a.tile_id))?;
+    tile.load(bridge, resolved, &a.load).map(|()| Value::Null)
 }
 
 #[derive(Deserialize)]

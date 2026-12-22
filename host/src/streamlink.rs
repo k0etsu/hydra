@@ -1,14 +1,15 @@
-//! Resolves a channel/platform pair to something mpv can play: for Twitch, a
-//! direct media URL via the `streamlink` CLI, so mpv never has to deal with
-//! Twitch's page/iframe/ads; for YouTube, the page URL itself (see below).
+//! Resolves a channel/platform pair to something mpv can play: for a Twitch
+//! channel, streamlink relaying its stream (relay.rs); for a Twitch video,
+//! the media URL from streamlink; for YouTube, see below.
 
 use std::process::Command;
 
 use crate::failure::{FATAL, OFFLINE};
 use crate::quality;
+use crate::relay::{self, OnAdBreak, Relay};
 
 #[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x08000000;
+pub(crate) const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 pub fn channel_url(platform: &str, channel: &str) -> Result<String, String> {
     match platform {
@@ -39,11 +40,14 @@ pub struct Resolved {
     pub qualities: Vec<u32>,
     /// For a playlist with several qualities: the bitrate of the one to play.
     pub bitrate: Option<u64>,
+    /// What serves `url`, for as long as it plays.
+    pub relay: Option<Relay>,
 }
 
 /// Finds what to play for a channel or link, in the best quality up to `cap`
-/// lines (0: no limit), with streamlink or yt-dlp.
-pub fn resolve_stream(platform: &str, channel: &str, cap: u32) -> Result<Resolved, String> {
+/// lines (0: no limit), with streamlink or yt-dlp. With `on_ad_break`, a
+/// Twitch channel plays through a relay, which says when ads start.
+pub fn resolve_stream(platform: &str, channel: &str, cap: u32, on_ad_break: Option<OnAdBreak>) -> Result<Resolved, String> {
     let url = channel_url(platform, channel)?;
 
     // streamlink's YouTube plugin breaks whenever YouTube changes things
@@ -62,15 +66,21 @@ pub fn resolve_stream(platform: &str, channel: &str, cap: u32) -> Result<Resolve
             live: None,
             qualities: Vec::new(),
             bitrate: quality::assumed_bitrate(cap),
+            relay: None,
         });
     }
 
+    // Started alongside the lookup below, which still finds out whether the
+    // channel is live, its name, title and qualities.
+    let relay = on_ad_break
+        .filter(|_| !channel.starts_with("http"))
+        .map(|on_ad_break| {
+            let url = url.clone();
+            std::thread::spawn(move || relay::start(&url, cap, on_ad_break))
+        });
+
     let mut cmd = Command::new("streamlink");
     cmd.arg("--json").arg(&url);
-    if platform == "twitch" {
-        cmd.arg("--twitch-disable-ads");
-        cmd.arg("--twitch-low-latency");
-    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -81,7 +91,13 @@ pub fn resolve_stream(platform: &str, channel: &str, cap: u32) -> Result<Resolve
         .output()
         .map_err(|e| format!("failed to run streamlink (is it installed / on PATH?): {e}"))?;
 
-    parse_streamlink(channel, cap, output.status.success(), &output.stdout, &output.stderr)
+    let mut resolved = parse_streamlink(channel, cap, output.status.success(), &output.stdout, &output.stderr)?;
+    if let Some(relay) = relay {
+        let (relay, address) = relay.join().map_err(|_| "streamlink's relay failed".to_string())??;
+        resolved.url = address;
+        resolved.relay = Some(relay);
+    }
+    Ok(resolved)
 }
 
 /// With --json, both the result and errors ({"error": "..."}) are a JSON
@@ -130,6 +146,7 @@ fn parse_streamlink(channel: &str, cap: u32, success: bool, stdout: &[u8], stder
         live: Some(!channel.starts_with("http")),
         qualities: heights,
         bitrate: None,
+        relay: None,
     })
 }
 
@@ -145,7 +162,7 @@ pub fn check_live(platform: &str, channel: &str) -> Result<Resolved, String> {
     if video {
         return Err(format!("{channel} is a video, not a channel"));
     }
-    resolve_stream(platform, channel, 0)
+    resolve_stream(platform, channel, 0, None)
 }
 
 /// A channel's /live page: ask yt-dlp which video is live right now, so an
@@ -207,6 +224,7 @@ fn parse_youtube_live(channel: &str, cap: u32, success: bool, stdout: &[u8], std
         qualities: quality::sorted(formats.iter().map(|f| f.0)),
         // A little over, as the manifest's own figure isn't rounded.
         bitrate: (kbps > 0.0).then_some((kbps * 1000.0) as u64 + 1000),
+        relay: None,
     })
 }
 

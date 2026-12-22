@@ -64,6 +64,13 @@ playing by itself as soon as the stream begins. When a live stream ends, its til
 and goes back to waiting the same way. If a stream drops or stalls, Hydra reconnects on its
 own.
 
+**Delay:** live streams play as close to live as they safely can. Twitch channels use Twitch's
+low-latency mode, as the Twitch site does. A stream that falls behind, after a hiccup say,
+plays a few percent faster until it's caught up, which is hard to notice.
+
+**Twitch ads** are skipped. During an ad break the tile says so and holds the last picture;
+the stream comes back by itself once it's over.
+
 ### Tiles
 
 Hover a tile to see its channel name, stream title and controls. From left to right:
@@ -197,6 +204,9 @@ played, and the height of its picture:
 - **software render**: Hydra couldn't use the graphics card to draw video, so it draws on the
   CPU, which gets slow with many or large tiles. Updating your graphics driver may help.
 
+Live streams also show how many seconds Hydra has in hand (**buffered**), and **catching up**
+while one plays a little fast to get closer to live.
+
 A lower **video quality** in Settings helps in every case, and hardly shows on small tiles.
 
 Hydra has been tested on NVIDIA and AMD. If it misbehaves on your hardware, a
@@ -252,7 +262,7 @@ app together. Debug builds load the UI from the dev server.
 | Command | What it does |
 |---|---|
 | `npm run check` | Type check, lint and unit tests. GitHub runs the same on every push. |
-| `npm run smoke` | Builds a release exe and drives it through its main features on both renderers: playback, skipping, reload, fullscreen, menus, closing. Also puts it through streams that fail: offline, broken off, deleted; and checks that the window can be dragged and resized and comes back where it was, and that videos continue where you left them. Works offline with generated videos, and leaves your own Hydra, its data and your mouse alone. |
+| `npm run smoke` | Builds a release exe and drives it through its main features on both renderers: playback, skipping, reload, fullscreen, menus, closing, catching up on live streams. Also puts it through streams that fail: offline, broken off, deleted, ad breaks; and checks that the window can be dragged and resized and comes back where it was, and that videos continue where you left them. Works offline with generated videos, and leaves your own Hydra, its data and your mouse alone. |
 | `npm run bench` | CPU, GPU and memory use with 1, 4 and 9 tiles, to compare before and after a change (`npm run bench -- sw` for the software renderer). |
 
 ### Build a release
@@ -352,8 +362,11 @@ this OpenGL context. The software renderer uses `d3d11va-copy`.
 
 ### Turning a channel into a stream
 
-- **Twitch:** `streamlink --json` resolves the channel to an HLS URL (with Twitch's ads
-  filtered and low-latency mode on), plus the channel name and stream title.
+- **Twitch:** `streamlink --json` finds whether a channel is live, its name, stream title and
+  qualities. A live channel then plays through streamlink as a relay (`relay.rs`): it serves
+  the stream to mpv over local HTTP, on `127.0.0.1` only, fetching the parts of the stream
+  Twitch announces ahead of time (low-latency mode) and leaving out ads. Twitch videos and
+  clips play from the URL streamlink finds.
 - **YouTube:** `yt-dlp` (with Deno for YouTube's JavaScript challenges) finds what a channel is
   streaming and returns the stream's master HLS manifest, which mpv plays directly. YouTube
   live streams only offer audio and video as separate tracks; playing the master manifest
@@ -383,6 +396,7 @@ streamlink, yt-dlp and Deno are what run; copies installed on the PC are the fal
 | `host/src/sw_video.rs` | Software renderer |
 | `host/src/mpv.rs` | libmpv bindings |
 | `host/src/streamlink.rs` | Channel → stream resolution (streamlink, yt-dlp), live checks |
+| `host/src/relay.rs` | streamlink relaying a Twitch channel: low latency, no ads |
 | `host/src/failure.rs`, `src/failure.ts` | Explaining why a stream won't load |
 | `host/src/quality.rs`, `src/quality.ts` | Choosing a video quality |
 | `host/src/log.rs`, `src/log.ts` | The log file |

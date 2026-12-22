@@ -160,6 +160,9 @@ async function run(name, env) {
       await sleep(200);
       assert.equal(await order(), "live,video", "nothing further left");
     },
+    async "a live stream that's behind catches up"() {
+      await app.until(`${q(L + " .debug-info")}?.textContent.includes("catching up")`, "catching up", 30000);
+    },
     async "removing a tile saves the layout"() {
       await app.click(`${L} [title="Remove tile"]`);
       await app.until(`!${q(L)}`, "the tile to go");
@@ -203,6 +206,7 @@ async function runFailures() {
   const goLive = (channel, url) => answer(channel, { streams: { best: { url } }, metadata: { author: channel, title: "Live now" } });
   answer("nonet", { error: "Unable to open URL: getaddrinfo failed https://media.example.com/ip/1.2.3.4/x" });
   goLive("quiet", `${server.origin}/live.m3u8`);
+  answer("ads", { streams: { best: { url: server.url(live) } }, metadata: { author: "ads", title: "Ads" }, adBreak: 60 });
   answer("7", {
     streams: { "360p30": { url: server.url(small) }, "720p30": { url: server.url(video) }, best: { url: server.url(video) } },
     metadata: { author: "vod", title: "Two qualities" },
@@ -215,6 +219,7 @@ async function runFailures() {
       { id: "gone", platform: "twitch", channel: "https://www.twitch.tv/videos/404" },
       { id: "quiet", platform: "twitch", channel: "quiet" },
       { id: "vod", platform: "twitch", channel: "https://www.twitch.tv/videos/7" },
+      { id: "ads", platform: "twitch", channel: "ads" },
     ],
   });
   await app.evaluate(`(() => {
@@ -248,6 +253,9 @@ async function runFailures() {
         await says("nonet", "No connection");
         goLive("nonet", server.url(live));
         await says("nonet", "playing", 20000);
+      },
+      async "an ad break says so"() {
+        await says("ads", "The stream is back in about 1:00");
       },
       async "a deleted video says so"() {
         await says("gone", "This video isn't available");
@@ -288,7 +296,7 @@ async function runFailures() {
       },
       async "the log tells the story without private links"() {
         const log = app.log();
-        for (const part of [/Hydra \S+ starting/, /twitch later on gpu/, /quiet: stalled at/, /nonet: reconnecting/])
+        for (const part of [/Hydra \S+ starting/, /twitch later on gpu/, /quiet: stalled at/, /nonet: reconnecting/, /ads: ad break of 60s/])
           assert.match(log, part);
         assert.ok(!log.includes("1.2.3.4"), "links should be cut");
       },

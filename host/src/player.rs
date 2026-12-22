@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Weak};
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use crate::ipc::Bridge;
@@ -37,6 +38,12 @@ pub enum PlayerEvent {
     Ended,
     /// The heights the stream comes in, best first.
     Qualities { heights: Vec<u32> },
+    /// Twitch started an ad break, which the stream skips by stopping until
+    /// it's over: its length in seconds, 0 if not known (relay.rs).
+    AdBreak { seconds: u32 },
+    /// A live stream: how many seconds of it mpv has that haven't played
+    /// yet, and whether it's playing a little fast to catch up (CatchUp).
+    Buffer { seconds: f64, catching_up: bool },
     /// Channel name and stream title, from streamlink or yt-dlp.
     /// channel_url: YouTube only, so a tile opened from a video link can be
     /// favorited as its channel.
@@ -171,11 +178,21 @@ impl Player {
         }
         mpv.set("ytdl-format", &crate::quality::ytdl_format(how.max_height))?;
         mpv.set("hls-bitrate", &resolved.bitrate.map_or("max".into(), |b| b.to_string()))?;
+        mpv.set(LIVE, yes_no(resolved.live == Some(true)))?;
+        mpv.set("speed", "1")?;
         self.set_paused(how.paused)?;
-        // As an option of the file, so it also beats the time in a YouTube
-        // link, which the ytdl hook would start at.
-        let start = if how.start > 0.0 { format!(" replace -1 start={}", how.start) } else { String::new() };
-        mpv.command(&format!("loadfile \"{}\"{start}", resolved.url.replace('"', "\\\"")));
+        // Options of the file. The start time beats the time in a YouTube
+        // link, which the ytdl hook would start at. A relayed stream stops
+        // during ads, and the relay ends it if Twitch stops sending.
+        let mut options = Vec::new();
+        if how.start > 0.0 {
+            options.push(format!("start={}", how.start));
+        }
+        if resolved.relay.is_some() {
+            options.push("network-timeout=0".to_string());
+        }
+        let options = if options.is_empty() { String::new() } else { format!(" replace -1 {}", options.join(",")) };
+        mpv.command(&format!("loadfile \"{}\"{options}", resolved.url.replace('"', "\\\"")));
         Ok(())
     }
 
@@ -211,6 +228,9 @@ impl Player {
         self.mpv()?.set("af", if on { COMPRESSOR_FILTER } else { "" })
     }
 }
+
+/// Whether the file being loaded is a live stream, for the player's thread.
+const LIVE: &str = "user-data/hydra/live";
 
 fn yes_no(on: bool) -> &'static str {
     if on { "yes" } else { "no" }
@@ -297,11 +317,21 @@ impl PlayerThread {
             ("pause", Format::Flag),
             ("eof-reached", Format::Flag),
             ("hwdec-current", Format::String),
+            ("demuxer-cache-duration", Format::Double),
         ] {
             mpv.observe(name, format);
         }
         let _ = self.ready.send(Ok(Arc::downgrade(mpv)));
-        Events { thread: self, position: PositionThrottle::default(), errors: String::new(), loaded: false }
+        Events {
+            thread: self,
+            position: PositionThrottle::default(),
+            errors: String::new(),
+            loaded: false,
+            live: false,
+            paused: false,
+            catch_up: CatchUp::default(),
+            buffer_sent: None,
+        }
     }
 
     /// To one of the page's channels.
@@ -319,6 +349,10 @@ pub struct Events<'a> {
     errors: String,
     /// Something has been loaded, so there's something to draw.
     pub loaded: bool,
+    live: bool,
+    paused: bool,
+    catch_up: CatchUp,
+    buffer_sent: Option<Instant>,
 }
 
 impl Events<'_> {
@@ -346,17 +380,43 @@ impl Events<'_> {
             }
             Event::FileLoaded => {
                 self.loaded = true;
+                // Comes back as JSON: "yes", quotes included.
+                self.live = mpv.get(LIVE).is_some_and(|v| v.trim_matches('"') == "yes");
+                self.catch_up = CatchUp::default();
                 self.errors.clear();
                 self.send(PlayerEvent::FileLoaded);
                 self.ytdl_details(mpv);
             }
             Event::EndFile { failed: true } => self.fail(),
+            Event::Property { name, value: Value::Double(seconds) } if name == "demuxer-cache-duration" => {
+                self.buffered(mpv, seconds)
+            }
             Event::Property { name, value } => {
+                if let Value::Flag(paused) = value {
+                    if name == "pause" {
+                        self.paused = paused;
+                    }
+                }
                 if let Some(event) = self.property(&name, value) {
                     self.send(event);
                 }
             }
             Event::EndFile { failed: false } | Event::Other => {}
+        }
+    }
+
+    /// Keeps a live stream close to its newest part (CatchUp), and tells the
+    /// page how far behind it is about once a second.
+    fn buffered(&mut self, mpv: &Mpv, seconds: f64) {
+        if !self.live || self.paused {
+            return;
+        }
+        if let Some(fast) = self.catch_up.update(Instant::now(), seconds) {
+            let _ = mpv.set("speed", if fast { CATCH_UP_SPEED } else { "1" });
+        }
+        if self.buffer_sent.is_none_or(|at| at.elapsed() >= Duration::from_secs(1)) {
+            self.buffer_sent = Some(Instant::now());
+            self.send(PlayerEvent::Buffer { seconds, catching_up: self.catch_up.fast });
         }
     }
 
@@ -383,11 +443,12 @@ impl Events<'_> {
 
     /// For a link that mpv's ytdl hook resolved (YouTube videos): what yt-dlp
     /// knows about it. Other streams don't have an uploader tag.
-    fn ytdl_details(&self, mpv: &Mpv) {
+    fn ytdl_details(&mut self, mpv: &Mpv) {
         let Some(author) = mpv.get("metadata/by-key/uploader") else { return };
         // Only there when it's true.
         let live = mpv.get("metadata/by-key/ytdl_is_live").is_some_and(|v| v.eq_ignore_ascii_case("true"));
         if live {
+            self.live = true;
             for (name, value) in buffer_options(true) {
                 let _ = mpv.set(name, value);
             }
@@ -408,6 +469,61 @@ impl Events<'_> {
         if !heights.is_empty() {
             self.send(PlayerEvent::Qualities { heights });
         }
+    }
+}
+
+/// How fast a live stream plays to catch up: hard to notice, and mpv keeps
+/// the pitch.
+const CATCH_UP_SPEED: &str = "1.08";
+
+/// Live streams fall behind: mpv starts a few seconds back from the newest
+/// part, and each time it runs dry, the stream picks up from where it was.
+/// This watches what mpv has that hasn't played yet. If over a while that
+/// never got below a safe margin, the stream could be that much closer to
+/// live, so it plays a little fast until it's down to the margin.
+#[derive(Default)]
+struct CatchUp {
+    /// What was buffered when, over the last WINDOW.
+    samples: VecDeque<(Instant, f64)>,
+    /// Since when it's been watching (again).
+    since: Option<Instant>,
+    fast: bool,
+}
+
+impl CatchUp {
+    const WINDOW: Duration = Duration::from_secs(20);
+    /// Seconds kept in hand, so a part of the stream that comes late
+    /// doesn't make it stop.
+    const MARGIN: f64 = 1.5;
+
+    /// Returns whether to play fast, when that changes.
+    fn update(&mut self, now: Instant, buffered: f64) -> Option<bool> {
+        if buffered < 0.1 {
+            // Ran dry: it's as close as it gets for now. Watch afresh.
+            self.samples.clear();
+            self.since = Some(now);
+            return self.set(false);
+        }
+        let since = *self.since.get_or_insert(now);
+        self.samples.push_back((now, buffered));
+        while self.samples.front().is_some_and(|(at, _)| now.duration_since(*at) > Self::WINDOW) {
+            self.samples.pop_front();
+        }
+        if self.fast {
+            return if buffered < Self::MARGIN { self.set(false) } else { None };
+        }
+        let lowest = self.samples.iter().map(|(_, s)| *s).fold(f64::MAX, f64::min);
+        if now.duration_since(since) >= Self::WINDOW && lowest > Self::MARGIN + 0.5 {
+            return self.set(true);
+        }
+        None
+    }
+
+    fn set(&mut self, fast: bool) -> Option<bool> {
+        (self.fast != fast).then(|| {
+            self.fast = fast;
+            fast
+        })
     }
 }
 
@@ -434,6 +550,32 @@ impl PositionThrottle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_streams_catch_up_to_a_safe_margin() {
+        let start = Instant::now();
+        let at = |s: f64| start + Duration::from_secs_f64(s);
+        let mut c = CatchUp::default();
+        // Parts of 2 s arriving as they're due, 4-6 s in hand: 2.5 s to spare.
+        let sawtooth = |t: f64, low: f64| if t % 2.0 == 0.0 { low + 2.0 } else { low };
+        for t in 0..20 {
+            assert_eq!(c.update(at(t as f64), sawtooth(t as f64, 4.0)), None, "watches a while first");
+        }
+        assert_eq!(c.update(at(20.0), 6.0), Some(true));
+        assert_eq!(c.update(at(21.0), 3.0), None);
+        assert_eq!(c.update(at(22.0), 1.4), Some(false), "down to the margin");
+        for t in 23..60 {
+            assert_eq!(c.update(at(t as f64), sawtooth(t as f64, 1.4)), None, "close enough");
+        }
+        // Running dry starts over: no catching up right after.
+        let mut c = CatchUp::default();
+        assert_eq!(c.update(at(0.0), 0.0), None);
+        for t in 1..20 {
+            assert_eq!(c.update(at(t as f64), 5.0), None);
+        }
+        assert_eq!(c.update(at(20.0), 5.0), Some(true));
+        assert_eq!(c.update(at(21.0), 0.0), Some(false));
+    }
 
     #[test]
     fn position_events_are_limited_but_jumps_get_through() {

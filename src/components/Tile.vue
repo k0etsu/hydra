@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { debugText, formatTime, isVod, tileLabel, type TileState } from "../types";
+import { computed } from "vue";
+import { debugText, formatTime, inAdBreak, isVod, tileLabel, type TileState } from "../types";
 import GpuVideo from "./GpuVideo.vue";
 import SwVideo from "./SwVideo.vue";
 import TileControls from "./TileControls.vue";
@@ -24,6 +25,8 @@ const emit = defineEmits<{
 // Resting the pointer hides it and the hover bar (see useIdle.ts).
 const { idle, wake, leave } = useIdle(() => props.tile.status === "playing");
 
+const adBreak = computed(() => (props.tile.status === "playing" || props.tile.status === "loading") && inAdBreak(props.tile));
+
 // Scrolling over the tile: 2% per notch, up is louder.
 function onWheel(e: WheelEvent) {
   wake(e);
@@ -45,7 +48,14 @@ function onWheel(e: WheelEvent) {
     <GpuVideo v-if="tile.renderer === 'gpu'" :id="tile.id" />
     <SwVideo v-else-if="tile.renderer === 'sw'" :id="tile.id" />
 
-    <div v-if="tile.status !== 'playing'" class="tile-overlay" :class="tile.status">
+    <div v-if="adBreak" class="tile-overlay ad">
+      <span class="headline">Ad break</span>
+      <span class="detail">
+        Hydra skips Twitch's ads.
+        {{ tile.adBreak?.seconds ? `The stream is back in about ${formatTime(tile.adBreak.seconds)}.` : "The stream is back when they're over." }}
+      </span>
+    </div>
+    <div v-else-if="tile.status !== 'playing'" class="tile-overlay" :class="tile.status">
       <span v-if="tile.status === 'loading'">Loading {{ tileLabel(tile) }}…</span>
       <template v-else-if="tile.status === 'reconnecting'">
         <span>Reconnecting…</span>
@@ -122,9 +132,10 @@ function onWheel(e: WheelEvent) {
   pointer-events: none;
 }
 
-/* Gone offline / ended: fade the frozen last frame well back. */
+/* Gone offline / ended / ads: fade the frozen last frame well back. */
 .tile-overlay.offline,
-.tile-overlay.ended {
+.tile-overlay.ended,
+.tile-overlay.ad {
   background: rgba(0, 0, 0, 0.75);
   animation: fade-in 0.8s ease-out;
 }

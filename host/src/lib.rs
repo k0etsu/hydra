@@ -9,6 +9,7 @@ mod log;
 mod mpv;
 mod player;
 mod quality;
+mod relay;
 mod streamlink;
 mod sw_video;
 mod webview;
