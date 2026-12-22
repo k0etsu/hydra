@@ -518,7 +518,7 @@ impl CatchUp {
     /// Closer to the margin than this is close enough.
     const CLOSE_ENOUGH: f64 = 0.15;
     /// How much the speed can change per second.
-    const GLIDE: f64 = 0.005;
+    const GLIDE: f64 = 0.02;
 
     fn margin(&self) -> f64 {
         let first = self.part.map_or(Self::MARGIN, |part| (part / 2.0).clamp(Self::LEAST_MARGIN, Self::MARGIN));
