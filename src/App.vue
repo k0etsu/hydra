@@ -193,8 +193,8 @@ onUnmounted(() => window.removeEventListener("paste", onPaste));
 
 // A link dragged in from a browser is added, unless it's dropped in the
 // middle of a tile, or with Shift held anywhere on one: then it plays there
-// instead. The page sees the drag go by, to show where it would go, and the
-// host hands over what's dropped (webview.rs).
+// instead. The host tells the page where the drag is and what's dropped
+// (webview.rs).
 interface DropTarget {
   tile: string | null;
   // The tile's middle, in the page's pixels.
@@ -202,39 +202,41 @@ interface DropTarget {
   replace: boolean;
 }
 const linkDrag = ref<DropTarget | null>(null);
-// The drag left the window (or ended) unless it shows up again right away:
-// moving between elements leaves one before entering the next.
-let leftTimer: ReturnType<typeof setTimeout> | undefined;
-const LEFT_MS = 150;
 
 const anyDialog = () => settingsOpen.value || shortcutsOpen.value;
 
-function dropTarget(el: Element | null, x: number, y: number, shift: boolean): DropTarget {
-  const tile = el?.closest("[data-tile-id]");
+function dropTarget(x: number, y: number, shift: boolean): DropTarget {
+  const tile = document.elementFromPoint(x, y)?.closest("[data-tile-id]");
   if (!tile) return { tile: null, middle: null, replace: false };
   const middle = middleOf(tile.getBoundingClientRect());
   return { tile: tile.getAttribute("data-tile-id"), middle, replace: shift || inside(middle, x, y) };
 }
 
-function onDragOver(e: DragEvent) {
-  // Never open what's dragged in in Hydra's place.
-  e.preventDefault();
-  clearTimeout(leftTimer);
-  const types = e.dataTransfer?.types ?? [];
-  const text = types.includes("text/uri-list") || types.includes("text/plain");
-  linkDrag.value = text && !anyDialog() ? dropTarget(e.target as Element, e.clientX, e.clientY, e.shiftKey) : null;
+// The host can say where the drag is a thousand times a second (a fast
+// mouse); the page shows the latest each frame.
+let dragAt: [number, number, boolean] | null = null;
+
+function dragged(x: number, y: number, shift: boolean) {
+  if (anyDialog()) return;
+  if (!dragAt) {
+    requestAnimationFrame(() => {
+      if (dragAt) linkDrag.value = dropTarget(...dragAt);
+      dragAt = null;
+    });
+  }
+  dragAt = [x, y, shift];
 }
 
-function onDragLeave() {
-  clearTimeout(leftTimer);
-  leftTimer = setTimeout(() => (linkDrag.value = null), LEFT_MS);
-}
-
-function dropped(text: string, { tile, replace }: DropTarget) {
-  clearTimeout(leftTimer);
+function dragEnded() {
+  dragAt = null;
   linkDrag.value = null;
+}
+
+function dropped(text: string, x: number, y: number, shift: boolean) {
+  dragEnded();
   const found = readStreams(text);
   if (!found || anyDialog()) return;
+  const { tile, replace } = dropTarget(x, y, shift);
   // Dragged on purpose: a name counts too.
   if (!tile || !replace || found.items.length > 1) return addFound({ ...found, sure: true });
   void tileActions.replaceStream(tile, ...parseInput(found.items[0]), (newId) => {
@@ -242,27 +244,32 @@ function dropped(text: string, { tile, replace }: DropTarget) {
   });
 }
 
-const drops = new Channel<{ text: string; x: number; y: number; shift: boolean }>();
-drops.onmessage = ({ text, x, y, shift }) => {
-  const [px, py] = [x / devicePixelRatio, y / devicePixelRatio];
-  dropped(text, dropTarget(document.elementFromPoint(px, py), px, py, shift));
+const drags = new Channel<{ left: true } | { x: number; y: number; shift: boolean; text?: string }>();
+drags.onmessage = (news) => {
+  if ("left" in news) return dragEnded();
+  const [x, y] = [news.x / devicePixelRatio, news.y / devicePixelRatio];
+  if (news.text === undefined) dragged(x, y, news.shift);
+  else dropped(news.text, x, y, news.shift);
 };
-onMounted(() => void tell("listen_for_drops", { channel: drops }));
+onMounted(() => void tell("listen_for_drags", { channel: drags }));
 
-// The page's own drop only comes from DevTools (the smoke test): the host
-// keeps the real ones.
+// The page's own drag events only come from DevTools (the smoke test), as
+// the host keeps real drags to itself.
+function onDragOver(e: DragEvent) {
+  e.preventDefault();
+  const types = e.dataTransfer?.types ?? [];
+  if (types.includes("text/uri-list") || types.includes("text/plain")) dragged(e.clientX, e.clientY, e.shiftKey);
+}
+
 function onDrop(e: DragEvent) {
   e.preventDefault();
   const links = e.dataTransfer?.getData("text/uri-list").split(/\r?\n/).filter((l) => !l.startsWith("#")).join("\n");
-  dropped(links || (e.dataTransfer?.getData("text/plain") ?? ""), dropTarget(e.target as Element, e.clientX, e.clientY, e.shiftKey));
+  dropped(links || (e.dataTransfer?.getData("text/plain") ?? ""), e.clientX, e.clientY, e.shiftKey);
 }
 
-const dragEvents = { dragenter: onDragOver, dragover: onDragOver, dragleave: onDragLeave, drop: onDrop } as const;
+const dragEvents = { dragenter: onDragOver, dragover: onDragOver, drop: onDrop } as const;
 onMounted(() => Object.entries(dragEvents).forEach(([name, f]) => window.addEventListener(name, f as EventListener)));
-onUnmounted(() => {
-  Object.entries(dragEvents).forEach(([name, f]) => window.removeEventListener(name, f as EventListener));
-  clearTimeout(leftTimer);
-});
+onUnmounted(() => Object.entries(dragEvents).forEach(([name, f]) => window.removeEventListener(name, f as EventListener)));
 
 // A press anywhere outside the favorites panel closes it. The ☰ button
 // toggles it itself, so it's left out. The press still does its normal job

@@ -130,30 +130,37 @@ pub fn close(hwnd: HWND) {
     HOST.with(|host| *host.borrow_mut() = None);
 }
 
-/// Links dragged in from a browser. WebView2 hears about the drag like it
-/// does the mouse, so the page can show where it would go, but not about
-/// the drop: it can turn one into a cancelled drag. The link goes to the
-/// page from here instead, on the channel listen_for_drops gave.
+/// Links dragged in from a browser. The page hears about them from here, on
+/// the channel listen_for_drags gave, not from WebView2: passed on to it,
+/// it told the page where the drag was only now and then, and could turn a
+/// drop into a cancelled drag.
 fn accept_drops(hwnd: HWND) {
-    let target: IDropTarget = DropTarget { hwnd, effect: Cell::new(DROPEFFECT_NONE) }.into();
+    let target: IDropTarget = DropTarget { hwnd, effect: Cell::new(DROPEFFECT_NONE), last: Cell::new(None) }.into();
     if let Err(e) = unsafe { OleInitialize(None).and_then(|()| RegisterDragDrop(hwnd, &target)) } {
         crate::log!("[webview] dropping links in won't work: {e}");
     }
 }
 
-static DROPS: Mutex<Option<(Bridge, u32)>> = Mutex::new(None);
+static DRAGS: Mutex<Option<(Bridge, u32)>> = Mutex::new(None);
 
 #[derive(serde::Deserialize)]
 struct ListenArgs {
     channel: u32,
 }
 
-/// Where dropped text goes: {text, x, y, shift}, the point in the page's
-/// pixels times the window's scale, and whether Shift was held.
-pub fn listen_for_drops(_state: &AppState, bridge: &Bridge, args: Value) -> std::result::Result<Value, String> {
+/// Where a drag of text goes: {x, y, shift} as it moves (the point in the
+/// page's pixels times the window's scale, and whether Shift is held),
+/// {left: true} when it's gone, and {text, x, y, shift} when it's dropped.
+pub fn listen_for_drags(_state: &AppState, bridge: &Bridge, args: Value) -> std::result::Result<Value, String> {
     let a: ListenArgs = arg(args)?;
-    *DROPS.lock().unwrap() = Some((bridge.clone(), a.channel));
+    *DRAGS.lock().unwrap() = Some((bridge.clone(), a.channel));
     Ok(Value::Null)
+}
+
+fn tell_page(news: Value) {
+    if let Some((bridge, channel)) = DRAGS.lock().unwrap().as_ref() {
+        bridge.send_event(*channel, news);
+    }
 }
 
 /// What a browser gives for a dragged link (or text): the link, or the text.
@@ -184,26 +191,24 @@ fn dropped_text(data: &IDataObject) -> Option<String> {
 struct DropTarget {
     hwnd: HWND,
     /// What the drag gets: copy (or link, if that's all the source allows)
-    /// when it carries text, otherwise nothing.
+    /// when it carries text, otherwise nothing, and the page isn't told.
     effect: Cell<DROPEFFECT>,
+    /// Where the page was last told the drag is, and whether Shift was held.
+    last: Cell<Option<(i32, i32, bool)>>,
 }
 
 impl DropTarget {
-    fn client(&self, pt: &POINTL) -> POINT {
+    fn at(&self, pt: &POINTL, keys: MODIFIERKEYS_FLAGS) -> (i32, i32, bool) {
         let mut point = POINT { x: pt.x, y: pt.y };
         unsafe { let _ = ScreenToClient(self.hwnd, &mut point); }
-        point
+        (point.x, point.y, keys.0 & MK_SHIFT.0 != 0)
     }
 
-    /// Tells WebView2, which only shows the drag. What it would make of the
-    /// drag doesn't count.
-    fn tell_page(&self, f: impl FnOnce(&ICoreWebView2CompositionController3, *mut u32) -> windows::core::Result<()>) {
-        HOST.with(|host| {
-            if let Some(c) = host.borrow().as_ref().and_then(|(c, _)| c.cast().ok()) {
-                let mut ignored = DROPEFFECT_COPY.0;
-                let _ = f(&c, &mut ignored);
-            }
-        });
+    fn moved(&self, pt: &POINTL, keys: MODIFIERKEYS_FLAGS) {
+        let at = self.at(pt, keys);
+        if self.effect.get() != DROPEFFECT_NONE && self.last.replace(Some(at)) != Some(at) {
+            tell_page(serde_json::json!({ "x": at.0, "y": at.1, "shift": at.2 }));
+        }
     }
 }
 
@@ -217,30 +222,31 @@ impl IDropTarget_Impl for DropTarget_Impl {
             _ if allowed.0 & DROPEFFECT_LINK.0 != 0 => DROPEFFECT_LINK,
             _ => DROPEFFECT_NONE,
         });
-        let point = self.client(pt);
-        self.tell_page(|c, ignored| unsafe { c.DragEnter(data.as_ref(), keys.0, point, ignored) });
+        self.last.set(None);
+        self.moved(pt, keys);
         unsafe { *effect = self.effect.get() };
         Ok(())
     }
 
     fn DragOver(&self, keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> windows::core::Result<()> {
-        let point = self.client(pt);
-        self.tell_page(|c, ignored| unsafe { c.DragOver(keys.0, point, ignored) });
+        self.moved(pt, keys);
         unsafe { *effect = self.effect.get() };
         Ok(())
     }
 
     fn DragLeave(&self) -> windows::core::Result<()> {
-        self.tell_page(|c, _| unsafe { c.DragLeave() });
+        if self.last.take().is_some() {
+            tell_page(serde_json::json!({ "left": true }));
+        }
         Ok(())
     }
 
     fn Drop(&self, data: Ref<'_, IDataObject>, keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> windows::core::Result<()> {
-        self.tell_page(|c, _| unsafe { c.DragLeave() });
-        let point = self.client(pt);
-        if let (Some(text), Some((bridge, channel))) = (data.as_ref().and_then(dropped_text), DROPS.lock().unwrap().as_ref()) {
-            let shift = keys.0 & MK_SHIFT.0 != 0;
-            bridge.send_event(*channel, serde_json::json!({ "text": text, "x": point.x, "y": point.y, "shift": shift }));
+        self.last.set(None);
+        let (x, y, shift) = self.at(pt, keys);
+        match data.as_ref().and_then(dropped_text) {
+            Some(text) => tell_page(serde_json::json!({ "text": text, "x": x, "y": y, "shift": shift })),
+            None => tell_page(serde_json::json!({ "left": true })),
         }
         unsafe { *effect = self.effect.get() };
         Ok(())
