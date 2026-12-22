@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 
 export interface MenuItem {
   label: string;
@@ -9,7 +9,7 @@ export interface MenuItem {
   divider?: boolean;
   // One of several choices: a tick if it's the current one.
   chosen?: boolean;
-  // Opens these in the menu's place instead of doing something.
+  // Opens these in a menu of their own beside it instead of doing something.
   choices?: MenuItem[];
   run?: () => void;
 }
@@ -22,11 +22,13 @@ const emit = defineEmits<{ close: [] }>();
 
 const menuRef = ref<HTMLElement | null>(null);
 const pos = ref({ x: props.x, y: props.y });
+
+// The choices of one item, beside it: to the right, or to the left if
+// there's no room.
+const subRef = ref<HTMLElement | null>(null);
 const openLabel = ref<string | null>(null);
-const shown = computed<MenuItem[]>(() => {
-  const open = props.items.find((i) => i.choices && i.label === openLabel.value);
-  return open?.choices ?? props.items;
-});
+const subPos = ref({ x: 0, y: 0 });
+const choices = computed(() => props.items.find((i) => i.choices && i.label === openLabel.value)?.choices ?? null);
 
 async function fit() {
   await nextTick();
@@ -36,7 +38,25 @@ async function fit() {
     y: Math.max(4, Math.min(props.y, window.innerHeight - height - 4)),
   };
 }
-watch(openLabel, fit);
+
+async function openChoices(item: MenuItem, button: HTMLElement) {
+  if (openLabel.value === item.label) return;
+  openLabel.value = item.label;
+  await nextTick();
+  const by = button.getBoundingClientRect();
+  const { width, height } = subRef.value!.getBoundingClientRect();
+  const right = by.right + 2;
+  subPos.value = {
+    x: right + width <= window.innerWidth - 4 ? right : Math.max(4, by.left - width - 2),
+    // Its first choice level with the item.
+    y: Math.max(4, Math.min(by.top - 5, window.innerHeight - height - 4)),
+  };
+}
+
+function hover(item: MenuItem, e: MouseEvent) {
+  if (item.choices) void openChoices(item, e.currentTarget as HTMLElement);
+  else openLabel.value = null;
+}
 
 onMounted(() => {
   void fit();
@@ -58,11 +78,8 @@ function layerDown(e: PointerEvent) {
   if (e.button === 2) close();
 }
 
-function choose(item: MenuItem) {
-  if (item.choices) {
-    openLabel.value = item.label;
-    return;
-  }
+function choose(item: MenuItem, e: MouseEvent) {
+  if (item.choices) return void openChoices(item, e.currentTarget as HTMLElement);
   close();
   item.run?.();
 }
@@ -71,13 +88,24 @@ function choose(item: MenuItem) {
 <template>
   <div class="layer" @pointerdown="layerDown" @click="close" @wheel.passive="close"></div>
   <div ref="menuRef" class="menu" role="menu" :style="{ left: `${pos.x}px`, top: `${pos.y}px` }">
-    <template v-for="item in shown" :key="item.label">
+    <template v-for="item in items" :key="item.label">
       <div v-if="item.divider" class="divider"></div>
-      <button role="menuitem" @click="choose(item)">
+      <button
+        role="menuitem"
+        :class="{ open: item.label === openLabel }"
+        :aria-haspopup="item.choices ? 'menu' : undefined"
+        @click="choose(item, $event)"
+        @mouseenter="hover(item, $event)"
+      >
         <span><span v-if="item.chosen !== undefined" class="tick">{{ item.chosen ? "✓" : "" }}</span>{{ item.label }}</span>
         <span v-if="item.keys || item.choices" class="keys">{{ item.keys ?? "›" }}</span>
       </button>
     </template>
+  </div>
+  <div v-if="choices" ref="subRef" class="menu" role="menu" :style="{ left: `${subPos.x}px`, top: `${subPos.y}px` }">
+    <button v-for="item in choices" :key="item.label" role="menuitem" @click="choose(item, $event)">
+      <span><span v-if="item.chosen !== undefined" class="tick">{{ item.chosen ? "✓" : "" }}</span>{{ item.label }}</span>
+    </button>
   </div>
 </template>
 
@@ -123,6 +151,7 @@ button {
 }
 
 button:hover,
+button.open,
 button:focus-visible {
   outline: none;
   background: rgba(255, 255, 255, 0.1);

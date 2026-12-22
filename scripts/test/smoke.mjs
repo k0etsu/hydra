@@ -267,7 +267,7 @@ async function runFailures() {
           await app.click(tile("vod"), { fx: 0.25, fy: 0.3, button: "right" });
           for (const text of ["Quality", label]) {
             await app.until(
-              `[...document.querySelectorAll("[role=menuitem]")].find((b) => b.innerText.replace("✓", "").trim().startsWith("${text}"))?.setAttribute("data-pick", "") === undefined && !!document.querySelector("[data-pick]")`,
+              `document.querySelector("[data-pick]")?.removeAttribute("data-pick"), [...document.querySelectorAll("[role=menuitem]")].find((b) => b.innerText.replace("✓", "").trim().startsWith("${text}"))?.setAttribute("data-pick", "") === undefined && !!document.querySelector("[data-pick]")`,
               text
             );
             await app.click("[data-pick]");
