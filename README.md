@@ -77,8 +77,9 @@ A channel that isn't live shows as **offline**. Hydra checks again every minute 
 playing by itself as soon as the stream begins. When a live stream ends, its tile fades out
 and goes back to waiting the same way. If a stream drops or stalls, Hydra reconnects on its
 own. A YouTube link to a scheduled live stream or premiere waits the same way, showing its
-thumbnail, title and channel, and when it starts. An offline Twitch channel shows its offline
-image, and its last stream's title.
+thumbnail, title and channel, and when it starts. An offline YouTube channel shows its next
+scheduled stream the same way, if it has one, and otherwise its avatar. An offline Twitch
+channel shows its offline image, or else its profile picture, and its last stream's title.
 
 **Delay:** live streams play as close to live as they safely can. Twitch channels use Twitch's
 low-latency mode, as the Twitch site does. A stream that's behind, right after it opens or

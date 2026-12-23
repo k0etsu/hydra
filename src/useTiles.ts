@@ -94,35 +94,46 @@ export function useTiles(options: {
   const described = new Set<string>();
 
   /** What an offline tile can show instead of nothing: who it is, and a
-   * picture. Twitch says for its channels; yt-dlp for a YouTube video whose
-   * stream hasn't started, which mpv can't open to find out. */
+   * picture. Twitch says for its channels; yt-dlp for YouTube's: a video
+   * whose stream hasn't started, which mpv can't open to find out, or a
+   * channel's next scheduled stream, else its avatar. */
   async function describeOffline(id: string, scheduled: boolean) {
     const tile = findTile(id);
     if (!tile) return;
     described.add(id);
     try {
       if (tile.platform === "twitch" && !tile.channel.startsWith("http")) {
-        const { name, image, lastTitle } = await twitchOffline(tile.channel);
+        const { name, image, avatar, lastTitle } = await twitchOffline(tile.channel);
         const now = findTile(id);
         if (!now) return;
         now.author ??= name;
         now.title ??= lastTitle;
         now.thumbnail = image;
-        // By the name it goes by, now that it's known.
-        if (now.status === "offline") now.errorMessage = `${tileLabel(now)} is offline`;
-      } else if (tile.platform === "youtube" && scheduled) {
-        const video = await invoke<{ author: string; title: string | null; channelUrl: string | null; thumbnail: string | null; starts: number | null }>(
-          "upcoming_video",
-          { channel: tile.channel }
-        );
+        now.avatar = avatar;
+      } else if (tile.platform === "youtube" && (scheduled || !isVideoLink(tile))) {
+        type Found = {
+          author: string;
+          title?: string | null;
+          channelUrl?: string | null;
+          thumbnail?: string | null;
+          avatar?: string | null;
+          starts?: number | null;
+        };
+        const found = await invoke<Found>(scheduled && isVideoLink(tile) ? "upcoming_video" : "youtube_offline", {
+          channel: tile.channel,
+        });
         const now = findTile(id);
         if (!now) return;
-        now.author ??= video.author;
-        now.title ??= video.title ?? undefined;
-        now.channelUrl ??= video.channelUrl ?? undefined;
-        now.thumbnail = video.thumbnail ?? undefined;
-        now.scheduledAt = video.starts ? video.starts * 1000 : undefined;
+        now.author ??= found.author;
+        now.title ??= found.title ?? undefined;
+        now.channelUrl ??= found.channelUrl ?? undefined;
+        now.thumbnail = found.thumbnail ?? undefined;
+        now.avatar = found.avatar ?? undefined;
+        now.scheduledAt = found.starts ? found.starts * 1000 : undefined;
       }
+      // By the name it goes by, now that it's known.
+      const now = findTile(id);
+      if (now?.status === "offline" && !scheduled) now.errorMessage = `${tileLabel(now)} is offline`;
     } catch (e) {
       log(`${tile.channel}: couldn't find out more about it while it's offline: ${e}`);
     }

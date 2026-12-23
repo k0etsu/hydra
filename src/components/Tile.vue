@@ -8,6 +8,7 @@ import PlaybackOverlay from "./PlaybackOverlay.vue";
 import Timeline from "./Timeline.vue";
 import { useIdle } from "../useIdle";
 import { formatUptime, now } from "../uptime";
+import { isVideoLink } from "../links";
 
 // favorite: null while the tile's channel isn't known yet (a YouTube video
 // link, until mpv reports its channel) — see favoriteFor in useFavorites.ts.
@@ -82,9 +83,13 @@ function onWheel(e: WheelEvent) {
         <span v-if="tile.errorMessage" class="detail">{{ tile.errorMessage }}</span>
       </template>
       <template v-else-if="tile.status === 'offline'">
+        <img v-if="!tile.thumbnail && tile.avatar" class="avatar" :src="tile.avatar" alt="" />
         <span class="headline">{{ tile.errorMessage }}</span>
         <span class="detail">
-          <template v-if="tile.scheduledAt">{{ formatStart(tile.scheduledAt) }} · </template>Checking every minute
+          <template v-if="tile.scheduledAt">
+            {{ isVideoLink(tile) ? "" : "Next stream " }}{{ formatStart(tile.scheduledAt) }} ·
+          </template>
+          Checking every minute
         </span>
       </template>
       <template v-else-if="tile.status === 'ended'">
@@ -166,6 +171,15 @@ function onWheel(e: WheelEvent) {
 .tile-overlay.ad {
   background: rgba(0, 0, 0, 0.75);
   animation: fade-in 0.8s ease-out;
+}
+
+/* An offline channel's own picture, when it has no other. */
+.avatar {
+  width: min(96px, 30%);
+  aspect-ratio: 1;
+  margin-bottom: 6px;
+  border-radius: 50%;
+  object-fit: cover;
 }
 
 /* The offline picture (thumbnail in types.ts), darkened under the text,

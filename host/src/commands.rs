@@ -192,6 +192,12 @@ pub fn upcoming_video(_state: &AppState, _bridge: &Bridge, args: Value) -> Resul
     streamlink::upcoming_video(&a.channel)
 }
 
+/// An offline YouTube channel's tile.
+pub fn youtube_offline(_state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
+    let a: UpcomingArgs = arg(args)?;
+    streamlink::youtube_offline(&a.channel)
+}
+
 /// Asks every player to stop. Returns at once; their threads finish on their
 /// own (player::LIVE_PLAYERS).
 pub(crate) fn stop_all_players(state: &AppState) {

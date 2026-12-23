@@ -174,28 +174,60 @@ pub fn check_live(platform: &str, channel: &str) -> Result<Resolved, String> {
 /// would know nothing else. starts: seconds since 1970.
 pub fn upcoming_video(link: &str) -> Result<serde_json::Value, String> {
     let url = channel_url("youtube", link)?;
+    let print = "%(live_status)s\t%(uploader)s\t%(channel_url)s\t%(thumbnail)s\t%(release_timestamp)s\t%(title)s";
+    let output = yt_dlp(&["--skip-download", "--ignore-no-formats-error", "--print", print], &url)?;
+    parse_upcoming(&output).ok_or_else(|| format!("yt-dlp knew nothing about {link}"))
+}
+
+/// What an offline YouTube channel's tile can show: its next scheduled
+/// stream, which its /live page leads to, or else its avatar.
+pub fn youtube_offline(channel: &str) -> Result<serde_json::Value, String> {
+    let live = channel_url("youtube", channel)?;
+    if let Some(next) = upcoming_video(&live).ok().filter(|next| next["upcoming"] == true) {
+        return Ok(next);
+    }
+    let page = live.trim_end_matches('/').trim_end_matches("/live").to_string();
+    let output = yt_dlp(&["--flat-playlist", "--playlist-items", "0", "-J"], &page)?;
+    parse_channel_page(&output).ok_or_else(|| format!("yt-dlp knew nothing about {channel}"))
+}
+
+fn yt_dlp(args: &[&str], url: &str) -> Result<Vec<u8>, String> {
     let mut cmd = Command::new("yt-dlp");
-    cmd.args(["--no-update", "--no-warnings", "--encoding", "utf-8", "--skip-download", "--ignore-no-formats-error"])
-        .args(["--print", "%(uploader)s\t%(channel_url)s\t%(thumbnail)s\t%(release_timestamp)s\t%(title)s"])
-        .arg(&url);
+    cmd.args(["--no-update", "--no-warnings", "--encoding", "utf-8"]).args(args).arg(url);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
     let output = cmd.output().map_err(|e| format!("failed to run yt-dlp (is it installed / on PATH?): {e}"))?;
-    parse_upcoming(&output.stdout).ok_or_else(|| format!("yt-dlp knew nothing about {link}"))
+    Ok(output.stdout)
+}
+
+/// A channel page's name and avatar (yt-dlp -J).
+fn parse_channel_page(json: &[u8]) -> Option<serde_json::Value> {
+    let page: serde_json::Value = serde_json::from_slice(json).ok()?;
+    let author = page["channel"].as_str().or(page["uploader"].as_str())?;
+    let avatar = page["thumbnails"].as_array()?.iter().find(|t| t["id"] == "avatar_uncropped").and_then(|t| t["url"].as_str());
+    Some(serde_json::json!({ "author": author, "avatar": avatar }))
 }
 
 fn parse_upcoming(stdout: &[u8]) -> Option<serde_json::Value> {
     let stdout = String::from_utf8_lossy(stdout);
-    let mut fields = stdout.trim().splitn(5, '\t').map(|f| Some(f.trim()).filter(|f| !f.is_empty() && *f != "NA"));
+    let mut fields = stdout.trim().splitn(6, '\t').map(|f| Some(f.trim()).filter(|f| !f.is_empty() && *f != "NA"));
     let mut next = || fields.next().flatten();
+    let upcoming = next() == Some("is_upcoming");
     let (author, channel_url, thumbnail) = (next(), next(), next());
     let starts = next().and_then(|s| s.parse::<f64>().ok());
     let title = next();
     author.is_some().then(|| {
-        serde_json::json!({ "author": author, "channelUrl": channel_url, "thumbnail": thumbnail, "starts": starts, "title": title })
+        serde_json::json!({
+            "upcoming": upcoming,
+            "author": author,
+            "channelUrl": channel_url,
+            "thumbnail": thumbnail,
+            "starts": starts,
+            "title": title,
+        })
     })
 }
 
@@ -324,10 +356,11 @@ mod tests {
 
     #[test]
     fn upcoming_video_details() {
-        let out = "hololive  - VTuber Group\thttps://www.youtube.com/channel/UC1\thttps://i.ytimg.com/vi/a/maxresdefault.jpg\t1798704000\tAR#\ttab\n";
+        let out = "is_upcoming\thololive  - VTuber Group\thttps://www.youtube.com/channel/UC1\thttps://i.ytimg.com/vi/a/maxresdefault.jpg\t1798704000\tAR#\ttab\n";
         assert_eq!(
             parse_upcoming(out.as_bytes()).unwrap(),
             serde_json::json!({
+                "upcoming": true,
                 "author": "hololive  - VTuber Group",
                 "channelUrl": "https://www.youtube.com/channel/UC1",
                 "thumbnail": "https://i.ytimg.com/vi/a/maxresdefault.jpg",
@@ -335,10 +368,19 @@ mod tests {
                 "title": "AR#\ttab",
             })
         );
-        let unknown = parse_upcoming(b"Name\tNA\tNA\tNA\tTitle").unwrap();
+        let unknown = parse_upcoming(b"was_live\tName\tNA\tNA\tNA\tTitle").unwrap();
+        assert_eq!(unknown["upcoming"], false);
         assert_eq!(unknown["thumbnail"], serde_json::Value::Null);
         assert_eq!(unknown["starts"], serde_json::Value::Null);
         assert_eq!(parse_upcoming(b""), None);
+    }
+
+    #[test]
+    fn channel_page_details() {
+        let page = br#"{"channel": "Ina", "thumbnails": [{"id": "0", "url": "https://yt3/banner"}, {"id": "avatar_uncropped", "url": "https://yt3/avatar"}]}"#;
+        assert_eq!(parse_channel_page(page).unwrap(), serde_json::json!({ "author": "Ina", "avatar": "https://yt3/avatar" }));
+        assert_eq!(parse_channel_page(br#"{"uploader": "Ina", "thumbnails": []}"#).unwrap()["avatar"], serde_json::Value::Null);
+        assert_eq!(parse_channel_page(b"not json"), None);
     }
 
     #[test]

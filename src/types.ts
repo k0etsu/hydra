@@ -27,9 +27,11 @@ export interface TileState {
   // YouTube only: the channel behind a tile opened from a video link.
   channelUrl?: string;
   // While it's offline: the picture to show (a Twitch channel's offline
-  // image, a scheduled YouTube stream's thumbnail), and when a scheduled
-  // stream starts (ms since 1970).
+  // image, a scheduled YouTube stream's thumbnail), else the channel's
+  // avatar, and when a scheduled stream starts (ms since 1970): the tile's
+  // own, or a channel's next one.
   thumbnail?: string;
+  avatar?: string;
   scheduledAt?: number;
   // When a live stream began (ms since 1970), once known.
   startedAt?: number;

@@ -35,8 +35,15 @@ export async function twitchStartedAt(login: string): Promise<number | undefined
 }
 
 /** An offline Twitch channel's name, the picture it shows while offline (if
- * it has one) and its last stream's title. */
-export async function twitchOffline(login: string): Promise<{ name?: string; image?: string; lastTitle?: string }> {
-  const user = await twitchUser(login, "displayName offlineImageURL lastBroadcast { title }");
-  return { name: user?.displayName || undefined, image: user?.offlineImageURL || undefined, lastTitle: user?.lastBroadcast?.title || undefined };
+ * it has one), its profile picture and its last stream's title. */
+export async function twitchOffline(
+  login: string
+): Promise<{ name?: string; image?: string; avatar?: string; lastTitle?: string }> {
+  const user = await twitchUser(login, "displayName offlineImageURL profileImageURL(width: 300) lastBroadcast { title }");
+  return {
+    name: user?.displayName || undefined,
+    image: user?.offlineImageURL || undefined,
+    avatar: user?.profileImageURL || undefined,
+    lastTitle: user?.lastBroadcast?.title || undefined,
+  };
 }
