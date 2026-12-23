@@ -84,11 +84,11 @@ function onWheel(e: WheelEvent) {
       <span class="tile-label">
         <span class="tile-name">{{ tileLabel(tile) }}</span>
         <span v-if="tile.title" class="tile-title" :title="tile.title">{{ tile.title }}</span>
-        <span v-if="isVod(tile)" class="tile-time">{{ formatTime(tile.position ?? 0) }} / {{ formatTime(tile.duration ?? 0) }}</span>
       </span>
+      <span v-if="isVod(tile)" class="tile-time">{{ formatTime(tile.position ?? 0) }} / {{ formatTime(tile.duration ?? 0) }}</span>
       <span
-        v-if="tile.live && tile.startedAt && tile.status === 'playing'"
-        class="tile-uptime"
+        v-else-if="tile.live && tile.startedAt && tile.status === 'playing'"
+        class="tile-time tile-uptime"
         :title="`Live since ${new Date(tile.startedAt).toLocaleString()}`"
         >{{ formatUptime((now - tile.startedAt) / 1000) }}</span
       >
@@ -234,14 +234,9 @@ function onWheel(e: WheelEvent) {
   opacity: 0.75;
 }
 
+/* A video's position and length, or how long a stream has been live, by
+   the volume slider. */
 .tile-time {
-  font-size: 0.8em;
-  opacity: 0.75;
-  font-variant-numeric: tabular-nums;
-}
-
-/* How long the stream has been live, by the volume slider. */
-.tile-uptime {
   flex: none;
   margin-right: 4px;
   color: #fff;
