@@ -1,6 +1,6 @@
 [package]
 name = "hydra"
-version = "1.0.0-rc.3"
+version = "1.0.0-rc.4"
 description = "Multi-stream viewer for Twitch and YouTube, built on mpv"
 license = "GPL-3.0-or-later"
 edition = "2021"
