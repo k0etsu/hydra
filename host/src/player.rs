@@ -38,6 +38,8 @@ pub enum PlayerEvent {
     Ended,
     /// The heights the stream comes in, best first.
     Qualities { heights: Vec<u32> },
+    /// The subtitle tracks there are, and the one showing.
+    Subtitles { tracks: Vec<SubtitleTrack>, selected: Option<i64> },
     /// Twitch started an ad break, which the stream skips by stopping until
     /// it's over: its length in seconds, 0 if not known (relay.rs).
     AdBreak { seconds: u32 },
@@ -72,6 +74,17 @@ pub struct LoadArgs {
     pub max_height: u32,
 }
 
+/// A subtitle track, as the page lists it (a tile's menu).
+#[derive(serde::Serialize, Clone, PartialEq, Debug)]
+pub struct SubtitleTrack {
+    id: i64,
+    title: Option<String>,
+    lang: Option<String>,
+    /// Closed captions carried in the picture (sub-create-cc-track). There's
+    /// such a track for every video, whether it has any or not.
+    captions: bool,
+}
+
 const OPTIONS: &[(&str, &str)] = &[
     ("vo", "libmpv"),
     ("config", "no"),
@@ -99,6 +112,10 @@ const OPTIONS: &[(&str, &str)] = &[
     // For streams the GPU can't decode: mpv would take a thread per CPU core
     // for every tile.
     ("vd-lavc-threads", "2"),
+    // Subtitles only when they're chosen (a tile's menu), and closed captions
+    // (Twitch's) as a track to choose.
+    ("sid", "no"),
+    ("sub-create-cc-track", "yes"),
     ("framedrop", "vo"),
     // Sizes: buffer_options. If the buffer runs dry for a moment, play
     // whatever comes instead of stopping to fill it.
@@ -219,6 +236,11 @@ impl Player {
         self.mpv()?.set("mute", yes_no(muted))
     }
 
+    /// A subtitle track to show, or none.
+    pub fn set_subtitles(&self, id: Option<i64>) -> Result<(), String> {
+        self.mpv()?.set("sid", &id.map_or("no".to_string(), |id| id.to_string()))
+    }
+
     /// 1.0 is the stream's own volume, 1.5 the most.
     pub fn set_volume(&self, level: f64) -> Result<(), String> {
         let percent = (level.clamp(0.0, 1.5) * 100.0).round();
@@ -319,6 +341,7 @@ impl PlayerThread {
             ("eof-reached", Format::Flag),
             ("hwdec-current", Format::String),
             ("demuxer-cache-duration", Format::Double),
+            ("track-list", Format::String),
         ] {
             mpv.observe(name, format);
         }
@@ -332,6 +355,7 @@ impl PlayerThread {
             paused: false,
             catch_up: CatchUp::default(),
             buffer_sent: None,
+            subtitles: None,
         }
     }
 
@@ -354,6 +378,9 @@ pub struct Events<'a> {
     paused: bool,
     catch_up: CatchUp,
     buffer_sent: Option<Instant>,
+    /// The subtitles last sent: the track list changes with every track
+    /// picked, audio included.
+    subtitles: Option<(Vec<SubtitleTrack>, Option<i64>)>,
 }
 
 impl Events<'_> {
@@ -395,6 +422,13 @@ impl Events<'_> {
             Event::EndFile { failed: true } => self.fail(),
             Event::Property { name, value: Value::Double(seconds) } if name == "demuxer-cache-duration" => {
                 self.buffered(mpv, seconds)
+            }
+            Event::Property { name, value: Value::String(tracks) } if name == "track-list" => {
+                let found = subtitles(&tracks);
+                if let Some((tracks, selected)) = found.clone().filter(|_| found != self.subtitles) {
+                    self.subtitles = found;
+                    self.send(PlayerEvent::Subtitles { tracks, selected });
+                }
             }
             Event::Property { name, value } => {
                 if let Value::Flag(paused) = value {
@@ -621,6 +655,26 @@ impl PositionThrottle {
 /// YouTube videos come with dubs YouTube made itself ("… - dubbed-auto"),
 /// which the master manifest lists first; a browser plays the original
 /// ("… - original").
+/// The subtitle tracks in mpv's track list, and the one showing.
+fn subtitles(tracks: &str) -> Option<(Vec<SubtitleTrack>, Option<i64>)> {
+    let tracks: serde_json::Value = serde_json::from_str(tracks).ok()?;
+    let subs: Vec<_> = tracks.as_array()?.iter().filter(|t| t["type"] == "sub").collect();
+    let text = |t: &serde_json::Value, key: &str| t[key].as_str().filter(|s| !s.is_empty()).map(String::from);
+    let list = subs
+        .iter()
+        .filter_map(|t| {
+            Some(SubtitleTrack {
+                id: t["id"].as_i64()?,
+                title: text(t, "title"),
+                lang: text(t, "lang"),
+                captions: t["codec"] == "eia_608",
+            })
+        })
+        .collect();
+    let selected = subs.iter().find(|t| t["selected"] == true).and_then(|t| t["id"].as_i64());
+    Some((list, selected))
+}
+
 fn original_audio(tracks: &str) -> Option<i64> {
     let tracks: serde_json::Value = serde_json::from_str(tracks).ok()?;
     let audio: Vec<_> = tracks.as_array()?.iter().filter(|t| t["type"] == "audio").collect();
@@ -639,6 +693,31 @@ fn original_audio(tracks: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lists_the_subtitles() {
+        let tracks = r#"[
+            {"id": 1, "type": "video", "selected": true},
+            {"id": 1, "type": "audio", "selected": true, "lang": "eng"},
+            {"id": 1, "type": "sub", "lang": "eng", "title": "English (SDH)", "selected": false},
+            {"id": 2, "type": "sub", "lang": "fra", "selected": true},
+            {"id": 3, "type": "sub", "title": "", "codec": "eia_608"}
+        ]"#;
+        let (list, selected) = subtitles(tracks).unwrap();
+        let track = |id, title: Option<&str>, lang: Option<&str>, captions| SubtitleTrack {
+            id,
+            title: title.map(String::from),
+            lang: lang.map(String::from),
+            captions,
+        };
+        assert_eq!(
+            list,
+            [track(1, Some("English (SDH)"), Some("eng"), false), track(2, None, Some("fra"), false), track(3, None, None, true)]
+        );
+        assert_eq!(selected, Some(2));
+        assert_eq!(subtitles(r#"[{"id": 1, "type": "video"}]"#), Some((vec![], None)));
+        assert_eq!(subtitles("nonsense"), None);
+    }
 
     #[test]
     fn live_streams_glide_to_a_safe_margin() {

@@ -347,6 +347,19 @@ pub fn set_mute(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct SetSubtitlesArgs {
+    tile_id: String,
+    /// None: no subtitles.
+    track: Option<i64>,
+}
+
+pub fn set_subtitles(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
+    let a: SetSubtitlesArgs = arg(args)?;
+    state.player(&a.tile_id, |player| player.set_subtitles(a.track))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct SetVolumeArgs {
     tile_id: String,
     level: f64,

@@ -1,5 +1,14 @@
 export type Platform = "twitch" | "youtube";
 
+/** A subtitle track of a tile's stream (SubtitleTrack in player.rs). */
+export interface SubtitleTrack {
+  id: number;
+  title: string | null;
+  lang: string | null;
+  // Closed captions carried in the picture: every video has such a track.
+  captions: boolean;
+}
+
 export interface TileState {
   id: string;
   platform: Platform;
@@ -11,6 +20,8 @@ export interface TileState {
   quality: number | null;
   // The heights the stream comes in, best first, and the one playing.
   qualities?: number[];
+  // The subtitle tracks there are, and the one showing (a tile's menu).
+  subtitles?: { tracks: SubtitleTrack[]; selected: number | null };
   height?: number;
   // Audio compressor on (C), remembered per channel.
   compressor: boolean;
@@ -67,6 +78,7 @@ export type PlayerEvent =
   | { event: "PauseChange"; data: { paused: boolean } }
   | { event: "Ended" }
   | { event: "Qualities"; data: { heights: number[] } }
+  | { event: "Subtitles"; data: { tracks: SubtitleTrack[]; selected: number | null } }
   | { event: "Height"; data: { lines: number } }
   | { event: "Decoder"; data: { hwdec: string } }
   | { event: "AdBreak"; data: { seconds: number } }

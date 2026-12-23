@@ -20,16 +20,20 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** A generated test video, kept between runs. The tags are the ones mpv's
  * YouTube support sets, so Hydra treats it as an upload, or, with live, as a
- * live stream. */
-export function testVideo({ name, size, fps, seconds, bitrate, live = false }) {
+ * live stream. With subtitles, it has an English and a French track. */
+export function testVideo({ name, size, fps, seconds, bitrate, live = false, subtitles = false }) {
   const file = join(cache, `${name}.mkv`);
   if (existsSync(file)) return file;
   mkdirSync(cache, { recursive: true });
   const partial = join(cache, `${name}.partial.mkv`);
+  const subs = subtitles ? ["English", "French"].map((language) => subtitleFile(language, seconds)) : [];
   execFileSync(ffmpeg, [
     "-loglevel", "error", "-y",
     "-f", "lavfi", "-i", `testsrc2=size=${size}:rate=${fps}:duration=${seconds}`,
     "-f", "lavfi", "-i", `sine=frequency=440:duration=${seconds}`,
+    ...subs.flatMap((s) => ["-i", s]),
+    ...(subtitles ? ["-map", "0", "-map", "1", "-map", "2", "-map", "3", "-c:s", "srt",
+      "-metadata:s:s:0", "language=eng", "-metadata:s:s:1", "language=fre"] : []),
     "-c:v", "libx264", "-preset", "ultrafast", "-g", String(fps), "-pix_fmt", "yuv420p",
     "-b:v", bitrate, "-minrate", bitrate, "-maxrate", bitrate, "-bufsize", bitrate, "-x264-params", "nal-hrd=cbr",
     "-c:a", "aac",
@@ -38,6 +42,15 @@ export function testVideo({ name, size, fps, seconds, bitrate, live = false }) {
     partial,
   ]);
   renameSync(partial, file);
+  return file;
+}
+
+/** A cue every two seconds: "English 1", "English 2"… */
+function subtitleFile(language, seconds) {
+  const time = (s) => `00:${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")},000`;
+  const cues = Array.from({ length: seconds / 2 }, (_, i) => `${i + 1}\n${time(i * 2)} --> ${time(i * 2 + 2)}\n${language} ${i + 1}\n`);
+  const file = join(cache, `${language}.srt`);
+  writeFileSync(file, cues.join("\n"));
   return file;
 }
 

@@ -185,6 +185,11 @@ export function useTiles(options: {
     if (loaded && pickHeight(heights, before) !== pickHeight(heights, after)) void reload(tile.id, false);
   }
 
+  /** Subtitles in the tile's menu; null for none. mpv says what's showing. */
+  function setSubtitles(id: string, track: number | null) {
+    void tell("set_subtitles", { tileId: id, track });
+  }
+
   /** Quality in the tile's menu; null follows the default again. */
   async function setQuality(id: string, quality: number | null) {
     const tile = findTile(id);
@@ -358,6 +363,8 @@ export function useTiles(options: {
       if (lastMoved.has(id)) lastMoved.set(id, Date.now()); // not a stall
     } else if (msg.event === "Qualities") {
       tile.qualities = msg.data.heights;
+    } else if (msg.event === "Subtitles") {
+      tile.subtitles = msg.data;
     } else if (msg.event === "Height") {
       tile.height = msg.data.lines;
     } else if (msg.event === "AdBreak") {
@@ -588,6 +595,7 @@ export function useTiles(options: {
     setVolume,
     applyDefaultVolume,
     setQuality,
+    setSubtitles,
     applyDefaultQuality,
     toggleCompressor,
     restore,

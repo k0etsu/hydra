@@ -123,6 +123,7 @@ fn lookup_command(cmd: &str) -> Option<CommandFn> {
         "resize_tile" => commands::resize_tile,
         "frame_consumed" => commands::frame_consumed,
         "set_mute" => commands::set_mute,
+        "set_subtitles" => commands::set_subtitles,
         "set_volume" => commands::set_volume,
         "set_focus" => commands::set_focus,
         "toggle_pause" => commands::toggle_pause,

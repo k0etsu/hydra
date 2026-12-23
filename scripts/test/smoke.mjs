@@ -9,7 +9,7 @@ import { fakeTools, launch, segments, serve, sleep, testVideo, windowState } fro
 
 const LENGTH = 90;
 const spec = { size: "1280x720", fps: 30, seconds: LENGTH, bitrate: "2M" };
-const video = testVideo({ name: "smoke-video", ...spec });
+const video = testVideo({ name: "smoke-subtitled", subtitles: true, ...spec });
 const small = testVideo({ name: "smoke-360p", ...spec, size: "640x360" });
 const live = testVideo({ name: "smoke-live", live: true, ...spec });
 const liveSegments = segments(live, 12);
@@ -132,6 +132,28 @@ async function run(name, env) {
       await app.until(`${q("[role=menu]")}?.innerText.includes("Copy link")`, "the menu");
       await app.key("Escape");
       await app.until(`!${q("[role=menu]")}`, "the menu to close");
+    },
+    async "subtitles can be chosen from the menu"() {
+      const menuItems = () => app.evaluate(`[...document.querySelectorAll("[role=menuitem]")].map((b) => b.innerText.replace("✓", "").trim())`);
+      const pick = async (text) => {
+        await app.evaluate(`document.querySelector("[data-pick]")?.removeAttribute("data-pick")`);
+        await app.until(
+          `[...document.querySelectorAll("[role=menuitem]")].find((b) => b.innerText.replace("✓", "").trim().startsWith(${JSON.stringify(text)}))?.setAttribute("data-pick", "") === undefined && !!document.querySelector("[data-pick]")`,
+          text
+        );
+        await app.click("[data-pick]");
+      };
+      const choose = async (label) => {
+        await app.click(V, { fx: 0.25, fy: 0.3, button: "right" });
+        await pick("Subtitles");
+        assert.deepEqual((await menuItems()).slice(-4), ["Off", "English", "French", "Closed captions"]);
+        await pick(label);
+        await app.click(V, { fx: 0.25, fy: 0.3, button: "right" });
+        await app.until(`[...document.querySelectorAll("[role=menuitem]")].some((b) => b.innerText.startsWith("Subtitles: ${label}"))`, `Subtitles: ${label}`);
+        await app.key("Escape");
+      };
+      await choose("French");
+      await choose("Off");
     },
     async "fullscreen and back"() {
       const size = "innerWidth + 'x' + innerHeight";

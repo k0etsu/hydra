@@ -3,6 +3,7 @@ import type { MenuItem } from "./components/ContextMenu.vue";
 import { pageUrl, pageUrlAtPosition } from "./links";
 import { logError, tell } from "./log";
 import { pickHeight, qualityChoices } from "./quality";
+import { subtitleLabels } from "./subtitles";
 import type { Favorite, TileState } from "./types";
 import { favoriteFor } from "./useFavorites";
 import type { Settings } from "./useSettings";
@@ -89,6 +90,23 @@ export function useTileMenu(
           divider: i === 2,
           run: () => void tiles.setQuality(id, value),
         })),
+      });
+    }
+
+    const subs = tile.subtitles;
+    if (subs?.tracks.length) {
+      const labels = subtitleLabels(subs.tracks);
+      items.push({
+        label: `Subtitles: ${subs.selected === null ? "Off" : (labels.get(subs.selected) ?? "On")}`,
+        choices: [
+          { label: "Off", chosen: subs.selected === null, run: () => tiles.setSubtitles(id, null) },
+          ...subs.tracks.map((t, i) => ({
+            label: labels.get(t.id)!,
+            chosen: subs.selected === t.id,
+            divider: i === 0,
+            run: () => tiles.setSubtitles(id, t.id),
+          })),
+        ],
       });
     }
 
