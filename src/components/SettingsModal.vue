@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ref } from "vue";
 import type { Settings } from "../useSettings";
 import type { Updates } from "../useUpdates";
 import Modal from "./Modal.vue";
@@ -14,156 +15,229 @@ const emit = defineEmits<{
 
 // Matches volume-max in the players' mpv options.
 const MAX_VOLUME = 150;
+
+const TABS = { general: "General", updates: "Updates", troubleshooting: "Troubleshooting" } as const;
+const tab = ref<keyof typeof TABS>("general");
 </script>
 
 <template>
   <Modal title="Settings" @close="emit('close')">
-    <h3>Sound</h3>
-    <div class="card">
-      <div class="row stacked">
-        <div class="text">
-          <label for="default-volume">Default volume</label>
-          <p>For channels you haven't set a volume for, including ones already open.</p>
-        </div>
-        <div class="volume">
-          <div class="range">
-            <input
-              id="default-volume"
-              type="range"
-              min="0"
-              :max="MAX_VOLUME"
-              step="1"
-              :value="settings.defaultVolume"
-              :style="{ '--fill': `${(settings.defaultVolume / MAX_VOLUME) * 100}%` }"
-              @input="emit('change', { defaultVolume: Number(($event.target as HTMLInputElement).value) })"
-            />
-            <span class="unity" :style="{ left: `calc(7px + (100% - 14px) * ${100 / MAX_VOLUME})` }"></span>
+    <nav class="tabs" role="tablist">
+      <button
+        v-for="(label, key) in TABS"
+        :key="key"
+        role="tab"
+        :aria-selected="tab === key"
+        :class="{ active: tab === key }"
+        @click="tab = key"
+      >
+        {{ label }}
+        <span v-if="key === 'updates' && updates.showDot.value" class="dot"></span>
+      </button>
+    </nav>
+
+    <div class="pane">
+      <template v-if="tab === 'general'">
+        <h3>Sound</h3>
+        <div class="card">
+          <div class="row stacked">
+            <div class="text">
+              <label for="default-volume">Default volume</label>
+              <p>For channels you haven't set a volume for, including ones already open.</p>
+            </div>
+            <div class="volume">
+              <div class="range">
+                <input
+                  id="default-volume"
+                  type="range"
+                  min="0"
+                  :max="MAX_VOLUME"
+                  step="1"
+                  :value="settings.defaultVolume"
+                  :style="{ '--fill': `${(settings.defaultVolume / MAX_VOLUME) * 100}%` }"
+                  @input="emit('change', { defaultVolume: Number(($event.target as HTMLInputElement).value) })"
+                />
+                <span class="unity" :style="{ left: `calc(7px + (100% - 14px) * ${100 / MAX_VOLUME})` }"></span>
+              </div>
+              <span class="value">{{ settings.defaultVolume }}%</span>
+            </div>
           </div>
-          <span class="value">{{ settings.defaultVolume }}%</span>
         </div>
-      </div>
-    </div>
 
-    <h3>Picture</h3>
-    <div class="card">
-      <div class="row">
-        <div class="text">
-          <label for="max-height">Video quality</label>
-          <p>At most this, for channels you haven't chosen one for. Right-click a tile to choose.</p>
+        <h3>Picture</h3>
+        <div class="card">
+          <div class="row">
+            <div class="text">
+              <label for="max-height">Video quality</label>
+              <p>At most this, for channels you haven't chosen one for. Right-click a tile to choose.</p>
+            </div>
+            <select
+              id="max-height"
+              :value="settings.maxHeight"
+              @change="emit('change', { maxHeight: Number(($event.target as HTMLSelectElement).value) })"
+            >
+              <option :value="0">Best available</option>
+              <option v-for="h in [2160, 1440, 1080, 720, 480, 360]" :key="h" :value="h">{{ h }}p</option>
+            </select>
+          </div>
         </div>
-        <select
-          id="max-height"
-          :value="settings.maxHeight"
-          @change="emit('change', { maxHeight: Number(($event.target as HTMLSelectElement).value) })"
-        >
-          <option :value="0">Best available</option>
-          <option v-for="h in [2160, 1440, 1080, 720, 480, 360]" :key="h" :value="h">{{ h }}p</option>
-        </select>
-      </div>
-    </div>
 
-    <h3>Videos</h3>
-    <div class="card">
-      <label class="row toggle-row">
-        <div class="text">
-          <span class="label">Pause when you select another tile</span>
-          <p>A playing video pauses when you click another tile or press Esc. Live streams never pause.</p>
+        <h3>Videos</h3>
+        <div class="card">
+          <label class="row toggle-row">
+            <div class="text">
+              <span class="label">Pause when you select another tile</span>
+              <p>A playing video pauses when you click another tile or press Esc. Live streams never pause.</p>
+            </div>
+            <input
+              type="checkbox"
+              class="switch"
+              :checked="settings.pauseOnLeave"
+              @change="emit('change', { pauseOnLeave: ($event.target as HTMLInputElement).checked })"
+            />
+          </label>
         </div>
-        <input
-          type="checkbox"
-          class="switch"
-          :checked="settings.pauseOnLeave"
-          @change="emit('change', { pauseOnLeave: ($event.target as HTMLInputElement).checked })"
-        />
-      </label>
-    </div>
 
-    <h3>Updates</h3>
-    <div class="card">
-      <div v-if="updates.available.value" class="row highlight">
-        <div class="text">
-          <span class="label">Hydra {{ settings.latestVersion }} is available</span>
-          <p>
-            You have {{ updates.currentVersion }}.
-            <template v-if="settings.skippedVersion === settings.latestVersion">You chose to skip this version.</template>
-          </p>
-        </div>
-        <div class="actions">
-          <button v-if="settings.skippedVersion !== settings.latestVersion" class="button" @click="updates.skip()">
-            Skip
-          </button>
-          <button class="button primary" title="Opens the release page in your browser" @click="updates.openRelease()">
-            Get update
-          </button>
-        </div>
-      </div>
-      <div v-else class="row">
-        <div class="text">
-          <span class="label">Hydra {{ updates.currentVersion }}</span>
-          <p v-if="updates.checking.value">Checking for updates…</p>
-          <p v-else-if="updates.failed.value">Couldn't check for updates.</p>
-          <p v-else-if="settings.lastUpdateCheck !== null">You have the latest version.</p>
-          <p v-else>Not checked yet.</p>
-        </div>
-        <div class="actions">
-          <button class="button" :disabled="updates.checking.value" @click="updates.check()">Check now</button>
-        </div>
-      </div>
-      <label class="row toggle-row">
-        <div class="text">
-          <span class="label">Check automatically</span>
-          <p>When Hydra starts and once a day after, with one request to GitHub. Hydra never updates itself.</p>
-        </div>
-        <input
-          type="checkbox"
-          class="switch"
-          :checked="settings.checkUpdates"
-          @change="emit('change', { checkUpdates: ($event.target as HTMLInputElement).checked })"
-        />
-      </label>
-    </div>
+      </template>
 
-    <h3>Troubleshooting</h3>
-    <div class="card">
-      <label class="row toggle-row">
-        <div class="text">
-          <span class="label">Show debug info</span>
-          <p>Hover a tile to see how it's played: GPU or software rendering, and which decoder.</p>
+      <template v-if="tab === 'updates'">
+        <div class="card">
+          <div v-if="updates.available.value" class="row highlight">
+            <div class="text">
+              <span class="label">Hydra {{ settings.latestVersion }} is available</span>
+              <p>
+                You have {{ updates.currentVersion }}.
+              <template v-if="settings.skippedVersion === settings.latestVersion">You chose to skip this version.</template>
+              </p>
+            </div>
+            <div class="actions">
+              <button v-if="settings.skippedVersion !== settings.latestVersion" class="button" @click="updates.skip()">
+                Skip
+              </button>
+              <button class="button primary" title="Opens the release page in your browser" @click="updates.openRelease()">
+                Get update
+              </button>
+            </div>
+          </div>
+          <div v-else class="row">
+            <div class="text">
+              <span class="label">Hydra {{ updates.currentVersion }}</span>
+              <p v-if="updates.checking.value">Checking for updates…</p>
+              <p v-else-if="updates.failed.value">Couldn't check for updates.</p>
+              <p v-else-if="settings.lastUpdateCheck !== null">You have the latest version.</p>
+              <p v-else>Not checked yet.</p>
+            </div>
+            <div class="actions">
+              <button class="button" :disabled="updates.checking.value" @click="updates.check()">Check now</button>
+            </div>
+          </div>
+          <label class="row toggle-row">
+            <div class="text">
+              <span class="label">Check automatically</span>
+              <p>When Hydra starts and once a day after, with one request to GitHub. Hydra never updates itself.</p>
+            </div>
+            <input
+              type="checkbox"
+              class="switch"
+              :checked="settings.checkUpdates"
+              @change="emit('change', { checkUpdates: ($event.target as HTMLInputElement).checked })"
+            />
+          </label>
         </div>
-        <input
-          type="checkbox"
-          class="switch"
-          :checked="settings.debugInfo"
-          @change="emit('change', { debugInfo: ($event.target as HTMLInputElement).checked })"
-        />
-      </label>
-      <div class="row">
-        <div class="text">
-          <span class="label">Log file</span>
-          <p>hydra.log says what went wrong; attach it to a bug report.</p>
-        </div>
-        <div class="actions">
-          <button class="button" @click="emit('openLog')">Open folder</button>
-        </div>
-      </div>
-    </div>
 
-    <h3>Help</h3>
-    <div class="card">
-      <div class="row">
-        <div class="text">
-          <span class="label">Keyboard shortcuts</span>
-          <p>Press <kbd>?</kbd> anywhere to see them.</p>
+      </template>
+
+      <template v-if="tab === 'troubleshooting'">
+        <div class="card">
+          <label class="row toggle-row">
+            <div class="text">
+              <span class="label">Show debug info</span>
+              <p>Hover a tile to see how it's played: GPU or software rendering, and which decoder.</p>
+            </div>
+            <input
+              type="checkbox"
+              class="switch"
+              :checked="settings.debugInfo"
+              @change="emit('change', { debugInfo: ($event.target as HTMLInputElement).checked })"
+            />
+          </label>
+          <div class="row">
+            <div class="text">
+              <span class="label">Log file</span>
+              <p>hydra.log says what went wrong; attach it to a bug report.</p>
+            </div>
+            <div class="actions">
+              <button class="button" @click="emit('openLog')">Open folder</button>
+            </div>
+          </div>
         </div>
-        <div class="actions">
-          <button class="button" @click="emit('showShortcuts')">Show</button>
+
+        <h3>Help</h3>
+        <div class="card">
+          <div class="row">
+            <div class="text">
+              <span class="label">Keyboard shortcuts</span>
+              <p>Press <kbd>?</kbd> anywhere to see them.</p>
+            </div>
+            <div class="actions">
+              <button class="button" @click="emit('showShortcuts')">Show</button>
+            </div>
+          </div>
         </div>
-      </div>
+      </template>
     </div>
   </Modal>
 </template>
 
 <style scoped>
+/* As tall as the tallest tab, so switching doesn't move the dialog. */
+.pane {
+  min-height: 352px;
+}
+
+.tabs {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  margin-bottom: 14px;
+  border-radius: 8px;
+  background: #242424;
+  border: 1px solid #2e2e2e;
+}
+
+.tabs button {
+  position: relative;
+  flex: 1;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #aaa;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.tabs button:hover {
+  color: #eee;
+}
+
+.tabs button.active {
+  background: #3a3a3a;
+  color: #fff;
+}
+
+/* An update is available (useUpdates.ts), as on the gear. */
+.tabs .dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 6px;
+  vertical-align: 1px;
+  border-radius: 50%;
+  background: #6a5cff;
+}
+
 .card {
   background: #242424;
   border: 1px solid #2e2e2e;
