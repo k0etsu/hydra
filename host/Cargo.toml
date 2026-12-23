@@ -47,6 +47,9 @@ windows = { version = "=0.61.3", features = [
     "Win32_System_Com_StructuredStorage",
     "Win32_System_Memory",
     "Win32_System_DataExchange",
+    # chatterino.rs: finding Chatterino, and whether it's running.
+    "Win32_System_Registry",
+    "Win32_System_Diagnostics_ToolHelp",
     # gl.rs: the OpenGL context mpv draws with.
     "Win32_Graphics_OpenGL",
 ] }

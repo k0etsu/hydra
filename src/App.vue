@@ -161,7 +161,7 @@ function playVideo(id: string) {
   void togglePause(id);
 }
 
-const { menu, menuItems } = useTileMenu(tileActions, {
+const { menu, menuItems, openChat } = useTileMenu(tileActions, {
   settings,
   fullscreenId,
   fillsMonitor,
@@ -192,6 +192,7 @@ useShortcuts(tileActions, {
   setFullscreen,
   spotlight: () => settings.spotlight,
   toggleSpotlight,
+  openChat: (id: string) => void openChat(id),
   focusAddBox: () => void focusAddBox(),
 });
 

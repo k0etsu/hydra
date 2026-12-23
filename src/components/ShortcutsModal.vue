@@ -12,6 +12,7 @@ const groups: { title: string; note?: string; items: { keys: string[]; action: s
     items: [
       { keys: ["M"], action: "Mute or unmute" },
       { keys: ["C"], action: "Audio compressor on or off" },
+      { keys: ["T"], action: "Its Twitch chat in Chatterino" },
       { keys: ["F"], action: "Fullscreen, or back" },
       { keys: ["D"], action: "Fill the window, or back" },
       { keys: ["Ctrl", "Arrows"], action: "Select the next tile that way (one big tile: ← → bring in the next)" },

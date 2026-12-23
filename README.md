@@ -158,6 +158,7 @@ Press `?` in Hydra to see them all, mouse actions included.
 |---|---|
 | `M` | Mute or unmute the selected tile (it stays selected) |
 | `C` | Turn the selected tile's audio compressor on or off |
+| `T` | Open the selected tile's Twitch chat in [Chatterino](https://chatterino.com): if it isn't running, it starts with the channel's tab; if it is, a split you've set to `/watching` switches to the channel |
 | `F` | Fullscreen the selected tile (fills the monitor); `F` again to go back |
 | `D` | The selected tile fills the window, below the title bar; `D` again to go back |
 | `S` | Switch between the grid and one big tile (the selected one) with the others in a strip along the bottom. Clicking a tile in the strip swaps it with the big one |
@@ -424,6 +425,7 @@ streamlink, yt-dlp and Deno are what run; copies installed on the PC are the fal
 | `host/src/webview.rs` | Hosting WebView2: mouse, cursor, focus, links dropped in |
 | `host/src/ipc.rs`, `src/bridge.ts` | Messages between the page and the host; the list of commands |
 | `host/src/commands.rs` | Commands for tiles |
+| `host/src/chatterino.rs` | Opening a channel's chat in Chatterino |
 | `host/src/data.rs` | Hydra's files, and the commands for them |
 | `host/src/player.rs` | A tile's player: mpv's settings, events and controls |
 | `host/src/gpu_video.rs`, `host/src/gl.rs` | GPU renderer; its OpenGL context |
