@@ -2,6 +2,7 @@ import { logError } from "./log";
 import { reactive } from "vue";
 import { invoke } from "./bridge";
 import { serializedSave } from "./saved";
+import { DEFAULT_SUBTITLE_STYLE, type SubtitleStyle } from "./subtitles";
 
 /** App-wide settings (the gear in the title bar), kept in
  * %APPDATA%\hydra\settings.json — see Settings in data.rs. */
@@ -16,6 +17,10 @@ export interface Settings {
   pauseOnLeave: boolean;
   /** The first tile big, the others in a strip below it (S). */
   spotlight: boolean;
+  /** Subtitles to show when a video has them in this language (an IETF tag
+   * like "en"), and their look (Settings › Subtitles). */
+  subtitleLanguage: string | null;
+  subtitleStyle: SubtitleStyle;
   /** Look for a newer release once a day (useUpdates.ts). */
   checkUpdates: boolean;
   /** A release the user chose to skip: no update dot for it. */
@@ -33,6 +38,8 @@ export function useSettings() {
     debugInfo: false,
     pauseOnLeave: false,
     spotlight: false,
+    subtitleLanguage: null,
+    subtitleStyle: { ...DEFAULT_SUBTITLE_STYLE },
     checkUpdates: true,
     skippedVersion: null,
     lastUpdateCheck: null,

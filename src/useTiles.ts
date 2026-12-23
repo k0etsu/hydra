@@ -5,6 +5,7 @@ import { isVideoLink, linkTime, videoKey, volumeKey } from "./links";
 import { log, logError, tell } from "./log";
 import { pickHeight } from "./quality";
 import { savedCompressed, savedPositions, savedQualities, savedVolumes, serializedSave } from "./saved";
+import { defaultTrack, type SubtitleStyle } from "./subtitles";
 import { inAdBreak, tileLabel, worthResuming, type PlayerEvent, type Platform, type TileState } from "./types";
 import { showFrame, type Frame } from "./video";
 import { twitchStartedAt } from "./uptime";
@@ -56,6 +57,8 @@ export function useTiles(options: {
   defaultVolume: () => number;
   maxHeight: () => number;
   pauseOnLeave: () => boolean;
+  subtitleLanguage: () => string | null;
+  subtitleStyle: () => SubtitleStyle;
   settingsLoaded: Promise<unknown>;
 }) {
   const tiles = reactive<TileState[]>([]);
@@ -187,7 +190,31 @@ export function useTiles(options: {
 
   /** Subtitles in the tile's menu; null for none. mpv says what's showing. */
   function setSubtitles(id: string, track: number | null) {
+    const tile = findTile(id);
+    if (tile) tile.subtitlesBy = "menu";
     void tell("set_subtitles", { tileId: id, track });
+  }
+
+  /** The default language's subtitles, if the tile has them. Tracks can
+   * come one by one, so it's tried with each. */
+  function showDefaultSubtitles(tile: TileState) {
+    const language = options.subtitleLanguage();
+    const track = language && tile.subtitles ? defaultTrack(tile.subtitles.tracks, language) : null;
+    if (track === null) return;
+    tile.subtitlesBy = "default";
+    void tell("set_subtitles", { tileId: tile.id, track });
+  }
+
+  /** Settings › Subtitles: the new default language for tiles where it
+   * wasn't chosen in the menu, and the new look for all. */
+  function applySubtitleSettings(languageChanged: boolean) {
+    for (const tile of tiles) {
+      void tell("set_subtitle_style", { tileId: tile.id, style: options.subtitleStyle() });
+      if (!languageChanged || tile.subtitlesBy === "menu") continue;
+      if (tile.subtitlesBy === "default") void tell("set_subtitles", { tileId: tile.id, track: null });
+      tile.subtitlesBy = undefined;
+      showDefaultSubtitles(tile);
+    }
   }
 
   /** Quality in the tile's menu; null follows the default again. */
@@ -329,6 +356,8 @@ export function useTiles(options: {
       tile.status = "playing";
       tile.errorMessage = undefined;
       lastMoved.delete(id);
+      tile.subtitlesBy = undefined;
+      void tell("set_subtitle_style", { tileId: id, style: options.subtitleStyle() });
     } else if (msg.event === "Metadata") {
       if (msg.data.author) tile.author = msg.data.author;
       if (msg.data.title) tile.title = msg.data.title;
@@ -365,6 +394,7 @@ export function useTiles(options: {
       tile.qualities = msg.data.heights;
     } else if (msg.event === "Subtitles") {
       tile.subtitles = msg.data;
+      if (!tile.subtitlesBy) showDefaultSubtitles(tile);
     } else if (msg.event === "Height") {
       tile.height = msg.data.lines;
     } else if (msg.event === "AdBreak") {
@@ -596,6 +626,7 @@ export function useTiles(options: {
     applyDefaultVolume,
     setQuality,
     setSubtitles,
+    applySubtitleSettings,
     applyDefaultQuality,
     toggleCompressor,
     restore,

@@ -22,6 +22,9 @@ export interface TileState {
   qualities?: number[];
   // The subtitle tracks there are, and the one showing (a tile's menu).
   subtitles?: { tracks: SubtitleTrack[]; selected: number | null };
+  // Who chose what's showing, until the next file: the tile's menu, or the
+  // default language (Settings).
+  subtitlesBy?: "menu" | "default";
   height?: number;
   // Audio compressor on (C), remembered per channel.
   compressor: boolean;

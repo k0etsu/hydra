@@ -133,6 +133,34 @@ async function run(name, env) {
       await app.key("Escape");
       await app.until(`!${q("[role=menu]")}`, "the menu to close");
     },
+    async "subtitles in the default language show by themselves, in the chosen look"() {
+      // What the tile's menu says.
+      const subtitles = async () => {
+        await app.click(V, { fx: 0.25, fy: 0.3, button: "right" });
+        const label = await app.until(`[...document.querySelectorAll("[role=menuitem]")].find((b) => b.innerText.startsWith("Subtitles"))?.innerText.split("\\n")[0]`, "the menu");
+        await app.key("Escape");
+        return label;
+      };
+      const setting = async (expression) => {
+        await app.click('[title="Settings"]');
+        await app.until(q(".dialog"), "Settings");
+        await app.evaluate(`[...document.querySelectorAll(".tabs button")].find((b) => b.innerText.includes("Subtitles")).click()`);
+        await app.evaluate(expression);
+        await app.key("Escape");
+        await app.until(`!${q(".dialog")}`, "Settings to close");
+      };
+      const language = (code) => `(() => { const s = document.getElementById("subtitle-language"); s.value = ${JSON.stringify(code)}; s.dispatchEvent(new Event("change")); })()`;
+      await setting(language("en"));
+      for (let i = 0; i < 30 && (await subtitles()) !== "Subtitles: English"; i++) await sleep(100);
+      assert.equal(await subtitles(), "Subtitles: English");
+      await setting(`document.querySelector(".swatches button[title=Yellow]").click()`);
+      await sleep(300);
+      assert.equal(app.dataFile("settings.json").subtitleStyle.color, "#ffeb3b");
+      await setting(language(""));
+      for (let i = 0; i < 30 && (await subtitles()) !== "Subtitles: Off"; i++) await sleep(100);
+      assert.equal(await subtitles(), "Subtitles: Off");
+      assert.doesNotMatch(app.log(), /set_subtitle(s|_style) failed/);
+    },
     async "subtitles can be chosen from the menu"() {
       const menuItems = () => app.evaluate(`[...document.querySelectorAll("[role=menuitem]")].map((b) => b.innerText.replace("✓", "").trim())`);
       const pick = async (text) => {

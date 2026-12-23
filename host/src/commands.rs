@@ -360,6 +360,18 @@ pub fn set_subtitles(state: &AppState, _bridge: &Bridge, args: Value) -> Result<
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct SubtitleStyleArgs {
+    tile_id: String,
+    style: crate::player::SubtitleStyle,
+}
+
+pub fn set_subtitle_style(state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
+    let a: SubtitleStyleArgs = arg(args)?;
+    state.player(&a.tile_id, |player| player.set_subtitle_style(&a.style))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct SetVolumeArgs {
     tile_id: String,
     level: f64,

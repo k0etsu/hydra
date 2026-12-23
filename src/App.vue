@@ -26,6 +26,8 @@ const tileActions = useTiles({
   defaultVolume: () => settings.defaultVolume,
   maxHeight: () => settings.maxHeight,
   pauseOnLeave: () => settings.pauseOnLeave,
+  subtitleLanguage: () => settings.subtitleLanguage,
+  subtitleStyle: () => settings.subtitleStyle,
   settingsLoaded,
 });
 const { tiles, selectedId, focus, reload, togglePause } = tileActions;
@@ -50,6 +52,9 @@ function changeSettings(changes: Partial<Settings>) {
   updateSettings(changes);
   if (changes.maxHeight !== undefined) tileActions.applyDefaultQuality(before, changes.maxHeight);
   if (changes.defaultVolume !== undefined) void tileActions.applyDefaultVolume(changes.defaultVolume);
+  if (changes.subtitleStyle || changes.subtitleLanguage !== undefined) {
+    tileActions.applySubtitleSettings(changes.subtitleLanguage !== undefined);
+  }
 }
 
 const LIVE_RECHECK_MS = 120_000;

@@ -185,8 +185,8 @@ jump to it if it's already in a tile. Clicking anywhere outside the panel closes
 
 ### Settings
 
-The **gear** at the top right opens Settings, in three tabs: **General** (volume, quality,
-pausing), **Updates**, and **Troubleshooting** (debug info, the log, keyboard shortcuts). A dot
+The **gear** at the top right opens Settings, in four tabs: **General** (volume, quality,
+pausing), **Subtitles**, **Updates**, and **Troubleshooting** (debug info, the log, keyboard shortcuts). A dot
 on the Updates tab, as on the gear, means a new release is out.
 
 - **Default volume**: the volume for every channel you haven't set one for, including ones
@@ -195,6 +195,12 @@ on the Updates tab, as on the gear, means a new release is out.
   you haven't chosen one for.
 - **Pause when you select another tile**: off unless you turn it on. When it's on, a playing
   video pauses as soon as you click another tile or press **Esc**. Live streams never pause.
+- **Subtitles**: a **default language** (off unless you choose one): a video with subtitles in
+  it shows them by themselves, however they're tagged (`en`, `en-US` and `eng` all count as
+  English). A tile where you chose subtitles in its menu keeps your choice. And their look:
+  size, text color, an outline, a box behind them or neither, the box's opacity, and how high
+  up they sit. Changes show at once on every tile, with a preview in Settings. Subtitles that
+  come with styles of their own keep them, apart from the size.
 - **Updates**: Hydra looks for a new release every time it starts, and once a day while it
   stays open (one request to GitHub, in the background). When there is one, a dot appears on the
   gear, and Settings offers **Get update** (opens the release page in your browser) or **Skip**

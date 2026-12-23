@@ -85,6 +85,50 @@ pub struct SubtitleTrack {
     captions: bool,
 }
 
+/// How subtitles look (Settings › Subtitles, subtitles.ts), kept in
+/// settings.json.
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SubtitleStyle {
+    /// 1 is mpv's own size, which follows the tile's.
+    scale: f64,
+    /// "#rrggbb".
+    color: String,
+    /// "outline", "box" or "none".
+    background: String,
+    /// The box's, 0 to 1.
+    box_opacity: f64,
+    /// How far up from the bottom, in percent of the picture's height.
+    position: f64,
+}
+
+/// mpv's look, a little higher up, clear of the tile's hover bar.
+impl Default for SubtitleStyle {
+    fn default() -> Self {
+        SubtitleStyle { scale: 1.0, color: "#ffffff".into(), background: "outline".into(), box_opacity: 0.6, position: 8.0 }
+    }
+}
+
+/// mpv's options for a style. Values out of range are brought in, and a
+/// color that isn't "#rrggbb" stays white.
+fn style_options(style: &SubtitleStyle) -> Vec<(&'static str, String)> {
+    let hex = style.color.strip_prefix('#').filter(|c| c.len() == 6 && c.chars().all(|c| c.is_ascii_hexdigit()));
+    let alpha = (style.box_opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let (border, outline) = match style.background.as_str() {
+        "box" => ("background-box", "3"),
+        "none" => ("outline-and-shadow", "0"),
+        _ => ("outline-and-shadow", "3"),
+    };
+    vec![
+        ("sub-scale", style.scale.clamp(0.5, 2.0).to_string()),
+        ("sub-color", format!("#{}", hex.unwrap_or("ffffff"))),
+        ("sub-border-style", border.to_string()),
+        ("sub-outline-size", outline.to_string()),
+        ("sub-back-color", format!("#{alpha:02x}000000")),
+        ("sub-pos", (100.0 - style.position.clamp(0.0, 50.0)).round().to_string()),
+    ]
+}
+
 const OPTIONS: &[(&str, &str)] = &[
     ("vo", "libmpv"),
     ("config", "no"),
@@ -239,6 +283,12 @@ impl Player {
     /// A subtitle track to show, or none.
     pub fn set_subtitles(&self, id: Option<i64>) -> Result<(), String> {
         self.mpv()?.set("sid", &id.map_or("no".to_string(), |id| id.to_string()))
+    }
+
+    /// Takes effect at once, on what's showing too.
+    pub fn set_subtitle_style(&self, style: &SubtitleStyle) -> Result<(), String> {
+        let mpv = self.mpv()?;
+        style_options(style).iter().try_for_each(|(name, value)| mpv.set(name, value))
     }
 
     /// 1.0 is the stream's own volume, 1.5 the most.
@@ -693,6 +743,28 @@ fn original_audio(tracks: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn styles_the_subtitles() {
+        let style = |color: &str, background: &str| SubtitleStyle {
+            scale: 1.25,
+            color: color.into(),
+            background: background.into(),
+            box_opacity: 0.6,
+            position: 8.0,
+        };
+        let options = |s| style_options(&s).into_iter().map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join(" ");
+        assert_eq!(
+            options(style("#ffeb3b", "box")),
+            "sub-scale=1.25 sub-color=#ffeb3b sub-border-style=background-box sub-outline-size=3 sub-back-color=#99000000 sub-pos=92"
+        );
+        assert!(options(style("#fff", "none")).contains("sub-color=#ffffff sub-border-style=outline-and-shadow sub-outline-size=0"));
+        assert!(options(style("red;x", "outline")).contains("sub-color=#ffffff sub-border-style=outline-and-shadow sub-outline-size=3"));
+        let extreme = SubtitleStyle { scale: 9.0, position: 90.0, box_opacity: 2.0, ..style("#000000", "box") };
+        assert_eq!(&style_options(&extreme)[0].1, "2");
+        assert_eq!(&style_options(&extreme)[4].1, "#ff000000");
+        assert_eq!(&style_options(&extreme)[5].1, "50");
+    }
 
     #[test]
     fn lists_the_subtitles() {

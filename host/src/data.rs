@@ -113,6 +113,10 @@ struct Settings {
     pause_on_leave: bool,
     /// The first tile big, the others in a strip below it (S).
     spotlight: bool,
+    /// The subtitles' language to show when a video has them, if any (an
+    /// IETF tag like "en"), and their look.
+    subtitle_language: Option<String>,
+    subtitle_style: crate::player::SubtitleStyle,
     /// Look for a newer release once a day (see useUpdates.ts).
     check_updates: bool,
     /// A release the user chose to skip: no update dot for it.
@@ -132,6 +136,8 @@ impl Default for Settings {
             debug_info: false,
             pause_on_leave: false,
             spotlight: false,
+            subtitle_language: None,
+            subtitle_style: Default::default(),
             check_updates: true,
             skipped_version: None,
             last_update_check: None,

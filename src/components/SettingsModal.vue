@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref } from "vue";
+import { DEFAULT_SUBTITLE_STYLE, SUBTITLE_COLORS, SUBTITLE_LANGUAGES, type SubtitleStyle } from "../subtitles";
 import type { Settings } from "../useSettings";
 import type { Updates } from "../useUpdates";
 import Modal from "./Modal.vue";
 
 // Opened from the gear in the title bar.
-defineProps<{ settings: Settings; updates: Updates }>();
+const props = defineProps<{ settings: Settings; updates: Updates }>();
 const emit = defineEmits<{
   change: [changes: Partial<Settings>];
   close: [];
@@ -16,8 +17,32 @@ const emit = defineEmits<{
 // Matches volume-max in the players' mpv options.
 const MAX_VOLUME = 150;
 
-const TABS = { general: "General", updates: "Updates", troubleshooting: "Troubleshooting" } as const;
+const TABS = { general: "General", subtitles: "Subtitles", updates: "Updates", troubleshooting: "Troubleshooting" } as const;
 const tab = ref<keyof typeof TABS>("general");
+
+const BACKGROUNDS = { outline: "Outline", box: "Box", none: "None" } as const;
+const style = computed(() => props.settings.subtitleStyle);
+
+function setStyle(changes: Partial<SubtitleStyle>) {
+  emit("change", { subtitleStyle: { ...style.value, ...changes } });
+}
+
+const isDefaultStyle = computed(() =>
+  (Object.keys(DEFAULT_SUBTITLE_STYLE) as (keyof SubtitleStyle)[]).every((k) => style.value[k] === DEFAULT_SUBTITLE_STYLE[k])
+);
+
+// A stand-in for mpv's drawing, near enough to judge by.
+const previewStyle = computed(() => {
+  const s = style.value;
+  const outline = s.background === "outline" ? "0 0 2px #000, 0 0 2px #000, 0 0 3px #000" : "none";
+  return {
+    bottom: `${s.position}%`,
+    color: s.color,
+    fontSize: `${Math.round(16 * s.scale)}px`,
+    textShadow: outline,
+    background: s.background === "box" ? `rgba(0, 0, 0, ${s.boxOpacity})` : "transparent",
+  };
+});
 </script>
 
 <template>
@@ -98,6 +123,127 @@ const tab = ref<keyof typeof TABS>("general");
           </label>
         </div>
 
+      </template>
+
+      <template v-if="tab === 'subtitles'">
+        <div class="card">
+          <div class="row">
+            <div class="text">
+              <label for="subtitle-language">Default language</label>
+              <p>Shown when a video has subtitles in it. Other languages and closed captions are in a tile's menu.</p>
+            </div>
+            <select
+              id="subtitle-language"
+              :value="settings.subtitleLanguage ?? ''"
+              @change="emit('change', { subtitleLanguage: ($event.target as HTMLSelectElement).value || null })"
+            >
+              <option value="">Off</option>
+              <option v-for="l in SUBTITLE_LANGUAGES" :key="l.code" :value="l.code">{{ l.name }}</option>
+            </select>
+          </div>
+        </div>
+
+        <h3>Look</h3>
+        <div class="preview">
+          <span :style="previewStyle" aria-hidden="true">This is how subtitles look</span>
+          <button
+            class="button reset"
+            title="Back to how subtitles look at first"
+            :disabled="isDefaultStyle"
+            @click="emit('change', { subtitleStyle: { ...DEFAULT_SUBTITLE_STYLE } })"
+          >
+            Reset
+          </button>
+        </div>
+        <div class="card">
+          <div class="row">
+            <div class="text"><label for="subtitle-size">Size</label></div>
+            <div class="volume slider">
+              <div class="range">
+                <input
+                  id="subtitle-size"
+                  type="range"
+                  min="50"
+                  max="200"
+                  step="5"
+                  :value="Math.round(style.scale * 100)"
+                  :style="{ '--fill': `${((style.scale * 100 - 50) / 150) * 100}%` }"
+                  @input="setStyle({ scale: Number(($event.target as HTMLInputElement).value) / 100 })"
+                />
+              </div>
+              <span class="value">{{ Math.round(style.scale * 100) }}%</span>
+            </div>
+          </div>
+          <div class="row">
+            <div class="text"><span class="label">Text color</span></div>
+            <div class="swatches" role="radiogroup" aria-label="Text color">
+              <button
+                v-for="[name, color] in SUBTITLE_COLORS"
+                :key="color"
+                role="radio"
+                :aria-checked="style.color === color"
+                :title="name"
+                :class="{ active: style.color === color }"
+                :style="{ background: color }"
+                @click="setStyle({ color })"
+              ></button>
+            </div>
+          </div>
+          <div class="row">
+            <div class="text"><span class="label">Background</span></div>
+            <div class="segmented" role="radiogroup" aria-label="Background">
+              <button
+                v-for="(label, key) in BACKGROUNDS"
+                :key="key"
+                role="radio"
+                :aria-checked="style.background === key"
+                :class="{ active: style.background === key }"
+                @click="setStyle({ background: key })"
+              >
+                {{ label }}
+              </button>
+            </div>
+          </div>
+          <div v-if="style.background === 'box'" class="row">
+            <div class="text"><label for="subtitle-box">Box opacity</label></div>
+            <div class="volume slider">
+              <div class="range">
+                <input
+                  id="subtitle-box"
+                  type="range"
+                  min="10"
+                  max="100"
+                  step="5"
+                  :value="Math.round(style.boxOpacity * 100)"
+                  :style="{ '--fill': `${((style.boxOpacity * 100 - 10) / 90) * 100}%` }"
+                  @input="setStyle({ boxOpacity: Number(($event.target as HTMLInputElement).value) / 100 })"
+                />
+              </div>
+              <span class="value">{{ Math.round(style.boxOpacity * 100) }}%</span>
+            </div>
+          </div>
+          <div class="row">
+            <div class="text">
+              <label for="subtitle-position">Height</label>
+              <p>From the bottom: a little up keeps them clear of a tile's controls.</p>
+            </div>
+            <div class="volume slider">
+              <div class="range">
+                <input
+                  id="subtitle-position"
+                  type="range"
+                  min="0"
+                  max="30"
+                  step="1"
+                  :value="style.position"
+                  :style="{ '--fill': `${(style.position / 30) * 100}%` }"
+                  @input="setStyle({ position: Number(($event.target as HTMLInputElement).value) })"
+                />
+              </div>
+              <span class="value">{{ style.position }}%</span>
+            </div>
+          </div>
+        </div>
       </template>
 
       <template v-if="tab === 'updates'">
@@ -452,6 +598,84 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
   border-radius: 1px;
   background: rgba(255, 255, 255, 0.5);
   pointer-events: none;
+}
+
+/* Settings › Subtitles. */
+.slider {
+  flex: none;
+  width: 180px;
+}
+
+.preview {
+  position: relative;
+  height: 72px;
+  margin-bottom: 10px;
+  border-radius: 8px;
+  border: 1px solid #2e2e2e;
+  background: linear-gradient(135deg, #3b5b7a, #6d4f7c 55%, #a9774f);
+  overflow: hidden;
+}
+
+.preview span {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 6px;
+  white-space: nowrap;
+  font-family: sans-serif;
+}
+
+.preview .reset {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  height: 24px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.swatches {
+  display: flex;
+  gap: 8px;
+}
+
+.swatches button {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 2px solid #444;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.swatches button.active {
+  border-color: #6a5cff;
+  box-shadow: 0 0 0 2px rgba(106, 92, 255, 0.4);
+}
+
+.segmented {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  background: #1c1c1c;
+  border: 1px solid #333;
+}
+
+.segmented button {
+  padding: 4px 10px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: #aaa;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.segmented button.active {
+  background: #3a3a3a;
+  color: #fff;
 }
 
 .value {

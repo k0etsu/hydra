@@ -124,6 +124,7 @@ fn lookup_command(cmd: &str) -> Option<CommandFn> {
         "frame_consumed" => commands::frame_consumed,
         "set_mute" => commands::set_mute,
         "set_subtitles" => commands::set_subtitles,
+        "set_subtitle_style" => commands::set_subtitle_style,
         "set_volume" => commands::set_volume,
         "set_focus" => commands::set_focus,
         "toggle_pause" => commands::toggle_pause,
