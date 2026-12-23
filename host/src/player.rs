@@ -516,6 +516,8 @@ impl CatchUp {
     const LEAST_MARGIN: f64 = 0.5;
     const MARGIN: f64 = 1.0;
     const MOST_MARGIN: f64 = 3.0;
+    /// How much more it keeps in hand each time it runs dry.
+    const DRY_STEP: f64 = 0.1;
     /// Speed per second of difference from the margin, within these limits.
     const PER_SECOND: f64 = 0.02;
     const SLOWEST: f64 = 0.97;
@@ -541,7 +543,7 @@ impl CatchUp {
             // Ran dry (not just before the first part): keep more in hand,
             // and watch afresh.
             if !self.samples.is_empty() {
-                self.extra = (self.extra + 0.5).min(Self::MOST_MARGIN - Self::LEAST_MARGIN);
+                self.extra = (self.extra + Self::DRY_STEP).min(Self::MOST_MARGIN - Self::LEAST_MARGIN);
                 crate::log!("[player] a live stream ran dry; keeping {:.1}s in hand", self.margin());
             }
             self.samples.clear();
@@ -674,7 +676,7 @@ mod tests {
         // Running dry: normal speed, and more in hand from then on.
         assert_eq!(c.margin(), 1.0, "half a part, of 2 s");
         assert_eq!(c.update(at(60.0), 0.0), Some(1.0));
-        assert_eq!(c.margin(), 1.5);
+        assert!((c.margin() - 1.1).abs() < 1e-9, "{}", c.margin());
         assert_eq!(c.update(at(60.1), 0.0), None, "nothing in hand yet: not counted twice");
         // Coming in steadily, with little in hand: no reason to hold back.
         let mut steady = CatchUp::default();
