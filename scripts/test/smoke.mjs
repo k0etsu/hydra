@@ -160,6 +160,29 @@ async function run(name, env) {
       await sleep(200);
       assert.equal(await order(), "live,video", "nothing further left");
     },
+    async "selecting another tile pauses a video, if the setting is on"() {
+      const playThenLeave = async () => {
+        // Selected and playing.
+        if (await paused()) await app.click(`${V} button.paused`);
+        else await app.click(V, { fx: 0.25, fy: 0.3 });
+        await app.until(`${q(V)}.classList.contains("focused") && !${q(V + " button.paused")}`, "playback");
+        await app.click(L, { fx: 0.25, fy: 0.3 });
+        await app.until(`${q(L)}.classList.contains("focused")`, "the live tile selected");
+        await sleep(800);
+      };
+      await playThenLeave();
+      assert.equal(await paused(), false, "off: it keeps playing");
+      await app.click('[title="Settings"]');
+      await app.until(q(".dialog"), "Settings");
+      await app.evaluate(`[...document.querySelectorAll(".toggle-row")].find((r) => r.innerText.includes("Pause when you select")).querySelector("input").id = "pause-on-leave"`);
+      await app.click("#pause-on-leave");
+      await app.key("Escape");
+      await app.until(`!${q(".dialog")}`, "Settings to close");
+      await playThenLeave();
+      await app.until(q(V + " button.paused"), "the video to pause");
+      await sleep(300);
+      assert.equal(app.dataFile("settings.json").pauseOnLeave, true);
+    },
     async "a live stream that's behind catches up"() {
       await app.until(`${q(L + " .debug-info")}?.textContent.includes("catching up")`, "catching up", 30000);
     },

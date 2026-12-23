@@ -109,6 +109,8 @@ struct Settings {
     max_height: u32,
     /// Renderer/decoder info on tiles.
     debug_info: bool,
+    /// A playing video pauses when another tile is selected (or none).
+    pause_on_leave: bool,
     /// Look for a newer release once a day (see useUpdates.ts).
     check_updates: bool,
     /// A release the user chose to skip: no update dot for it.
@@ -126,6 +128,7 @@ impl Default for Settings {
             default_volume: 100,
             max_height: 1080,
             debug_info: false,
+            pause_on_leave: false,
             check_updates: true,
             skipped_version: None,
             last_update_check: None,

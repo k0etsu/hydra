@@ -52,7 +52,12 @@ function tileTimers() {
 /** The open tiles and everything they can do.
  * defaultVolume, maxHeight: for channels without their own (Settings).
  * settingsLoaded: resolves once that's known; tiles wait for it. */
-export function useTiles(options: { defaultVolume: () => number; maxHeight: () => number; settingsLoaded: Promise<unknown> }) {
+export function useTiles(options: {
+  defaultVolume: () => number;
+  maxHeight: () => number;
+  pauseOnLeave: () => boolean;
+  settingsLoaded: Promise<unknown>;
+}) {
   const tiles = reactive<TileState[]>([]);
   // The outlined tile: the one last clicked. Separate from audio, so muting
   // it (M) keeps it selected and it can be unmuted again.
@@ -478,8 +483,17 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
     void persist();
   }
 
+  /** The selection moves off a tile: a video playing there pauses, if the
+   * setting says so. */
+  function leave(next: string | null) {
+    const tile = selectedId.value === next ? undefined : findTile(selectedId.value ?? "");
+    if (!options.pauseOnLeave() || tile?.status !== "playing" || tile.live !== false || tile.paused) return;
+    void tell("set_paused", { tileId: tile.id, paused: true });
+  }
+
   /** Selects a tile and plays only its audio. */
   async function focus(id: string) {
+    leave(id);
     selectedId.value = id;
     for (const t of tiles) t.muted = t.id !== id;
     await tell("set_focus", { tileId: id });
@@ -487,6 +501,7 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
 
   /** Esc: nothing selected, nothing audible. */
   async function deselectAll() {
+    leave(null);
     selectedId.value = null;
     await Promise.all(tiles.filter((t) => !t.muted).map((t) => toggleMute(t.id)));
   }

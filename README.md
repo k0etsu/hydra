@@ -182,6 +182,8 @@ The **gear** at the top right opens Settings:
   already open. Channels you've adjusted keep their own volume.
 - **Video quality**: the highest quality to play, 1080p unless you change it, for every channel
   you haven't chosen one for.
+- **Pause when you select another tile**: off unless you turn it on. When it's on, a playing
+  video pauses as soon as you click another tile or press **Esc**. Live streams never pause.
 - **Updates**: Hydra looks for a new release every time it starts, and once a day while it
   stays open (one request to GitHub, in the background). When there is one, a dot appears on the
   gear, and Settings offers **Get update** (opens the release page in your browser) or **Skip**

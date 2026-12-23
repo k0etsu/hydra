@@ -12,6 +12,8 @@ export interface Settings {
   maxHeight: number;
   /** Renderer/decoder info on tiles. */
   debugInfo: boolean;
+  /** A playing video pauses when another tile is selected (or none). */
+  pauseOnLeave: boolean;
   /** Look for a newer release once a day (useUpdates.ts). */
   checkUpdates: boolean;
   /** A release the user chose to skip: no update dot for it. */
@@ -27,6 +29,7 @@ export function useSettings() {
     defaultVolume: 100,
     maxHeight: 1080,
     debugInfo: false,
+    pauseOnLeave: false,
     checkUpdates: true,
     skippedVersion: null,
     lastUpdateCheck: null,

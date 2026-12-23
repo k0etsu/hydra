@@ -25,6 +25,7 @@ const updates = useUpdates(settings, updateSettings, settingsLoaded);
 const tileActions = useTiles({
   defaultVolume: () => settings.defaultVolume,
   maxHeight: () => settings.maxHeight,
+  pauseOnLeave: () => settings.pauseOnLeave,
   settingsLoaded,
 });
 const { tiles, selectedId, focus, reload, togglePause } = tileActions;

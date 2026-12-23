@@ -62,6 +62,22 @@ const MAX_VOLUME = 150;
       </div>
     </div>
 
+    <h3>Videos</h3>
+    <div class="card">
+      <label class="row toggle-row">
+        <div class="text">
+          <span class="label">Pause when you select another tile</span>
+          <p>A playing video pauses when you click another tile or press Esc. Live streams never pause.</p>
+        </div>
+        <input
+          type="checkbox"
+          class="switch"
+          :checked="settings.pauseOnLeave"
+          @change="emit('change', { pauseOnLeave: ($event.target as HTMLInputElement).checked })"
+        />
+      </label>
+    </div>
+
     <h3>Updates</h3>
     <div class="card">
       <div v-if="updates.available.value" class="row highlight">
