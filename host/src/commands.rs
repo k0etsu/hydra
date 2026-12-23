@@ -181,6 +181,17 @@ pub fn check_live(_state: &AppState, _bridge: &Bridge, args: Value) -> Result<Va
     }
 }
 
+#[derive(Deserialize)]
+struct UpcomingArgs {
+    channel: String,
+}
+
+/// A YouTube video's tile, while its stream hasn't started.
+pub fn upcoming_video(_state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
+    let a: UpcomingArgs = arg(args)?;
+    streamlink::upcoming_video(&a.channel)
+}
+
 /// Asks every player to stop. Returns at once; their threads finish on their
 /// own (player::LIVE_PLAYERS).
 pub(crate) fn stop_all_players(state: &AppState) {

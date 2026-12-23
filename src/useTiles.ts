@@ -7,7 +7,7 @@ import { pickHeight } from "./quality";
 import { savedCompressed, savedPositions, savedQualities, savedVolumes, serializedSave } from "./saved";
 import { inAdBreak, tileLabel, worthResuming, type PlayerEvent, type Platform, type TileState } from "./types";
 import { showFrame, type Frame } from "./video";
-import { twitchStartedAt } from "./uptime";
+import { twitchOffline, twitchStartedAt } from "./uptime";
 
 const RECONNECT_BASE_DELAY_MS = 3000;
 const RECONNECT_MAX_DELAY_MS = 30000;
@@ -87,6 +87,45 @@ export function useTiles(options: {
     tile.status = "offline";
     tile.errorMessage = when ?? `${tileLabel(tile)} is offline`;
     scheduleRetry(id, OFFLINE_RECHECK_MS);
+    if (!described.has(id)) void describeOffline(id, !!when);
+  }
+
+  // Tiles that have been asked about (describeOffline): once is enough.
+  const described = new Set<string>();
+
+  /** What an offline tile can show instead of nothing: who it is, and a
+   * picture. Twitch says for its channels; yt-dlp for a YouTube video whose
+   * stream hasn't started, which mpv can't open to find out. */
+  async function describeOffline(id: string, scheduled: boolean) {
+    const tile = findTile(id);
+    if (!tile) return;
+    described.add(id);
+    try {
+      if (tile.platform === "twitch" && !tile.channel.startsWith("http")) {
+        const { name, image, lastTitle } = await twitchOffline(tile.channel);
+        const now = findTile(id);
+        if (!now) return;
+        now.author ??= name;
+        now.title ??= lastTitle;
+        now.thumbnail = image;
+        // By the name it goes by, now that it's known.
+        if (now.status === "offline") now.errorMessage = `${tileLabel(now)} is offline`;
+      } else if (tile.platform === "youtube" && scheduled) {
+        const video = await invoke<{ author: string; title: string | null; channelUrl: string | null; thumbnail: string | null; starts: number | null }>(
+          "upcoming_video",
+          { channel: tile.channel }
+        );
+        const now = findTile(id);
+        if (!now) return;
+        now.author ??= video.author;
+        now.title ??= video.title ?? undefined;
+        now.channelUrl ??= video.channelUrl ?? undefined;
+        now.thumbnail = video.thumbnail ?? undefined;
+        now.scheduledAt = video.starts ? video.starts * 1000 : undefined;
+      }
+    } catch (e) {
+      log(`${tile.channel}: couldn't find out more about it while it's offline: ${e}`);
+    }
   }
 
   /** Schedules an automatic reconnect with exponential backoff (3s, 6s, 12s... capped at 30s). */
@@ -403,6 +442,7 @@ export function useTiles(options: {
 
   /** A tile that's gone from the list: its timers and its player. */
   async function stop(id: string) {
+    described.delete(id);
     loadingTimers.clear(id);
     retryTimers.clear(id);
     retryCounts.delete(id);

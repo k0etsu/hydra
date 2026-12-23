@@ -29,6 +29,16 @@ const { idle, wake, leave } = useIdle(() => props.tile.status === "playing");
 const adBreak = computed(() => (props.tile.status === "playing" || props.tile.status === "loading") && inAdBreak(props.tile));
 
 // Scrolling over the tile: 2% per notch, up is louder.
+/** When a scheduled stream starts: the time today, else the day too, and
+ * the year if it isn't this one. */
+function formatStart(at: number): string {
+  const [start, today] = [new Date(at), new Date()];
+  const time = { hour: "numeric", minute: "2-digit" } as const;
+  if (start.toDateString() === today.toDateString()) return start.toLocaleTimeString(undefined, time);
+  const year = start.getFullYear() === today.getFullYear() ? {} : ({ year: "numeric" } as const);
+  return start.toLocaleString(undefined, { month: "short", day: "numeric", ...year, ...time });
+}
+
 function onWheel(e: WheelEvent) {
   wake(e);
   if (e.deltaY === 0) return;
@@ -56,7 +66,16 @@ function onWheel(e: WheelEvent) {
         {{ tile.adBreak?.seconds ? `The stream is back in about ${formatTime(tile.adBreak.seconds)}.` : "The stream is back when they're over." }}
       </span>
     </div>
-    <div v-else-if="tile.status !== 'playing'" class="tile-overlay" :class="tile.status">
+    <div
+      v-else-if="tile.status !== 'playing'"
+      class="tile-overlay"
+      :class="[tile.status, { pictured: tile.status === 'offline' && tile.thumbnail }]"
+      :style="
+        tile.status === 'offline' && tile.thumbnail
+          ? { backgroundImage: `linear-gradient(rgba(0, 0, 0, 0.5), rgba(0, 0, 0, 0.5)), url(${JSON.stringify(tile.thumbnail)})` }
+          : undefined
+      "
+    >
       <span v-if="tile.status === 'loading'">Loading {{ tileLabel(tile) }}…</span>
       <template v-else-if="tile.status === 'reconnecting'">
         <span>Reconnecting…</span>
@@ -64,7 +83,9 @@ function onWheel(e: WheelEvent) {
       </template>
       <template v-else-if="tile.status === 'offline'">
         <span class="headline">{{ tile.errorMessage }}</span>
-        <span class="detail">Checking every minute</span>
+        <span class="detail">
+          <template v-if="tile.scheduledAt">{{ formatStart(tile.scheduledAt) }} · </template>Checking every minute
+        </span>
       </template>
       <template v-else-if="tile.status === 'ended'">
         <span class="headline">{{ tile.errorMessage }}</span>
@@ -145,6 +166,16 @@ function onWheel(e: WheelEvent) {
 .tile-overlay.ad {
   background: rgba(0, 0, 0, 0.75);
   animation: fade-in 0.8s ease-out;
+}
+
+/* The offline picture (thumbnail in types.ts), darkened under the text,
+   and letterboxed like the video. */
+.tile-overlay.pictured {
+  background-size: auto, contain;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-color: #000;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
 }
 
 .headline {

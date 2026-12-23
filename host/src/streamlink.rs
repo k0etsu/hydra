@@ -169,6 +169,36 @@ pub fn check_live(platform: &str, channel: &str) -> Result<Resolved, String> {
     resolve_stream(platform, channel, 0, None)
 }
 
+/// What YouTube says about a video whose live stream or premiere hasn't
+/// started (failure::SCHEDULED). mpv can't open it until then, so its tile
+/// would know nothing else. starts: seconds since 1970.
+pub fn upcoming_video(link: &str) -> Result<serde_json::Value, String> {
+    let url = channel_url("youtube", link)?;
+    let mut cmd = Command::new("yt-dlp");
+    cmd.args(["--no-update", "--no-warnings", "--encoding", "utf-8", "--skip-download", "--ignore-no-formats-error"])
+        .args(["--print", "%(uploader)s\t%(channel_url)s\t%(thumbnail)s\t%(release_timestamp)s\t%(title)s"])
+        .arg(&url);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let output = cmd.output().map_err(|e| format!("failed to run yt-dlp (is it installed / on PATH?): {e}"))?;
+    parse_upcoming(&output.stdout).ok_or_else(|| format!("yt-dlp knew nothing about {link}"))
+}
+
+fn parse_upcoming(stdout: &[u8]) -> Option<serde_json::Value> {
+    let stdout = String::from_utf8_lossy(stdout);
+    let mut fields = stdout.trim().splitn(5, '\t').map(|f| Some(f.trim()).filter(|f| !f.is_empty() && *f != "NA"));
+    let mut next = || fields.next().flatten();
+    let (author, channel_url, thumbnail) = (next(), next(), next());
+    let starts = next().and_then(|s| s.parse::<f64>().ok());
+    let title = next();
+    author.is_some().then(|| {
+        serde_json::json!({ "author": author, "channelUrl": channel_url, "thumbnail": thumbnail, "starts": starts, "title": title })
+    })
+}
+
 /// A channel's /live page: ask yt-dlp which video is live right now, so an
 /// offline channel is reported as offline (and rechecked) instead of mpv
 /// failing to open it and the tile reconnecting forever. mpv still gets a
@@ -290,6 +320,25 @@ mod tests {
         assert_eq!(other, "streamlink couldn't resolve x: Unable to open URL");
         assert!(err(parse_streamlink("x", 0, true, b"{}", b"")).contains("no URL"));
         assert!(err(parse_streamlink("x", 0, true, b"oops", b"")).contains("unreadable"));
+    }
+
+    #[test]
+    fn upcoming_video_details() {
+        let out = "hololive  - VTuber Group\thttps://www.youtube.com/channel/UC1\thttps://i.ytimg.com/vi/a/maxresdefault.jpg\t1798704000\tAR#\ttab\n";
+        assert_eq!(
+            parse_upcoming(out.as_bytes()).unwrap(),
+            serde_json::json!({
+                "author": "hololive  - VTuber Group",
+                "channelUrl": "https://www.youtube.com/channel/UC1",
+                "thumbnail": "https://i.ytimg.com/vi/a/maxresdefault.jpg",
+                "starts": 1798704000.0,
+                "title": "AR#\ttab",
+            })
+        );
+        let unknown = parse_upcoming(b"Name\tNA\tNA\tNA\tTitle").unwrap();
+        assert_eq!(unknown["thumbnail"], serde_json::Value::Null);
+        assert_eq!(unknown["starts"], serde_json::Value::Null);
+        assert_eq!(parse_upcoming(b""), None);
     }
 
     #[test]

@@ -17,17 +17,26 @@ export function formatUptime(seconds: number): string {
 // The id Twitch's own site asks its API with; streamlink uses it too.
 const TWITCH_CLIENT_ID = "kimne78kx3ncx6brgo4mv6wki5h1ko";
 
-/** When a Twitch channel's stream began (ms since 1970), if it's live. The
- * relay doesn't say, so this asks Twitch. */
-export async function twitchStartedAt(login: string): Promise<number | undefined> {
+/** A Twitch channel's fields, from Twitch's own API. */
+async function twitchUser(login: string, fields: string) {
   const response = await fetch("https://gql.twitch.tv/gql", {
     method: "POST",
     headers: { "Client-ID": TWITCH_CLIENT_ID },
-    body: JSON.stringify({
-      query: "query($login: String!) { user(login: $login) { stream { createdAt } } }",
-      variables: { login },
-    }),
+    body: JSON.stringify({ query: `query($login: String!) { user(login: $login) { ${fields} } }`, variables: { login } }),
   });
-  const at = Date.parse((await response.json())?.data?.user?.stream?.createdAt);
+  return (await response.json())?.data?.user;
+}
+
+/** When a Twitch channel's stream began (ms since 1970), if it's live. The
+ * relay doesn't say, so this asks Twitch. */
+export async function twitchStartedAt(login: string): Promise<number | undefined> {
+  const at = Date.parse((await twitchUser(login, "stream { createdAt }"))?.stream?.createdAt);
   return Number.isNaN(at) ? undefined : at;
+}
+
+/** An offline Twitch channel's name, the picture it shows while offline (if
+ * it has one) and its last stream's title. */
+export async function twitchOffline(login: string): Promise<{ name?: string; image?: string; lastTitle?: string }> {
+  const user = await twitchUser(login, "displayName offlineImageURL lastBroadcast { title }");
+  return { name: user?.displayName || undefined, image: user?.offlineImageURL || undefined, lastTitle: user?.lastBroadcast?.title || undefined };
 }

@@ -26,6 +26,11 @@ export interface TileState {
   title?: string;
   // YouTube only: the channel behind a tile opened from a video link.
   channelUrl?: string;
+  // While it's offline: the picture to show (a Twitch channel's offline
+  // image, a scheduled YouTube stream's thumbnail), and when a scheduled
+  // stream starts (ms since 1970).
+  thumbnail?: string;
+  scheduledAt?: number;
   // When a live stream began (ms since 1970), once known.
   startedAt?: number;
   // Live stream or video (VOD), once known (Metadata). mpv can't tell: it
