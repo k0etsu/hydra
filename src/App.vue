@@ -12,6 +12,7 @@ import { tell } from "./log";
 import { Channel } from "./bridge";
 import { useShortcuts } from "./useShortcuts";
 import { useTileMenu } from "./useTileMenu";
+import { useChatterino } from "./useChatterino";
 import { useUpdates } from "./useUpdates";
 import { placeAllVideos } from "./video";
 import { favoriteFor, favoriteKey, useFavorites, useRecent } from "./useFavorites";
@@ -161,7 +162,9 @@ function playVideo(id: string) {
   void togglePause(id);
 }
 
-const { menu, menuItems, openChat } = useTileMenu(tileActions, {
+const chat = useChatterino(tileActions);
+
+const { menu, menuItems } = useTileMenu(tileActions, {
   settings,
   fullscreenId,
   fillsMonitor,
@@ -170,6 +173,8 @@ const { menu, menuItems, openChat } = useTileMenu(tileActions, {
   openFavorite,
   toggleFavorite,
   isFavorite: favs.isFavorite,
+  chatFollowing: chat.following,
+  toggleChat: chat.toggle,
 });
 
 const addBar = ref<InstanceType<typeof AddStreamBar>>();
@@ -192,7 +197,7 @@ useShortcuts(tileActions, {
   setFullscreen,
   spotlight: () => settings.spotlight,
   toggleSpotlight,
-  openChat: (id: string) => void openChat(id),
+  toggleChat: chat.toggle,
   focusAddBox: () => void focusAddBox(),
 });
 

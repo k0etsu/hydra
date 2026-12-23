@@ -1,4 +1,4 @@
-//! A Twitch channel's chat in Chatterino (T, or a tile's menu). Chatterino
+//! A Twitch channel's chat in Chatterino (useChatterino.ts). Chatterino
 //! takes no orders while it runs, except from its browser extension, so: if
 //! it isn't running, it starts with the channel's tab; if it is, Hydra sends
 //! the extension's message, which switches a /watching split to the channel.

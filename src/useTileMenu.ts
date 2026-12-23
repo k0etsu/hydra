@@ -1,10 +1,10 @@
 import { computed, onMounted, onUnmounted, ref, type Ref } from "vue";
 import type { MenuItem } from "./components/ContextMenu.vue";
 import { pageUrl, pageUrlAtPosition } from "./links";
-import { invoke } from "./bridge";
 import { logError, tell } from "./log";
 import { pickHeight, qualityChoices } from "./quality";
 import type { Favorite, TileState } from "./types";
+import { twitchChannel } from "./useChatterino";
 import { favoriteFor } from "./useFavorites";
 import type { Settings } from "./useSettings";
 import type { useTiles } from "./useTiles";
@@ -21,6 +21,8 @@ export function useTileMenu(
     openFavorite: (favorite: Favorite) => void;
     toggleFavorite: (id: string) => void;
     isFavorite: (tile: TileState) => boolean | null;
+    chatFollowing: Ref<boolean>;
+    toggleChat: (id: string) => void;
   }
 ) {
   const menu = ref<{ id: string; x: number; y: number } | null>(null);
@@ -44,25 +46,6 @@ export function useTileMenu(
         tiles.flashText(id, "Couldn't copy the link");
       }
     );
-  }
-
-  /** A Twitch tile's channel, whose chat Chatterino can show. */
-  function twitchChannel(tile: TileState): string | null {
-    return tile.platform === "twitch" ? (favoriteFor(tile)?.channel ?? null) : null;
-  }
-
-  /** T, or the menu: the tile's chat in Chatterino (chatterino.rs). */
-  async function openChat(id: string) {
-    const tile = tiles.tiles.find((t) => t.id === id);
-    const channel = tile && twitchChannel(tile);
-    if (!channel) return tiles.flashText(id, "Chatterino only has Twitch chat");
-    try {
-      const how = await invoke<"started" | "watching">("open_chatterino", { channel });
-      tiles.flashText(id, how === "started" ? "Opening the chat in Chatterino" : "Chat sent to Chatterino's /watching split");
-    } catch (e) {
-      logError("open_chatterino failed", e);
-      tiles.flashText(id, String(e));
-    }
   }
 
   const menuItems = computed<MenuItem[]>(() => {
@@ -125,7 +108,8 @@ export function useTileMenu(
     if (urlAt) items.push({ label: "Copy link at current time", run: () => copyLink(id, urlAt) });
     const channel = favoriteFor(tile);
     if (video && channel) items.push({ label: "Open channel's live stream", run: () => app.openFavorite(channel) });
-    if (twitchChannel(tile)) items.push({ label: "Open chat in Chatterino", keys: "T", run: () => void openChat(id) });
+    if (app.chatFollowing.value) items.push({ label: "Stop Chatterino following", keys: "T", run: () => app.toggleChat(id) });
+    else if (twitchChannel(tile)) items.push({ label: "Chat in Chatterino", keys: "T", run: () => app.toggleChat(id) });
 
     if (channel) {
       items.push({
@@ -141,5 +125,5 @@ export function useTileMenu(
     return items;
   });
 
-  return { menu, menuItems, openChat };
+  return { menu, menuItems };
 }

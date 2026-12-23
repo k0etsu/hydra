@@ -20,7 +20,7 @@ export function useShortcuts(
     setFullscreen: (id: string | null, monitor?: boolean) => void;
     spotlight: () => boolean;
     toggleSpotlight: () => void;
-    openChat: (id: string) => void;
+    toggleChat: (id: string | null) => void;
     focusAddBox: () => void;
   }
 ) {
@@ -108,7 +108,7 @@ export function useShortcuts(
         app.toggleSpotlight();
         break;
       case "t":
-        if (selected) app.openChat(selected);
+        app.toggleChat(selected);
         break;
       case "?":
         app.shortcutsOpen.value = true;

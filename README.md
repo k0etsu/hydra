@@ -158,7 +158,7 @@ Press `?` in Hydra to see them all, mouse actions included.
 |---|---|
 | `M` | Mute or unmute the selected tile (it stays selected) |
 | `C` | Turn the selected tile's audio compressor on or off |
-| `T` | Open the selected tile's Twitch chat in [Chatterino](https://chatterino.com): if it isn't running, it starts with the channel's tab; if it is, a split you've set to `/watching` switches to the channel |
+| `T` | Show the selected tile's Twitch chat in [Chatterino](https://chatterino.com), and each Twitch tile's you select after it; `T` again stops. If Chatterino isn't running, it starts with the channel's tab; once it is, a split you've set to `/watching` follows the tile you select |
 | `F` | Fullscreen the selected tile (fills the monitor); `F` again to go back |
 | `D` | The selected tile fills the window, below the title bar; `D` again to go back |
 | `S` | Switch between the grid and one big tile (the selected one) with the others in a strip along the bottom. Clicking a tile in the strip swaps it with the big one |
