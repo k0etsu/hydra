@@ -108,6 +108,11 @@ from when you opened it; point at it for the time it started. Controls, from lef
 quality, opening the stream in your browser (for its chat, say), copying its link, and opening the
 live stream of a video's channel. A quality you choose is remembered for that channel.
 
+**Subtitles** in the same menu shows a subtitle track, when the stream has any: a video's own, the
+ones a YouTube video's uploader added (not YouTube's automatic ones), or closed captions, which
+some Twitch streamers send. Every video lists closed captions, as Hydra can't tell in advance
+whether it has them. Subtitles start off for every tile.
+
 Leave the mouse still over a playing tile for 3 seconds and the pointer and the hover bar fade
 away, like in a video player; move it to bring them back. Resting on the hover bar keeps it up.
 

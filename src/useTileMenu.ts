@@ -100,12 +100,15 @@ export function useTileMenu(
         label: `Subtitles: ${subs.selected === null ? "Off" : (labels.get(subs.selected) ?? "On")}`,
         choices: [
           { label: "Off", chosen: subs.selected === null, run: () => tiles.setSubtitles(id, null) },
-          ...subs.tracks.map((t, i) => ({
-            label: labels.get(t.id)!,
-            chosen: subs.selected === t.id,
-            divider: i === 0,
-            run: () => tiles.setSubtitles(id, t.id),
-          })),
+          // By name, closed captions last: YouTube lists languages by their codes.
+          ...[...subs.tracks]
+            .sort((a, b) => Number(a.captions) - Number(b.captions) || labels.get(a.id)!.localeCompare(labels.get(b.id)!))
+            .map((t, i) => ({
+              label: labels.get(t.id)!,
+              chosen: subs.selected === t.id,
+              divider: i === 0,
+              run: () => tiles.setSubtitles(id, t.id),
+            })),
         ],
       });
     }
