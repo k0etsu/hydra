@@ -426,7 +426,8 @@ async function runPositions() {
         }
         await sleep(5500);
         saved = first.dataFile("positions.json");
-        assert.deepEqual(saved.map(([key]) => key), ["twitch:7", `youtube:${server.url(video)}`]);
+        // In the order they last moved, which two paused videos can do either way.
+        assert.deepEqual(saved.map(([key]) => key).sort(), ["twitch:7", `youtube:${server.url(video)}`].sort());
         for (const [, at] of saved) assert.ok(Math.abs(at - 67.5) < 2, `${at}`);
       },
     });
