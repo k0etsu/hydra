@@ -142,6 +142,16 @@ async function run(name, env) {
       await app.key("Escape");
       await app.until(`${size} === ${JSON.stringify(before)}`, "the window's old size");
     },
+    async "a tile fills the window and back"() {
+      const size = "innerWidth + 'x' + innerHeight";
+      const before = await app.evaluate(size);
+      await app.key("d");
+      await app.until(`${q(V)}.getBoundingClientRect().width === 0`, "other tiles to hide");
+      assert.equal(await app.evaluate(size), before, "the window should keep its size");
+      assert.ok(await app.evaluate(`${q('[title="Settings"]')}.getBoundingClientRect().width > 0`), "the title bar should stay");
+      await app.key("d");
+      await app.until(`${q(V)}.getBoundingClientRect().width > 0`, "all tiles again");
+    },
     async "dialogs open and close"() {
       await app.click('[title="Settings"]');
       await app.until(q(".dialog"), "Settings");

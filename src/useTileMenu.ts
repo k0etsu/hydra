@@ -14,7 +14,8 @@ export function useTileMenu(
   app: {
     settings: Settings;
     fullscreenId: Ref<string | null>;
-    setFullscreen: (id: string | null) => void;
+    fillsMonitor: Ref<boolean>;
+    setFullscreen: (id: string | null, monitor?: boolean) => void;
     playVideo: (id: string) => void;
     openFavorite: (favorite: Favorite) => void;
     toggleFavorite: (id: string) => void;
@@ -57,6 +58,10 @@ export function useTileMenu(
           : { label: "Pause", keys: "Space", run: () => void tiles.togglePause(id) }
       );
     }
+    const fill = (monitor: boolean) => () => {
+      if (tiles.selectedId.value !== id) void tiles.focus(id);
+      app.setFullscreen(id, monitor);
+    };
     items.push(
       { label: tile.muted ? "Unmute" : "Mute", keys: "M", run: () => void tiles.toggleMute(id) },
       {
@@ -64,16 +69,14 @@ export function useTileMenu(
         keys: "C",
         run: () => void tiles.toggleCompressor(id),
       },
-      app.fullscreenId.value
-        ? { label: "Exit fullscreen", keys: "F", run: () => app.setFullscreen(null) }
-        : {
-            label: "Fullscreen",
-            keys: "F",
-            run: () => {
-              if (tiles.selectedId.value !== id) void tiles.focus(id);
-              app.setFullscreen(id);
-            },
-          }
+      ...(app.fullscreenId.value
+        ? app.fillsMonitor.value
+          ? [{ label: "Exit fullscreen", keys: "F", run: () => app.setFullscreen(null) }]
+          : [{ label: "Back to all tiles", keys: "D", run: () => app.setFullscreen(null) }]
+        : [
+            { label: "Fullscreen", keys: "F", run: fill(true) },
+            { label: "Fill the window", keys: "D", run: fill(false) },
+          ])
     );
 
     if (tile.qualities && tile.qualities.length > 1) {

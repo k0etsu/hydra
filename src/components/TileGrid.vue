@@ -8,7 +8,7 @@ const props = defineProps<{
   tiles: TileState[];
   isFavorite: (tile: TileState) => boolean | null;
   selectedId: string | null;
-  // When set, only this tile shows, filling the grid (F in App.vue).
+  // When set, only this tile shows, filling the grid (F or D in App.vue).
   fullscreenId: string | null;
   // Show how each tile is played (Settings).
   debug: boolean;

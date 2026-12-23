@@ -100,14 +100,24 @@ function toggleFavorite(id: string) {
 }
 
 // F: the selected tile fills the screen (borderless window over the whole
-// monitor, nothing else shown); F or Esc restores.
+// monitor, nothing else shown); D: it fills the window, below the title bar.
+// The same key again, or Esc, restores.
 const fullscreenId = ref<string | null>(null);
+const fillsMonitor = ref(false);
 
-function setFullscreen(id: string | null) {
+/** Without `monitor`, another tile takes over the way the last one filled. */
+function setFullscreen(id: string | null, monitor = fullscreenId.value ? fillsMonitor.value : true) {
   fullscreenId.value = id;
+  fillsMonitor.value = id !== null && monitor;
   if (id) favoritesOpen.value = false;
-  void tell("set_fullscreen", { on: id !== null });
+  void tell("set_fullscreen", { on: fillsMonitor.value });
 }
+
+// A tile added from the title bar while one fills the window is shown.
+watch(
+  () => tiles.length,
+  (count, before) => count > before && fullscreenId.value && setFullscreen(null)
+);
 
 // Removing the fullscreen tile (or a page reload's restore) leaves nothing
 // to show; drop back to the grid.
@@ -135,6 +145,7 @@ function playVideo(id: string) {
 const { menu, menuItems } = useTileMenu(tileActions, {
   settings,
   fullscreenId,
+  fillsMonitor,
   setFullscreen,
   playVideo,
   openFavorite,
@@ -147,7 +158,7 @@ const addBar = ref<InstanceType<typeof AddStreamBar>>();
 /** / or Ctrl+L, or a name pasted on the window: the add box, which isn't
  * there in fullscreen. */
 async function focusAddBox(text?: string) {
-  if (fullscreenId.value) setFullscreen(null);
+  if (fillsMonitor.value) setFullscreen(null);
   await nextTick();
   addBar.value?.focus(text);
 }
@@ -158,6 +169,7 @@ useShortcuts(tileActions, {
   settingsOpen,
   favoritesOpen,
   fullscreenId,
+  fillsMonitor,
   setFullscreen,
   focusAddBox: () => void focusAddBox(),
 });
@@ -305,7 +317,7 @@ watch(
 <template>
   <main class="app">
     <AddStreamBar
-      v-show="!fullscreenId"
+      v-show="!fillsMonitor"
       ref="addBar"
       :favorites-open="favoritesOpen"
       :update-available="updates.showDot.value"

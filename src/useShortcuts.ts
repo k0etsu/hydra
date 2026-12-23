@@ -16,7 +16,8 @@ export function useShortcuts(
     settingsOpen: Ref<boolean>;
     favoritesOpen: Ref<boolean>;
     fullscreenId: Ref<string | null>;
-    setFullscreen: (id: string | null) => void;
+    fillsMonitor: Ref<boolean>;
+    setFullscreen: (id: string | null, monitor?: boolean) => void;
     focusAddBox: () => void;
   }
 ) {
@@ -84,9 +85,14 @@ export function useShortcuts(
         if (selected) void tiles.toggleCompressor(selected);
         break;
       case "f":
-        if (app.fullscreenId.value) app.setFullscreen(null);
-        else if (selected) app.setFullscreen(selected);
+      case "d": {
+        // F fills the monitor, D the window; the other key switches between them.
+        const monitor = e.key.toLowerCase() === "f";
+        const shown = app.fullscreenId.value ?? selected;
+        if (app.fullscreenId.value && app.fillsMonitor.value === monitor) app.setFullscreen(null);
+        else if (shown) app.setFullscreen(shown, monitor);
         break;
+      }
       case "?":
         app.shortcutsOpen.value = true;
         break;
