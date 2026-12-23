@@ -75,16 +75,17 @@ export function useTiles(options: {
     retryTimers.set(id, delay, () => void reload(id, false));
   }
 
-  /** The channel isn't live: say so, and quietly check again periodically
-   * so the tile starts playing by itself once the stream goes live. */
-  function markOffline(id: string) {
+  /** The channel isn't live, or a scheduled stream hasn't started (`when`
+   * says when it does): say so, and quietly check again periodically so the
+   * tile starts playing by itself once the stream goes live. */
+  function markOffline(id: string, when?: string) {
     const tile = findTile(id);
     if (!tile) return;
     loadingTimers.clear(id);
     retryCounts.delete(id);
-    if (tile.status !== "offline") log(`${tile.channel}: offline`);
+    if (tile.status !== "offline") log(`${tile.channel}: ${when ? `not live yet: ${when}` : "offline"}`);
     tile.status = "offline";
-    tile.errorMessage = `${tileLabel(tile)} is offline`;
+    tile.errorMessage = when ?? `${tileLabel(tile)} is offline`;
     scheduleRetry(id, OFFLINE_RECHECK_MS);
   }
 
@@ -107,8 +108,8 @@ export function useTiles(options: {
     const tile = findTile(id);
     if (!tile) return;
     const { kind, message } = parseFailure(error);
-    if (kind === "offline") {
-      markOffline(id);
+    if (kind === "offline" || kind === "scheduled") {
+      markOffline(id, kind === "scheduled" ? message : undefined);
     } else if (kind === "fatal") {
       loadingTimers.clear(id);
       retryTimers.clear(id);

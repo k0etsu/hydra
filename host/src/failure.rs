@@ -4,6 +4,9 @@
 
 /// The channel simply isn't live: rechecked every minute.
 pub const OFFLINE: &str = "offline: ";
+/// A scheduled live stream or premiere that hasn't started: rechecked every
+/// minute too. The reason after it says when it starts.
+pub const SCHEDULED: &str = "scheduled: ";
 /// Trying again won't help.
 pub const FATAL: &str = "fatal: ";
 /// Worth trying again. The reason after it may be empty.
@@ -34,14 +37,27 @@ const KNOWN: &[(&str, &str, bool)] = &[
 
 /// For the page. Anything already prefixed stays as it is.
 pub fn describe(error: &str) -> String {
-    if [OFFLINE, FATAL, RETRY].iter().any(|p| error.starts_with(p)) {
+    if [OFFLINE, SCHEDULED, FATAL, RETRY].iter().any(|p| error.starts_with(p)) {
         return error.to_string();
+    }
+    if let Some(when) = not_started(error) {
+        return format!("{SCHEDULED}{when}");
     }
     match KNOWN.iter().find(|(text, ..)| error.contains(text)) {
         Some((_, message, true)) => format!("{FATAL}{message}"),
         Some((_, message, false)) => format!("{RETRY}{message}"),
         None => RETRY.to_string(),
     }
+}
+
+/// When yt-dlp says a video's live stream or premiere starts: "This live
+/// event will begin in 19 minutes." or "Premieres in 2 hours".
+fn not_started(error: &str) -> Option<String> {
+    let (at, says) = [("will begin in ", "Starts in "), ("Premieres in ", "Premieres in ")]
+        .into_iter()
+        .find_map(|(text, says)| error.find(text).map(|i| (i + text.len(), says)))?;
+    let when = error[at..].split(['.', '\n']).next()?.trim();
+    (!when.is_empty()).then(|| format!("{says}{when}"))
 }
 
 #[cfg(test)]
@@ -53,6 +69,15 @@ mod tests {
         let age = "ERROR: [youtube] 6wQmK1-BjJ8: Sign in to confirm your age. Use --cookies-from-browser";
         assert_eq!(describe(age), "fatal: Age-restricted: YouTube wants you to sign in");
         assert_eq!(describe("streamlink couldn't resolve x: getaddrinfo failed"), "retry: No connection");
+    }
+
+    #[test]
+    fn scheduled_streams_wait() {
+        let scheduled = "ytdl_hook: ERROR: [youtube] Ih6RAX_TftY: This live event will begin in 19 minutes.\n";
+        assert_eq!(describe(scheduled), "scheduled: Starts in 19 minutes");
+        assert_eq!(describe("ERROR: [youtube] abc: Premieres in 2 hours"), "scheduled: Premieres in 2 hours");
+        assert_eq!(describe("This live event will begin in a few moments."), "scheduled: Starts in a few moments");
+        assert_eq!(describe("will begin in "), "retry: ");
     }
 
     #[test]
