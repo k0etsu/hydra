@@ -251,7 +251,7 @@ async function runFailures() {
         await app.until("innerHeight < screen.height", "the window's old size");
       },
       async "says how long the stream has been live"() {
-        await app.until(`${q(tile("later") + " .tile-uptime")}?.textContent.startsWith("Live for 1:01:")`, "the uptime");
+        await app.until(`${q(tile("later") + " .tile-uptime")}?.textContent.startsWith("1:01:")`, "the uptime");
       },
       async "a lost connection is explained and retried"() {
         await says("nonet", "Reconnecting");
