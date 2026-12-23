@@ -113,6 +113,25 @@ function setFullscreen(id: string | null, monitor = fullscreenId.value ? fillsMo
   void tell("set_fullscreen", { on: fillsMonitor.value });
 }
 
+// S: the selected tile big, the others in a strip along the bottom.
+// Selecting a tile in the strip swaps it with the big one; a tile dragged
+// into the big spot gets selected, so the big one is the one you hear.
+function toggleSpotlight() {
+  updateSettings({ spotlight: !settings.spotlight });
+}
+watch(
+  () => [settings.spotlight, selectedId.value] as const,
+  ([on, id]) => {
+    if (on && id && tiles[0]?.id !== id) tileActions.swap(id, tiles[0].id);
+  }
+);
+watch(
+  () => settings.spotlight && tiles[0]?.id,
+  (first) => {
+    if (first && selectedId.value && selectedId.value !== first) void focus(first);
+  }
+);
+
 // A tile added from the title bar while one fills the window is shown.
 watch(
   () => tiles.length,
@@ -171,6 +190,8 @@ useShortcuts(tileActions, {
   fullscreenId,
   fillsMonitor,
   setFullscreen,
+  spotlight: () => settings.spotlight,
+  toggleSpotlight,
   focusAddBox: () => void focusAddBox(),
 });
 
@@ -363,6 +384,7 @@ watch(
         :tiles="tiles"
         :selected-id="selectedId"
         :fullscreen-id="fullscreenId"
+        :spotlight="settings.spotlight"
         :debug="settings.debugInfo"
         :link-over-id="linkDrag?.replace ? linkDrag.tile : null"
         :is-favorite="favs.isFavorite"

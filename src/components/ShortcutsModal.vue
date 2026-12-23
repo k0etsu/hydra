@@ -14,7 +14,7 @@ const groups: { title: string; note?: string; items: { keys: string[]; action: s
       { keys: ["C"], action: "Audio compressor on or off" },
       { keys: ["F"], action: "Fullscreen, or back" },
       { keys: ["D"], action: "Fill the window, or back" },
-      { keys: ["Ctrl", "Arrows"], action: "Select the next tile that way" },
+      { keys: ["Ctrl", "Arrows"], action: "Select the next tile that way (one big tile: ← → bring in the next)" },
       { keys: ["Ctrl", "Shift", "Arrows"], action: "Move it that way, swapping places" },
     ],
   },
@@ -45,6 +45,7 @@ const groups: { title: string; note?: string; items: { keys: string[]; action: s
     items: [
       { keys: ["/"], action: "Go to the add box (also Ctrl+L)" },
       { keys: ["Ctrl", "V"], action: "Add the pasted link or @handle" },
+      { keys: ["S"], action: "The selected tile big, the rest along the bottom, or back" },
       { keys: ["?"], action: "Show or hide this panel" },
       { keys: ["Esc"], action: "Leave fullscreen or the filled window, close a panel, or deselect and mute all" },
     ],

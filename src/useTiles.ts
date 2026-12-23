@@ -483,6 +483,15 @@ export function useTiles(options: {
     void persist();
   }
 
+  /** Ctrl+Left/Right in the spotlight layout: every tile moves one place,
+   * the first going last (1) or the last first (-1). */
+  function rotate(step: 1 | -1) {
+    if (tiles.length < 2) return;
+    if (step === 1) tiles.push(tiles.shift()!);
+    else tiles.unshift(tiles.pop()!);
+    void persist();
+  }
+
   /** The selection moves off a tile: a video playing there pauses, if the
    * setting says so. */
   function leave(next: string | null) {
@@ -567,6 +576,7 @@ export function useTiles(options: {
     replaceStream,
     reload,
     swap,
+    rotate,
     focus,
     selectedId,
     deselectAll,

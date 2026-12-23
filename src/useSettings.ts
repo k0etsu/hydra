@@ -14,6 +14,8 @@ export interface Settings {
   debugInfo: boolean;
   /** A playing video pauses when another tile is selected (or none). */
   pauseOnLeave: boolean;
+  /** The first tile big, the others in a strip below it (S). */
+  spotlight: boolean;
   /** Look for a newer release once a day (useUpdates.ts). */
   checkUpdates: boolean;
   /** A release the user chose to skip: no update dot for it. */
@@ -30,6 +32,7 @@ export function useSettings() {
     maxHeight: 1080,
     debugInfo: false,
     pauseOnLeave: false,
+    spotlight: false,
     checkUpdates: true,
     skippedVersion: null,
     lastUpdateCheck: null,

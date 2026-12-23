@@ -160,7 +160,8 @@ Press `?` in Hydra to see them all, mouse actions included.
 | `C` | Turn the selected tile's audio compressor on or off |
 | `F` | Fullscreen the selected tile (fills the monitor); `F` again to go back |
 | `D` | The selected tile fills the window, below the title bar; `D` again to go back |
-| `Ctrl`+arrow | Select the tile to the left, right, above or below (in fullscreen: show it) |
+| `S` | Switch between the grid and one big tile (the selected one) with the others in a strip along the bottom. Clicking a tile in the strip swaps it with the big one |
+| `Ctrl`+arrow | Select the tile to the left, right, above or below (in fullscreen: show it). With one big tile, `Ctrl`+`←`/`→` bring the previous or next tile into the big spot |
 | `Ctrl`+`Shift`+arrow | Move the selected tile that way, swapping places with the tile there |
 | `/` or `Ctrl`+`L` | Go to the box at the top |
 | `Ctrl`+`V` | Add the Twitch or YouTube link you copied (a name goes into the box) |

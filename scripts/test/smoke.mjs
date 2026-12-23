@@ -201,6 +201,23 @@ async function run(name, env) {
       await sleep(300);
       assert.equal(app.dataFile("settings.json").pauseOnLeave, true);
     },
+    async "one big tile with the others along the bottom"() {
+      const order = () => app.evaluate(`[...document.querySelectorAll("[data-tile-id]")].map((t) => t.dataset.tileId).join()`);
+      const height = (sel) => app.evaluate(`${q(sel)}.getBoundingClientRect().height`);
+      await app.key("s");
+      await app.until(`${q(L)}.getBoundingClientRect().height > 2 * ${q(V)}.getBoundingClientRect().height`, "the selected tile big");
+      assert.equal(await order(), "live,video");
+      await app.click(V, { fx: 0.25, fy: 0.3 });
+      await app.until(`${q(V)}.classList.contains("focused") && ${q(V)}.getBoundingClientRect().height > 2 * ${q(L)}.getBoundingClientRect().height`, "the clicked tile swapped in");
+      assert.equal(await order(), "video,live");
+      await app.key("ArrowRight", { ctrl: true });
+      await app.until(`${q(L)}.classList.contains("focused") && ${q(L)}.getBoundingClientRect().height > 2 * ${q(V)}.getBoundingClientRect().height`, "the next tile brought in");
+      await sleep(300);
+      assert.equal(app.dataFile("settings.json").spotlight, true);
+      await app.key("s");
+      await app.until(`Math.abs(${q(L)}.getBoundingClientRect().height - ${q(V)}.getBoundingClientRect().height) < 2`, "the grid again");
+      assert.equal(Math.round(await height(L)), Math.round(await height(V)));
+    },
     async "a live stream that's behind catches up"() {
       await app.until(`${q(L + " .debug-info")}?.textContent.includes("catching up")`, "catching up", 30000);
     },

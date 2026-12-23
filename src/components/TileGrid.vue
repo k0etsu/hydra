@@ -10,6 +10,8 @@ const props = defineProps<{
   selectedId: string | null;
   // When set, only this tile shows, filling the grid (F or D in App.vue).
   fullscreenId: string | null;
+  // The first tile big, the others in a strip along the bottom (S).
+  spotlight: boolean;
   // Show how each tile is played (Settings).
   debug: boolean;
   // A link from another app is being dragged over this tile.
@@ -84,23 +86,26 @@ function onPointerUpCapture() {
 const visibleCount = computed(() => (props.fullscreenId ? 1 : props.tiles.length));
 const cols = computed(() => gridColumns(visibleCount.value));
 const rows = computed(() => Math.max(1, Math.ceil(visibleCount.value / cols.value)));
+const spotlit = computed(() => props.spotlight && visibleCount.value > 1);
+const layout = computed(() =>
+  spotlit.value
+    ? { gridTemplateColumns: `repeat(${visibleCount.value - 1}, 1fr)`, gridTemplateRows: "4fr 1fr" }
+    : { gridTemplateColumns: `repeat(${cols.value}, 1fr)`, gridTemplateRows: `repeat(${rows.value}, 1fr)` }
+);
 </script>
 
 <template>
   <div
     ref="gridRef"
     class="tile-grid"
-    :class="{ dragging: dragId, fullscreen: fullscreenId }"
+    :class="{ dragging: dragId, fullscreen: fullscreenId, spotlight: spotlit }"
     @pointerdown="onPointerDown"
     @pointermove="onPointerMove"
     @pointerup.capture="onPointerUpCapture"
     @pointerup="onPointerUp"
     @pointercancel="onPointerUp"
     @click.capture="onClickCapture"
-    :style="{
-      gridTemplateColumns: `repeat(${cols}, 1fr)`,
-      gridTemplateRows: `repeat(${rows}, 1fr)`,
-    }"
+    :style="layout"
   >
     <Tile
       v-for="tile in tiles"
@@ -141,6 +146,10 @@ const rows = computed(() => Math.max(1, Math.ceil(visibleCount.value / cols.valu
 .tile-grid.fullscreen {
   gap: 0;
   padding: 0;
+}
+
+.tile-grid.spotlight > :first-child {
+  grid-column: 1 / -1;
 }
 
 .fs-hidden {

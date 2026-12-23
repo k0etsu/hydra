@@ -111,6 +111,8 @@ struct Settings {
     debug_info: bool,
     /// A playing video pauses when another tile is selected (or none).
     pause_on_leave: bool,
+    /// The first tile big, the others in a strip below it (S).
+    spotlight: bool,
     /// Look for a newer release once a day (see useUpdates.ts).
     check_updates: bool,
     /// A release the user chose to skip: no update dot for it.
@@ -129,6 +131,7 @@ impl Default for Settings {
             max_height: 1080,
             debug_info: false,
             pause_on_leave: false,
+            spotlight: false,
             check_updates: true,
             skipped_version: None,
             last_update_check: None,

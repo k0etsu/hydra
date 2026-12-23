@@ -18,17 +18,27 @@ export function useShortcuts(
     fullscreenId: Ref<string | null>;
     fillsMonitor: Ref<boolean>;
     setFullscreen: (id: string | null, monitor?: boolean) => void;
+    spotlight: () => boolean;
+    toggleSpotlight: () => void;
     focusAddBox: () => void;
   }
 ) {
   /** Ctrl+arrow: select the tile in that direction (in fullscreen, show it
    * instead); with Shift, the selected tile trades places with it. With
-   * nothing selected, the first tile gets selected. */
+   * nothing selected, the first tile gets selected. In the spotlight layout,
+   * left and right bring the next or previous tile into the big spot. */
   function toNeighbor(direction: Direction, move: boolean) {
     const list = tiles.tiles;
     const index = list.findIndex((t) => t.id === tiles.selectedId.value);
     if (index === -1) {
       if (list.length && !move) void tiles.focus(list[0].id);
+      return;
+    }
+    if (app.spotlight()) {
+      if (move || (direction !== "left" && direction !== "right")) return;
+      tiles.rotate(direction === "right" ? 1 : -1);
+      void tiles.focus(list[0].id);
+      if (app.fullscreenId.value) app.setFullscreen(list[0].id);
       return;
     }
     const next = neighbor(index, list.length, direction);
@@ -93,6 +103,9 @@ export function useShortcuts(
         else if (shown) app.setFullscreen(shown, monitor);
         break;
       }
+      case "s":
+        app.toggleSpotlight();
+        break;
       case "?":
         app.shortcutsOpen.value = true;
         break;
