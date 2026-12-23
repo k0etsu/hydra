@@ -55,6 +55,7 @@ type decides what plays:
 | A Twitch VOD or clip link (`twitch.tv/videos/…`, `clips.twitch.tv/…`) | That video |
 | A YouTube channel link (`youtube.com/@handle`, `/channel/…`) | Same as `@handle` |
 | A YouTube video link (`watch?v=…`, `youtu.be/…`) | That video, past stream or live stream |
+| A Holodex link (`holodex.net/watch/…`) | That YouTube video |
 
 To add several at once, separate them with spaces or commas: `xqc, shroud, @lofigirl`. As
 you type, the box suggests your favorites and channels you've watched lately; pick one with

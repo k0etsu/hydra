@@ -4,12 +4,15 @@ import type { Platform, TileState } from "./types";
  * a bare name is a Twitch channel, and links speak for themselves —
  * Twitch links become the channel name, YouTube video links are kept whole
  * (mpv resolves them via yt-dlp, see streamlink.rs), and YouTube channel
- * links become that channel's /live page. */
+ * links become that channel's /live page. A Holodex watch page plays its
+ * YouTube video. */
 export function parseInput(input: string): [Platform, string] {
   if (input.startsWith("@")) return ["youtube", input];
   try {
     const url = new URL(/^https?:\/\//.test(input) ? input : `https://${input}`);
     const host = url.hostname.replace(/^(www|m)\./, "");
+    const holodex = holodexVideo(url);
+    if (holodex) return ["youtube", holodex];
     // A VOD (/videos/…) or clip plays as that link; anything else is a channel.
     if (host === "clips.twitch.tv") return ["twitch", url.href];
     if (host === "twitch.tv") {
@@ -29,6 +32,14 @@ export function parseInput(input: string): [Platform, string] {
   return ["twitch", input];
 }
 
+/** The YouTube link for a Holodex watch page (holodex.net/watch/<id>). */
+function holodexVideo(url: URL): string | null {
+  const id = url.hostname.replace(/^www\./, "") === "holodex.net" && url.pathname.match(/^\/watch\/([\w-]{11})\/?$/)?.[1];
+  if (!id) return null;
+  const t = url.searchParams.get("t");
+  return `https://www.youtube.com/watch?v=${id}${t ? `&t=${encodeURIComponent(t)}` : ""}`;
+}
+
 /** Names and links, separated by spaces, commas or lines. */
 export function splitInput(text: string): string[] {
   return text.split(/[\s,]+/).filter(Boolean);
@@ -45,6 +56,7 @@ export function streamKind(item: string): "sure" | "maybe" | null {
   try {
     const url = new URL(/^https?:\/\//.test(item) ? item : `https://${item}`);
     if (STREAM_HOSTS.includes(url.hostname.replace(/^(www|m)\./, "")) && url.pathname.length > 1) return "sure";
+    if (holodexVideo(url)) return "sure";
   } catch {
     // not a URL
   }

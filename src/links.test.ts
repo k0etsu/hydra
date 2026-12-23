@@ -21,6 +21,8 @@ describe("parseInput", () => {
     ["https://www.youtube.com/watch?v=aBc", "youtube", "https://www.youtube.com/watch?v=aBc"],
     ["https://youtu.be/aBc?t=5", "youtube", "https://youtu.be/aBc?t=5"],
     ["https://www.youtube.com/live/aBc", "youtube", "https://www.youtube.com/live/aBc"],
+    ["https://holodex.net/watch/WBxWh9ukcAA", "youtube", "https://www.youtube.com/watch?v=WBxWh9ukcAA"],
+    ["holodex.net/watch/WBxWh9ukcAA?t=90", "youtube", "https://www.youtube.com/watch?v=WBxWh9ukcAA&t=90"],
   ])("%s", (input, platform, channel) => expect(parseInput(input)).toEqual([platform, channel]));
 });
 
@@ -87,6 +89,7 @@ describe("readStreams", () => {
     ["https://www.twitch.tv/ludwig", { items: ["https://www.twitch.tv/ludwig"], sure: true }],
     ["twitch.tv/ludwig\n@lofigirl", { items: ["twitch.tv/ludwig", "@lofigirl"], sure: true }],
     ["https://m.youtube.com/watch?v=aBc", { items: ["https://m.youtube.com/watch?v=aBc"], sure: true }],
+    ["https://holodex.net/watch/WBxWh9ukcAA", { items: ["https://holodex.net/watch/WBxWh9ukcAA"], sure: true }],
     ["ludwig", { items: ["ludwig"], sure: false }],
     ["ludwig, @lofigirl", { items: ["ludwig", "@lofigirl"], sure: false }],
   ])("%s", (text, found) => expect(readStreams(text)).toEqual(found));
@@ -96,6 +99,7 @@ describe("readStreams", () => {
     "check this out twitch.tv/ludwig",
     "https://example.com/ludwig",
     "https://www.youtube.com/",
+    "https://holodex.net/channel/UC1",
     "hi",
     "a sentence, copied",
     "C:\\Users\\me\\file.txt",
