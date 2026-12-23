@@ -89,7 +89,9 @@ the stream comes back by itself once it's over.
 
 ### Tiles
 
-Hover a tile to see its channel name, stream title and controls. From left to right:
+Hover a tile to see its channel name, stream title and controls. A live stream also shows how
+long it has been live (**Live for 1:02:03**), counted from when the stream itself began, not
+from when you opened it; point at it for the time it started. Controls, from left to right:
 
 - **Volume slider**: click or drag it. It goes up to 150%; the tick marks 100%, and past it
   is a boost for quiet streams.

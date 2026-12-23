@@ -143,7 +143,8 @@ export async function launch({ tiles, env = {}, settings = {}, files = {} }) {
       APPDATA: join(dir, "appdata"),
       TEMP: join(dir, "temp"),
       TMP: join(dir, "temp"),
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
+      // Nor Twitch's API (stream uptimes): see answer().
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --host-resolver-rules="MAP gql.twitch.tv ~NOTFOUND"`,
       ...env,
     },
   });
@@ -172,8 +173,10 @@ export async function launch({ tiles, env = {}, settings = {}, files = {} }) {
     await new Promise((r, j) => ((ws.onopen = r), (ws.onerror = j)));
     let nextId = 1;
     const pending = new Map();
+    const handlers = new Map();
     ws.onmessage = (e) => {
       const m = JSON.parse(e.data);
+      if (m.method) return handlers.get(m.method)?.(m.params);
       pending.get(m.id)?.(m);
       pending.delete(m.id);
     };
@@ -225,6 +228,20 @@ export async function launch({ tiles, env = {}, settings = {}, files = {} }) {
         // Enter types a character, which is what submits a form.
         await send("Input.dispatchKeyEvent", key === "Enter" ? { type: "keyDown", text: "\r", ...event } : { type: "rawKeyDown", ...event });
         await send("Input.dispatchKeyEvent", { type: "keyUp", ...event });
+      },
+      /** Answers the page's requests to urlPattern ("https://gql.twitch.tv/*")
+       * with json, as that server would. */
+      async answer(urlPattern, json) {
+        const headers = [["Content-Type", "application/json"], ["Access-Control-Allow-Origin", "*"], ["Access-Control-Allow-Headers", "*"]];
+        handlers.set("Fetch.requestPaused", ({ requestId }) =>
+          send("Fetch.fulfillRequest", {
+            requestId,
+            responseCode: 200,
+            responseHeaders: headers.map(([name, value]) => ({ name, value })),
+            body: Buffer.from(JSON.stringify(json)).toString("base64"),
+          })
+        );
+        await send("Fetch.enable", { patterns: [{ urlPattern }] });
       },
       /** Pastes text, as Ctrl+V on the window would, without the clipboard. */
       paste: (text) =>

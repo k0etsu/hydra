@@ -36,6 +36,8 @@ pub struct Resolved {
     /// Live stream (true) or video/VOD (false), when known here; YouTube
     /// video links find out from mpv's ytdl hook instead.
     pub live: Option<bool>,
+    /// When a live stream began, in seconds since 1970, when known here.
+    pub started: Option<f64>,
     /// The heights on offer, best first, when known here.
     pub qualities: Vec<u32>,
     /// For a playlist with several qualities: the bitrate of the one to play.
@@ -64,6 +66,7 @@ pub fn resolve_stream(platform: &str, channel: &str, cap: u32, on_ad_break: Opti
             author: None,
             title: None,
             live: None,
+            started: None,
             qualities: Vec::new(),
             bitrate: quality::assumed_bitrate(cap),
             relay: None,
@@ -144,6 +147,7 @@ fn parse_streamlink(channel: &str, cap: u32, success: bool, stdout: &[u8], stder
         // Only Twitch goes through streamlink: a channel is live, a VOD or
         // clip link (see channel_url) isn't.
         live: Some(!channel.starts_with("http")),
+        started: None,
         qualities: heights,
         bitrate: None,
         relay: None,
@@ -172,7 +176,7 @@ pub fn check_live(platform: &str, channel: &str) -> Result<Resolved, String> {
 fn resolve_youtube_live(url: &str, channel: &str, cap: u32) -> Result<Resolved, String> {
     let mut cmd = Command::new("yt-dlp");
     cmd.args(["--no-update", "--no-warnings", "--encoding", "utf-8"])
-        .args(["--print", "%(id)s\t%(is_live)s\t%(manifest_url)s\t%(formats.:.{height,tbr})j\t%(uploader)s\t%(title)s"])
+        .args(["--print", "%(id)s\t%(is_live)s\t%(manifest_url)s\t%(formats.:.{height,tbr})j\t%(release_timestamp)s\t%(uploader)s\t%(title)s"])
         .arg(url);
     #[cfg(windows)]
     {
@@ -198,7 +202,7 @@ fn parse_youtube_live(channel: &str, cap: u32, success: bool, stdout: &[u8], std
         return Err(format!("yt-dlp couldn't resolve {channel}: {msg}"));
     }
     let stdout = String::from_utf8_lossy(stdout);
-    let mut fields = stdout.trim().splitn(6, '\t').map(|f| f.trim().to_string());
+    let mut fields = stdout.trim().splitn(7, '\t').map(|f| f.trim().to_string());
     let id = fields.next().filter(|f| !f.is_empty()).ok_or_else(|| format!("yt-dlp returned no video for {channel}"))?;
     let non_empty = |f: Option<String>| f.filter(|f| !f.is_empty() && f != "NA");
     let is_live = fields.next().as_deref() == Some("True");
@@ -207,6 +211,7 @@ fn parse_youtube_live(channel: &str, cap: u32, success: bool, stdout: &[u8], std
     let formats: Vec<serde_json::Value> = fields.next().and_then(|f| serde_json::from_str(&f).ok()).unwrap_or_default();
     let formats: Vec<(u32, f64)> =
         formats.iter().filter_map(|f| Some((f["height"].as_u64()? as u32, f["tbr"].as_f64()?))).collect();
+    let started = non_empty(fields.next()).and_then(|s| s.parse().ok()).filter(|_| is_live);
     let height = quality::pick(formats.iter().map(|f| f.0), cap);
     let kbps = formats.iter().filter(|f| Some(f.0) == height).map(|f| f.1).fold(0.0, f64::max);
     // A live stream's master HLS manifest plays as-is (the same thing mpv's
@@ -221,6 +226,7 @@ fn parse_youtube_live(channel: &str, cap: u32, success: bool, stdout: &[u8], std
         author: non_empty(fields.next()),
         title: non_empty(fields.next()),
         live: Some(is_live),
+        started,
         qualities: quality::sorted(formats.iter().map(|f| f.0)),
         // A little over, as the manifest's own figure isn't rounded.
         bitrate: (kbps > 0.0).then_some((kbps * 1000.0) as u64 + 1000),
@@ -288,15 +294,17 @@ mod tests {
 
     #[test]
     fn youtube_live_result() {
-        let live = parse_youtube_live("@x", 720, true, "id1\tTrue\thttps://m/hls\t[{\"height\": 720, \"tbr\": 2447.97}, {\"height\": 1080, \"tbr\": 4561.1}, {\"height\": null, \"tbr\": null}]\tName\tA\tB 🎄\n".as_bytes(), b"").unwrap();
+        let live = parse_youtube_live("@x", 720, true, "id1\tTrue\thttps://m/hls\t[{\"height\": 720, \"tbr\": 2447.97}, {\"height\": 1080, \"tbr\": 4561.1}, {\"height\": null, \"tbr\": null}]\t1797970000\tName\tA\tB 🎄\n".as_bytes(), b"").unwrap();
         assert_eq!(live.url, "https://m/hls");
         assert_eq!(live.live, Some(true));
+        assert_eq!(live.started, Some(1_797_970_000.0));
         assert_eq!(live.qualities, [1080, 720]);
         assert_eq!(live.bitrate, Some(2_448_970));
         assert_eq!(live.title.as_deref(), Some("A\tB 🎄"));
-        let other = parse_youtube_live("@x", 720, true, b"id1\tFalse\tNA\tNA\tNA\tTitle", b"").unwrap();
+        let other = parse_youtube_live("@x", 720, true, b"id1\tFalse\tNA\tNA\t1797970000\tNA\tTitle", b"").unwrap();
         assert_eq!(other.url, "https://www.youtube.com/watch?v=id1");
         assert_eq!(other.live, Some(false));
+        assert_eq!(other.started, None, "only a live stream's start counts");
         assert_eq!(other.author, None);
         assert!(err(parse_youtube_live("@x", 720, true, b"", b"")).contains("no video"));
     }

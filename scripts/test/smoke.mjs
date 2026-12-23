@@ -227,6 +227,8 @@ async function runFailures() {
     window.__bounds = [];
     bridge.invoke = (cmd, args) => (cmd === "set_gpu_bounds" && window.__bounds.push(args.tileId), invoke(cmd, args));
   })()`);
+  // Live for an hour, a minute and a bit.
+  await app.answer("https://gql.twitch.tv/*", { data: { user: { stream: { createdAt: new Date(Date.now() - 3665_000).toISOString() } } } });
   const tile = (id) => `[data-tile-id="${id}"]`;
   const overlay = (id) => `(${q(tile(id) + " .tile-overlay")}?.innerText ?? "playing")`;
   const says = (id, text, ms) => app.until(`${overlay(id)}.includes(${JSON.stringify(text)})`, `${id} to say "${text}"`, ms);
@@ -247,6 +249,9 @@ async function runFailures() {
         await app.until(`window.__bounds.includes("later")`, "the video to be placed", 3000);
         await app.key("Escape");
         await app.until("innerHeight < screen.height", "the window's old size");
+      },
+      async "says how long the stream has been live"() {
+        await app.until(`${q(tile("later") + " .tile-uptime")}?.textContent.startsWith("Live for 1:01:")`, "the uptime");
       },
       async "a lost connection is explained and retried"() {
         await says("nonet", "Reconnecting");

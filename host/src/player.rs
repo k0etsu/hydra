@@ -50,7 +50,8 @@ pub enum PlayerEvent {
     /// live: whether it's a live stream rather than a video (VOD), when
     /// known. mpv can't tell: it reports live HLS as seekable, with the
     /// playlist window as its duration.
-    Metadata { author: Option<String>, title: Option<String>, channel_url: Option<String>, live: Option<bool> },
+    /// started: when a live stream began, in seconds since 1970, if known.
+    Metadata { author: Option<String>, title: Option<String>, channel_url: Option<String>, live: Option<bool>, started: Option<f64> },
 }
 
 impl PlayerEvent {
@@ -457,19 +458,19 @@ impl Events<'_> {
                 let _ = mpv.set(name, value);
             }
         }
+        let json: Option<serde_json::Value> = mpv
+            .get("user-data/mpv/ytdl/json-subprocess-result/stdout")
+            // As a property, yt-dlp's JSON output is itself a JSON string.
+            .and_then(|output| serde_json::from_str::<String>(&output).ok())
+            .and_then(|json| serde_json::from_str(&json).ok());
         self.send(PlayerEvent::Metadata {
             author: Some(author),
             title: mpv.get("media-title"),
             channel_url: mpv.get("metadata/by-key/channel_url"),
             live: Some(live),
+            started: json.as_ref().filter(|_| live).and_then(|json| json["release_timestamp"].as_f64()),
         });
-        let heights = mpv
-            .get("user-data/mpv/ytdl/json-subprocess-result/stdout")
-            // As a property, yt-dlp's JSON output is itself a JSON string.
-            .and_then(|output| serde_json::from_str::<String>(&output).ok())
-            .and_then(|json| serde_json::from_str(&json).ok())
-            .map(|json| crate::quality::from_ytdl(&json))
-            .unwrap_or_default();
+        let heights = json.map(|json| crate::quality::from_ytdl(&json)).unwrap_or_default();
         if !heights.is_empty() {
             self.send(PlayerEvent::Qualities { heights });
         }

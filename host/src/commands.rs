@@ -65,12 +65,12 @@ fn resolve(bridge: &Bridge, events: u32, platform: &str, channel: &str, max_heig
 
 /// What the lookup found out about the stream, for its tile.
 fn send_metadata(bridge: &Bridge, events: u32, resolved: streamlink::Resolved) {
-    let streamlink::Resolved { author, title, live, qualities, .. } = resolved;
+    let streamlink::Resolved { author, title, live, started, qualities, .. } = resolved;
     if !qualities.is_empty() {
         PlayerEvent::Qualities { heights: qualities }.send(bridge, events);
     }
     if author.is_some() || title.is_some() || live.is_some() {
-        PlayerEvent::Metadata { author, title, channel_url: None, live }.send(bridge, events);
+        PlayerEvent::Metadata { author, title, channel_url: None, live, started }.send(bridge, events);
     }
 }
 

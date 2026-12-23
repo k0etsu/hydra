@@ -7,6 +7,7 @@ import { pickHeight } from "./quality";
 import { savedCompressed, savedPositions, savedQualities, savedVolumes, serializedSave } from "./saved";
 import { inAdBreak, tileLabel, worthResuming, type PlayerEvent, type Platform, type TileState } from "./types";
 import { showFrame, type Frame } from "./video";
+import { twitchStartedAt } from "./uptime";
 
 const RECONNECT_BASE_DELAY_MS = 3000;
 const RECONNECT_MAX_DELAY_MS = 30000;
@@ -323,6 +324,13 @@ export function useTiles(options: { defaultVolume: () => number; maxHeight: () =
       if (msg.data.title) tile.title = msg.data.title;
       if (msg.data.channel_url) tile.channelUrl = msg.data.channel_url;
       if (msg.data.live !== null) tile.live = msg.data.live;
+      if (msg.data.started) tile.startedAt = msg.data.started * 1000;
+      else if (msg.data.live && tile.platform === "twitch" && !tile.channel.startsWith("http")) {
+        twitchStartedAt(tile.channel).then(
+          (at) => at && findTile(id) && (findTile(id)!.startedAt = at),
+          (e) => log(`${tile.channel}: couldn't ask Twitch when the stream began: ${e}`)
+        );
+      }
       // A YouTube video link that turns out to be a live stream: it was
       // loaded paused like a video, so start it.
       if (msg.data.live && isVideoLink(tile)) {

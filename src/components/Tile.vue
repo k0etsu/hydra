@@ -7,6 +7,7 @@ import TileControls from "./TileControls.vue";
 import PlaybackOverlay from "./PlaybackOverlay.vue";
 import Timeline from "./Timeline.vue";
 import { useIdle } from "../useIdle";
+import { formatUptime, now } from "../uptime";
 
 // favorite: null while the tile's channel isn't known yet (a YouTube video
 // link, until mpv reports its channel) — see favoriteFor in useFavorites.ts.
@@ -84,6 +85,12 @@ function onWheel(e: WheelEvent) {
         <span class="tile-name">{{ tileLabel(tile) }}</span>
         <span v-if="tile.title" class="tile-title" :title="tile.title">{{ tile.title }}</span>
         <span v-if="isVod(tile)" class="tile-time">{{ formatTime(tile.position ?? 0) }} / {{ formatTime(tile.duration ?? 0) }}</span>
+        <span
+          v-else-if="tile.live && tile.startedAt && tile.status === 'playing'"
+          class="tile-time tile-uptime"
+          :title="`Live since ${new Date(tile.startedAt).toLocaleString()}`"
+          >Live for {{ formatUptime((now - tile.startedAt) / 1000) }}</span
+        >
       </span>
       <TileControls
         :favorite="favorite"
