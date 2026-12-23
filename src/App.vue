@@ -13,11 +13,13 @@ import { Channel } from "./bridge";
 import { useShortcuts } from "./useShortcuts";
 import { useTileMenu } from "./useTileMenu";
 import { useUpdates } from "./useUpdates";
+import { useChat } from "./useChat";
+import ChatPanel from "./components/ChatPanel.vue";
 import { placeAllVideos } from "./video";
 import { favoriteFor, favoriteKey, useFavorites, useRecent } from "./useFavorites";
 import { parseInput, readStreams } from "./links";
 import { inside, middleOf, type Box } from "./grid";
-import type { Favorite, TileState } from "./types";
+import { tileLabel, type Favorite, type TileState } from "./types";
 
 const { settings, loaded: settingsLoaded, update: updateSettings } = useSettings();
 const updates = useUpdates(settings, updateSettings, settingsLoaded);
@@ -161,6 +163,8 @@ function playVideo(id: string) {
   void togglePause(id);
 }
 
+const chat = useChat(tileActions, settings, updateSettings, fillsMonitor);
+
 const { menu, menuItems } = useTileMenu(tileActions, {
   settings,
   fullscreenId,
@@ -170,6 +174,8 @@ const { menu, menuItems } = useTileMenu(tileActions, {
   openFavorite,
   toggleFavorite,
   isFavorite: favs.isFavorite,
+  chatOpen: () => settings.chatOpen,
+  toggleChat: () => chat.toggle(),
 });
 
 const addBar = ref<InstanceType<typeof AddStreamBar>>();
@@ -192,6 +198,7 @@ useShortcuts(tileActions, {
   setFullscreen,
   spotlight: () => settings.spotlight,
   toggleSpotlight,
+  toggleChat: () => chat.toggle(),
   focusAddBox: () => void focusAddBox(),
 });
 
@@ -348,6 +355,7 @@ watch(
       @toggle-favorites="favoritesOpen = !favoritesOpen"
       @open-settings="settingsOpen = true"
     />
+    <div class="body">
     <div class="grid-area">
       <FavoritesPanel
         v-if="favoritesOpen"
@@ -398,6 +406,16 @@ watch(
         @volume="tileActions.setVolume"
         @drag-reorder="tileActions.swap"
       />
+    </div>
+    <ChatPanel
+      v-if="chat.visible.value"
+      :url="chat.url.value"
+      :restarting="chat.restarting.value"
+      :label="chat.tile.value && tileLabel(chat.tile.value)"
+      :width="settings.chatWidth"
+      @resize="(chatWidth) => updateSettings({ chatWidth })"
+      @close="chat.toggle()"
+    />
     </div>
     <ContextMenu
       v-if="menu && menuItems.length"
@@ -453,10 +471,16 @@ body {
   height: 100vh;
 }
 
+.body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
 .grid-area {
   position: relative;
   flex: 1;
-  min-height: 0;
+  min-width: 0;
 }
 
 .drop-hint {

@@ -328,6 +328,7 @@ export function useTiles(options: {
       if (msg.data.author) tile.author = msg.data.author;
       if (msg.data.title) tile.title = msg.data.title;
       if (msg.data.channel_url) tile.channelUrl = msg.data.channel_url;
+      if (msg.data.video_id) tile.videoId = msg.data.video_id;
       if (msg.data.live !== null) tile.live = msg.data.live;
       if (msg.data.started) tile.startedAt = msg.data.started * 1000;
       else if (msg.data.live && tile.platform === "twitch" && !tile.channel.startsWith("http")) {

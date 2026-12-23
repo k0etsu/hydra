@@ -45,6 +45,7 @@ const groups: { title: string; note?: string; items: { keys: string[]; action: s
     items: [
       { keys: ["/"], action: "Go to the add box (also Ctrl+L)" },
       { keys: ["Ctrl", "V"], action: "Add the pasted link or @handle" },
+      { keys: ["T"], action: "Show or hide the chat" },
       { keys: ["S"], action: "The selected tile big, the rest along the bottom, or back" },
       { keys: ["?"], action: "Show or hide this panel" },
       { keys: ["Esc"], action: "Leave fullscreen or the filled window, close a panel, or deselect and mute all" },

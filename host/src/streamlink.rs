@@ -44,6 +44,8 @@ pub struct Resolved {
     pub bitrate: Option<u64>,
     /// What serves `url`, for as long as it plays.
     pub relay: Option<Relay>,
+    /// A YouTube channel's live stream: its video, for its chat.
+    pub video_id: Option<String>,
 }
 
 /// Finds what to play for a channel or link, in the best quality up to `cap`
@@ -70,6 +72,7 @@ pub fn resolve_stream(platform: &str, channel: &str, cap: u32, on_ad_break: Opti
             qualities: Vec::new(),
             bitrate: quality::assumed_bitrate(cap),
             relay: None,
+            video_id: None,
         });
     }
 
@@ -151,6 +154,7 @@ fn parse_streamlink(channel: &str, cap: u32, success: bool, stdout: &[u8], stder
         qualities: heights,
         bitrate: None,
         relay: None,
+        video_id: None,
     })
 }
 
@@ -231,6 +235,7 @@ fn parse_youtube_live(channel: &str, cap: u32, success: bool, stdout: &[u8], std
         // A little over, as the manifest's own figure isn't rounded.
         bitrate: (kbps > 0.0).then_some((kbps * 1000.0) as u64 + 1000),
         relay: None,
+        video_id: Some(id),
     })
 }
 
@@ -303,6 +308,7 @@ mod tests {
         assert_eq!(live.title.as_deref(), Some("A\tB 🎄"));
         let other = parse_youtube_live("@x", 720, true, b"id1\tFalse\tNA\tNA\t1797970000\tNA\tTitle", b"").unwrap();
         assert_eq!(other.url, "https://www.youtube.com/watch?v=id1");
+        assert_eq!(other.video_id.as_deref(), Some("id1"));
         assert_eq!(other.live, Some(false));
         assert_eq!(other.started, None, "only a live stream's start counts");
         assert_eq!(other.author, None);

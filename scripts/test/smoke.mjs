@@ -221,6 +221,23 @@ async function run(name, env) {
     async "a live stream that's behind catches up"() {
       await app.until(`${q(L + " .debug-info")}?.textContent.includes("catching up")`, "catching up", 30000);
     },
+    async "the chat panel makes room at the right, and goes again"() {
+      const gridWidth = `${q(".grid-area")}.getBoundingClientRect().width`;
+      const before = await app.evaluate(gridWidth);
+      await app.key("t");
+      await app.until(q(".chat"), "the chat panel");
+      assert.ok((await app.evaluate(gridWidth)) < before - 200, "the tiles should make room");
+      assert.match(await app.evaluate(`${q(".chat")}.innerText`), /no live chat/);
+      assert.deepEqual(await app.evaluate(`window.__hostBridge.invoke("chat_memory")`), { mb: 0, processes: [] });
+      const edge = await app.evaluate(`(() => { const r = ${q(".chat .edge")}.getBoundingClientRect(); return [r.left + r.width / 2, r.top + 200]; })()`);
+      await app.drag(edge, [edge[0] - 100, edge[1]]);
+      await sleep(300);
+      assert.equal(app.dataFile("settings.json").chatWidth, 440);
+      assert.equal(app.dataFile("settings.json").chatOpen, true);
+      await app.key("t");
+      await app.until(`!${q(".chat")}`, "the chat panel to go");
+      assert.equal(await app.evaluate(gridWidth), before);
+    },
     async "removing a tile saves the layout"() {
       await app.click(`${L} [title="Remove tile"]`);
       await app.until(`!${q(L)}`, "the tile to go");

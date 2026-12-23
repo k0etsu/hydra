@@ -26,6 +26,8 @@ export interface TileState {
   title?: string;
   // YouTube only: the channel behind a tile opened from a video link.
   channelUrl?: string;
+  // YouTube only: the video playing, for its live chat.
+  videoId?: string;
   // When a live stream began (ms since 1970), once known.
   startedAt?: number;
   // Live stream or video (VOD), once known (Metadata). mpv can't tell: it
@@ -73,7 +75,14 @@ export type PlayerEvent =
   | { event: "Buffer"; data: { seconds: number; speed: number } }
   | {
       event: "Metadata";
-      data: { author: string | null; title: string | null; channel_url: string | null; live: boolean | null; started: number | null };
+      data: {
+        author: string | null;
+        title: string | null;
+        channel_url: string | null;
+        live: boolean | null;
+        started: number | null;
+        video_id: string | null;
+      };
     };
 
 /** A video (VOD), rather than a live stream. */

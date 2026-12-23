@@ -143,8 +143,8 @@ export async function launch({ tiles, env = {}, settings = {}, files = {} }) {
       APPDATA: join(dir, "appdata"),
       TEMP: join(dir, "temp"),
       TMP: join(dir, "temp"),
-      // Nor Twitch's API (stream uptimes): see answer().
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --host-resolver-rules="MAP gql.twitch.tv ~NOTFOUND"`,
+      // Nor Twitch's API (stream uptimes): see answer(). Nor the chats.
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --host-resolver-rules="MAP gql.twitch.tv ~NOTFOUND, MAP www.twitch.tv ~NOTFOUND, MAP www.youtube.com ~NOTFOUND"`,
       ...env,
     },
   });
@@ -215,6 +215,13 @@ export async function launch({ tiles, env = {}, settings = {}, files = {} }) {
         await mouse("mouseMoved", ...p);
         await mouse("mousePressed", ...p, { button, clickCount: 1 });
         await mouse("mouseReleased", ...p, { button, clickCount: 1 });
+      },
+      /** Presses the left button at one point and lets go at another. */
+      async drag([x1, y1], [x2, y2]) {
+        await mouse("mouseMoved", x1, y1);
+        await mouse("mousePressed", x1, y1, { button: "left", clickCount: 1 });
+        for (let i = 1; i <= 5; i++) await mouse("mouseMoved", x1 + ((x2 - x1) * i) / 5, y1 + ((y2 - y1) * i) / 5, { buttons: 1 });
+        await mouse("mouseReleased", x2, y2, { button: "left", clickCount: 1 });
       },
       async wheel(selector, notches) {
         const p = await evaluate(

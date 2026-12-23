@@ -51,7 +51,15 @@ pub enum PlayerEvent {
     /// known. mpv can't tell: it reports live HLS as seekable, with the
     /// playlist window as its duration.
     /// started: when a live stream began, in seconds since 1970, if known.
-    Metadata { author: Option<String>, title: Option<String>, channel_url: Option<String>, live: Option<bool>, started: Option<f64> },
+    /// video_id: YouTube only, for its live chat (useChat.ts).
+    Metadata {
+        author: Option<String>,
+        title: Option<String>,
+        channel_url: Option<String>,
+        live: Option<bool>,
+        started: Option<f64>,
+        video_id: Option<String>,
+    },
 }
 
 impl PlayerEvent {
@@ -469,6 +477,7 @@ impl Events<'_> {
             channel_url: mpv.get("metadata/by-key/channel_url"),
             live: Some(live),
             started: json.as_ref().filter(|_| live).and_then(|json| json["release_timestamp"].as_f64()),
+            video_id: json.as_ref().and_then(|json| json["id"].as_str()).map(String::from),
         });
         let heights = json.map(|json| crate::quality::from_ytdl(&json)).unwrap_or_default();
         if !heights.is_empty() {

@@ -43,12 +43,14 @@ const UI_HOST: &str = "hydra.example";
 thread_local! {
     static HOST: RefCell<Option<(ICoreWebView2CompositionController, ICoreWebView2Controller)>> =
         const { RefCell::new(None) };
+    static ENV: RefCell<Option<ICoreWebView2Environment>> = const { RefCell::new(None) };
 }
 
 /// Creates the page's WebView2, drawing into `layer`. It's empty until
 /// load().
 pub fn create(hwnd: HWND, layer: &IDCompositionVisual) -> webview2_com::Result<ICoreWebView2> {
     let env = create_environment()?;
+    ENV.with(|e| *e.borrow_mut() = Some(env.clone()));
     let composition_controller = create_composition_controller(&env, hwnd)?;
     let controller = composition_controller.cast::<ICoreWebView2Controller>()?;
     unsafe {
@@ -419,6 +421,56 @@ pub fn set_cursor_hidden(_state: &AppState, _bridge: &Bridge, args: Value) -> st
     // Applied now, not at the next mouse move: the pointer is resting.
     unsafe { PostMessageW(Some(window::main()?), WM_APP_CURSOR, WPARAM(0), LPARAM(0)) }.map_err(|e| e.to_string())?;
     Ok(Value::Null)
+}
+
+/// The browser processes with a frame whose address `wanted` picks, or a
+/// frame inside one (an ad in a chat). For the window's thread, which `done`
+/// is later called on too.
+pub fn processes_with_frames(
+    wanted: fn(&str) -> bool,
+    done: impl FnOnce(Vec<u32>) + 'static,
+) -> webview2_com::Result<()> {
+    let env = ENV.with_borrow(|env| env.clone()).ok_or(windows::core::Error::from(windows::Win32::Foundation::E_UNEXPECTED))?;
+    let env = env.cast::<ICoreWebView2Environment13>()?;
+    let handler = GetProcessExtendedInfosCompletedHandler::create(Box::new(move |error_code, infos| {
+        error_code?;
+        let mut pids = Vec::new();
+        if let Some(infos) = infos {
+            let mut count = 0;
+            unsafe { infos.Count(&mut count)? };
+            for i in 0..count {
+                let info = unsafe { infos.GetValueAtIndex(i)? };
+                if has_frame(&unsafe { info.AssociatedFrameInfos()? }, wanted)? {
+                    let mut pid = 0;
+                    unsafe { info.ProcessInfo()?.ProcessId(&mut pid)? };
+                    pids.push(pid as u32);
+                }
+            }
+        }
+        done(pids);
+        Ok(())
+    }));
+    unsafe { env.GetProcessExtendedInfos(&handler)? };
+    Ok(())
+}
+
+fn has_frame(frames: &ICoreWebView2FrameInfoCollection, wanted: fn(&str) -> bool) -> windows::core::Result<bool> {
+    let frames = unsafe { frames.GetIterator()? };
+    let mut more = windows::core::BOOL(0);
+    unsafe { frames.HasCurrent(&mut more)? };
+    while more.as_bool() {
+        let mut frame = Some(unsafe { frames.GetCurrent()? });
+        while let Some(f) = frame {
+            let mut source = windows::core::PWSTR::null();
+            unsafe { f.Source(&mut source)? };
+            if wanted(&take_pwstr(source)) {
+                return Ok(true);
+            }
+            frame = f.cast::<ICoreWebView2FrameInfo2>().and_then(|f| unsafe { f.ParentFrameInfo() }).ok();
+        }
+        unsafe { frames.MoveNext(&mut more)? };
+    }
+    Ok(false)
 }
 
 fn create_environment() -> webview2_com::Result<ICoreWebView2Environment> {

@@ -113,6 +113,9 @@ struct Settings {
     pause_on_leave: bool,
     /// The first tile big, the others in a strip below it (S).
     spotlight: bool,
+    /// The chat panel (T) and its width in pixels.
+    chat_open: bool,
+    chat_width: u32,
     /// Look for a newer release once a day (see useUpdates.ts).
     check_updates: bool,
     /// A release the user chose to skip: no update dot for it.
@@ -132,6 +135,8 @@ impl Default for Settings {
             debug_info: false,
             pause_on_leave: false,
             spotlight: false,
+            chat_open: false,
+            chat_width: 340,
             check_updates: true,
             skipped_version: None,
             last_update_check: None,

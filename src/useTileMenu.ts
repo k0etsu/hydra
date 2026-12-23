@@ -20,6 +20,8 @@ export function useTileMenu(
     openFavorite: (favorite: Favorite) => void;
     toggleFavorite: (id: string) => void;
     isFavorite: (tile: TileState) => boolean | null;
+    chatOpen: () => boolean;
+    toggleChat: () => void;
   }
 ) {
   const menu = ref<{ id: string; x: number; y: number } | null>(null);
@@ -91,6 +93,8 @@ export function useTileMenu(
         })),
       });
     }
+
+    items.push({ label: app.chatOpen() ? "Hide chat" : "Show chat", keys: "T", run: () => app.toggleChat() });
 
     const url = pageUrl(tile);
     items.push(

@@ -10,7 +10,7 @@ use std::sync::{mpsc, Arc};
 use serde_json::json;
 
 use crate::commands::{self, AppState};
-use crate::{data, webview, window};
+use crate::{chat, data, webview, window};
 
 /// The channel for changes of the window's size, position and scale. The
 /// page's own start at 1.
@@ -113,6 +113,8 @@ fn lookup_command(cmd: &str) -> Option<CommandFn> {
         "set_compressor" => commands::set_compressor,
         "load_settings" => data::load_settings,
         "open_url" => commands::open_url,
+        "chat_memory" => chat::chat_memory,
+        "still_running" => chat::still_running,
         "save_settings" => data::save_settings,
         "load_favorites" => data::load_favorites,
         "save_favorites" => data::save_favorites,
@@ -139,7 +141,7 @@ fn lookup_command(cmd: &str) -> Option<CommandFn> {
 
 /// Commands that wait on another program (streamlink, yt-dlp, the shell).
 fn is_slow(cmd: &str) -> bool {
-    matches!(cmd, "add_stream" | "reload_stream" | "check_live" | "open_url" | "open_data_folder")
+    matches!(cmd, "add_stream" | "reload_stream" | "check_live" | "open_url" | "open_data_folder" | "chat_memory")
 }
 
 /// Runs a command from the page off this thread, which has the window to

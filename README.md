@@ -160,6 +160,7 @@ Press `?` in Hydra to see them all, mouse actions included.
 | `C` | Turn the selected tile's audio compressor on or off |
 | `F` | Fullscreen the selected tile (fills the monitor); `F` again to go back |
 | `D` | The selected tile fills the window, below the title bar; `D` again to go back |
+| `T` | Show or hide the chat panel (see [Chat](#chat)) |
 | `S` | Switch between the grid and one big tile (the selected one) with the others in a strip along the bottom. Clicking a tile in the strip swaps it with the big one |
 | `Ctrl`+arrow | Select the tile to the left, right, above or below (in fullscreen: show it). With one big tile, `Ctrl`+`←`/`→` bring the previous or next tile into the big spot |
 | `Ctrl`+`Shift`+arrow | Move the selected tile that way, swapping places with the tile there |
@@ -170,6 +171,19 @@ Press `?` in Hydra to see them all, mouse actions included.
 | `↓` / `↑` | Skip a video back or forward 60 seconds |
 | `?` | Show or hide the shortcuts panel (also under **Help** in Settings) |
 | `Esc` | Close a dialog; otherwise leave fullscreen or the filled window; otherwise close the favorites panel; otherwise deselect and mute everything |
+
+### Chat
+
+`T` (or **Show chat** in a tile's right-click menu) opens a chat panel at the right of the
+window, and the tiles make room for it. It shows the selected tile's live chat, the way Twitch
+and YouTube show it on their own pages, and switches when you select another tile. Twitch
+channels and YouTube live streams have one; videos don't. Drag its left edge to make it wider
+or narrower; Hydra remembers the width, and whether it was open.
+
+Twitch's and YouTube's chats are known to take more and more memory the longer they're open, so
+Hydra keeps only one loaded, none while the panel is closed or a tile is fullscreen, and checks
+the chat's memory every minute. Once it has twice what it took at first (and at least 500 MB),
+the chat starts over in a fresh process, which takes a few seconds.
 
 ### Favorites
 
@@ -424,6 +438,7 @@ streamlink, yt-dlp and Deno are what run; copies installed on the PC are the fal
 | `host/src/webview.rs` | Hosting WebView2: mouse, cursor, focus, links dropped in |
 | `host/src/ipc.rs`, `src/bridge.ts` | Messages between the page and the host; the list of commands |
 | `host/src/commands.rs` | Commands for tiles |
+| `host/src/chat.rs` | How much memory the chat takes |
 | `host/src/data.rs` | Hydra's files, and the commands for them |
 | `host/src/player.rs` | A tile's player: mpv's settings, events and controls |
 | `host/src/gpu_video.rs`, `host/src/gl.rs` | GPU renderer; its OpenGL context |

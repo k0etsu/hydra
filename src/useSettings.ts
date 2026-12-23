@@ -16,6 +16,9 @@ export interface Settings {
   pauseOnLeave: boolean;
   /** The first tile big, the others in a strip below it (S). */
   spotlight: boolean;
+  /** The chat panel (T) and its width in pixels. */
+  chatOpen: boolean;
+  chatWidth: number;
   /** Look for a newer release once a day (useUpdates.ts). */
   checkUpdates: boolean;
   /** A release the user chose to skip: no update dot for it. */
@@ -33,6 +36,8 @@ export function useSettings() {
     debugInfo: false,
     pauseOnLeave: false,
     spotlight: false,
+    chatOpen: false,
+    chatWidth: 340,
     checkUpdates: true,
     skippedVersion: null,
     lastUpdateCheck: null,
