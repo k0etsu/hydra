@@ -112,9 +112,10 @@ away, like in a video player; move it to bring them back. Resting on the hover b
 
 ### Videos (VODs)
 
-Past broadcasts, clips and YouTube videos load paused; click **▶** to play. Clicking a video
-that's already selected pauses or plays it. The keyboard works on the selected video too:
-**Space** pauses or plays, **← / →** skip 5 seconds and **↓ / ↑** 60 seconds.
+Past broadcasts, clips and YouTube videos load paused; click **▶** to play. Clicking a paused
+video in another tile selects it and plays it, and clicking the selected video pauses or plays
+it. The keyboard works on the selected video too: **Space** pauses or plays, **← / →** skip 5
+seconds and **↓ / ↑** 60 seconds.
 
 The line along the bottom of a tile marks it as a video and shows how far in you are; live
 streams don't have one. Point at it to see times, and click or drag to jump. A paused video
@@ -176,7 +177,9 @@ jump to it if it's already in a tile. Clicking anywhere outside the panel closes
 
 ### Settings
 
-The **gear** at the top right opens Settings:
+The **gear** at the top right opens Settings, in three tabs: **General** (volume, quality,
+pausing), **Updates**, and **Troubleshooting** (debug info, the log, keyboard shortcuts). A dot
+on the Updates tab, as on the gear, means a new release is out.
 
 - **Default volume**: the volume for every channel you haven't set one for, including ones
   already open. Channels you've adjusted keep their own volume.

@@ -77,6 +77,14 @@ async function run(name, env) {
       await app.key(" ");
       await app.until(`${q(V + " button.paused")}`, "pause");
     },
+    async "clicking a paused video in another tile selects and plays it"() {
+      await app.click(L, { fx: 0.25, fy: 0.3 });
+      await app.until(`${q(L)}.classList.contains("focused")`, "the live tile selected");
+      await app.click(V, { fx: 0.25, fy: 0.3 });
+      await app.until(`${q(V)}.classList.contains("focused") && !${q(V + " button.paused")}`, "the video selected and playing");
+      await app.key(" ");
+      await app.until(`${q(V + " button.paused")}`, "pause");
+    },
     async "arrow keys skip"() {
       let at = await position();
       for (const [key, by] of [["ArrowRight", 5], ["ArrowLeft", -5], ["ArrowUp", 60], ["ArrowDown", -60]]) {

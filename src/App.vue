@@ -116,12 +116,14 @@ watch(
   (gone) => gone && setFullscreen(null)
 );
 
-/** A click on a tile selects it. On a video that's already selected it
- * pauses or plays, so switching between tiles never pauses anything. */
+/** A click on a tile selects it. On a video it also plays it if it's
+ * paused, or, once it's the selected one, pauses or plays it. */
 function clickTile(id: string) {
   const tile = tiles.find((t) => t.id === id);
-  if (selectedId.value === id && tile?.status === "playing" && tile.live === false) void togglePause(id);
-  else void focus(id);
+  const video = tile?.status === "playing" && tile.live === false;
+  if (selectedId.value === id && video) return void togglePause(id);
+  void focus(id);
+  if (video && tile.paused) void togglePause(id);
 }
 
 /** The play button, or Play in the menu: also selects, so you hear it. */
