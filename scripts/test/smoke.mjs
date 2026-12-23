@@ -452,6 +452,12 @@ async function runAdding() {
     return await report("Adding", app, {
       async "/ and Ctrl+L go to the add box"() {
         await app.until(`${q(V)}`, "the tile");
+        // Keys only reach a page that's had the keyboard, which a window
+        // opened while someone uses the PC may not have been given yet: a
+        // click in the box gives it, and Esc leaves the box again.
+        await app.click(".add-bar input");
+        await app.key("Escape");
+        assert.deepEqual(await inBox(), [false, ""]);
         await app.key("/");
         assert.deepEqual(await inBox(), [true, ""]);
         await app.key("Escape");
