@@ -355,7 +355,7 @@ watch(
       @toggle-favorites="favoritesOpen = !favoritesOpen"
       @open-settings="settingsOpen = true"
     />
-    <div class="body">
+    <div class="app-body">
     <div class="grid-area">
       <FavoritesPanel
         v-if="favoritesOpen"
@@ -471,7 +471,7 @@ body {
   height: 100vh;
 }
 
-.body {
+.app-body {
   display: flex;
   flex: 1;
   min-height: 0;
