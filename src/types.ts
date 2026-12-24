@@ -33,6 +33,8 @@ export interface TileState {
   thumbnail?: string;
   avatar?: string;
   scheduledAt?: number;
+  // When an offline tile checks again, if not in a minute.
+  nextCheckAt?: number;
   // When a live stream began (ms since 1970), once known.
   startedAt?: number;
   // Live stream or video (VOD), once known (Metadata). mpv can't tell: it
@@ -86,6 +88,18 @@ export type PlayerEvent =
 /** A video (VOD), rather than a live stream. */
 export function isVod(tile: TileState): boolean {
   return tile.live === false && (tile.duration ?? 0) > 0;
+}
+
+const MINUTE = 60_000;
+const SHORTLY_BEFORE = 30 * MINUTE;
+
+/** How long an offline tile waits before checking again: a minute, or for a
+ * scheduled video (`videoStartsAt`), every half hour until half an hour
+ * before it starts. A channel can go live any time; a video it has scheduled
+ * can't start much earlier than planned. */
+export function recheckDelay(videoStartsAt: number | undefined, now: number): number {
+  if (videoStartsAt === undefined) return MINUTE;
+  return Math.min(SHORTLY_BEFORE, Math.max(MINUTE, videoStartsAt - SHORTLY_BEFORE - now));
 }
 
 /** Whether a video left here continues here next time, rather than from the

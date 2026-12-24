@@ -89,7 +89,8 @@ function onWheel(e: WheelEvent) {
           <template v-if="tile.scheduledAt">
             {{ isVideoLink(tile) ? "" : "Next stream " }}{{ formatStart(tile.scheduledAt) }} ·
           </template>
-          Checking every minute
+          <template v-if="tile.nextCheckAt">Checking again at {{ formatStart(tile.nextCheckAt) }}</template>
+          <template v-else>Checking every minute</template>
         </span>
       </template>
       <template v-else-if="tile.status === 'ended'">

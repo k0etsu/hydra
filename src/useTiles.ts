@@ -5,7 +5,7 @@ import { isVideoLink, linkTime, videoKey, volumeKey } from "./links";
 import { log, logError, tell } from "./log";
 import { pickHeight } from "./quality";
 import { savedCompressed, savedPositions, savedQualities, savedVolumes, serializedSave } from "./saved";
-import { inAdBreak, tileLabel, worthResuming, type PlayerEvent, type Platform, type TileState } from "./types";
+import { inAdBreak, recheckDelay, tileLabel, worthResuming, type PlayerEvent, type Platform, type TileState } from "./types";
 import { showFrame, type Frame } from "./video";
 import { twitchOffline, twitchStartedAt } from "./uptime";
 
@@ -16,7 +16,6 @@ const LOADING_TIMEOUT_MS = 15000;
 // longer than that while YouTube makes it prove it isn't a bot. Giving up
 // would only start the lookup over.
 const YOUTUBE_LOADING_TIMEOUT_MS = 45000;
-const OFFLINE_RECHECK_MS = 60000;
 // A playing tile whose position hasn't moved for this long has died quietly.
 const STALL_MS = 20000;
 // How long after an ad break starts the stream can still be playing what it
@@ -86,8 +85,15 @@ export function useTiles(options: {
     if (tile.status !== "offline") log(`${tile.channel}: ${when ? `not live yet: ${when}` : "offline"}`);
     tile.status = "offline";
     tile.errorMessage = when ?? `${tileLabel(tile)} is offline`;
-    scheduleRetry(id, OFFLINE_RECHECK_MS);
+    scheduleRecheck(tile);
     if (!described.has(id)) void describeOffline(id, !!when);
+  }
+
+  function scheduleRecheck(tile: TileState) {
+    const now = Date.now();
+    const delay = recheckDelay(isVideoLink(tile) ? tile.scheduledAt : undefined, now);
+    tile.nextCheckAt = delay > 60000 ? now + delay : undefined;
+    scheduleRetry(tile.id, delay);
   }
 
   // Tiles that have been asked about (describeOffline): once is enough.
@@ -130,6 +136,7 @@ export function useTiles(options: {
         now.thumbnail = found.thumbnail ?? undefined;
         now.avatar = found.avatar ?? undefined;
         now.scheduledAt = found.starts ? found.starts * 1000 : undefined;
+        if (now.status === "offline") scheduleRecheck(now);
       }
       // By the name it goes by, now that it's known.
       const now = findTile(id);

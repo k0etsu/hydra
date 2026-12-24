@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { favoriteFor, favoriteKey } from "./useFavorites";
-import { debugText, formatTime, isVod, tileLabel, worthResuming, type TileState } from "./types";
+import { debugText, formatTime, isVod, recheckDelay, tileLabel, worthResuming, type TileState } from "./types";
 import { isNewer } from "./useUpdates";
 
 const tile = (t: Partial<TileState>): TileState => ({
@@ -14,6 +14,12 @@ it("formats times", () => {
 it("resumes videos that are neither barely started nor over", () => {
   expect([30, 60, 3000, 3590, 3600].map((at) => worthResuming(at, 3600))).toEqual([false, true, true, false, false]);
   expect(worthResuming(40, 50)).toBe(false);
+});
+
+it("checks on a scheduled video every half hour until shortly before it starts", () => {
+  const minute = 60_000;
+  expect(recheckDelay(undefined, 0)).toBe(minute);
+  expect([600, 61, 45, 30, 10, -5].map((m) => recheckDelay(m * minute, 0) / minute)).toEqual([30, 30, 15, 1, 1, 1]);
 });
 
 it("compares versions by number", () => {
