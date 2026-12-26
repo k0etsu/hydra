@@ -97,18 +97,6 @@ pub fn load(webview: &ICoreWebView2, ui: Ui, state: Arc<AppState>, bridge: Bridg
             })),
         )?;
         wait_with_pump(rx)??;
-        let mut token = 0i64;
-        webview.add_WebMessageReceived(
-            &WebMessageReceivedEventHandler::create(Box::new(move |_sender, args| {
-                if let Some(args) = args {
-                    let mut raw = windows::core::PWSTR::null();
-                    args.TryGetWebMessageAsString(&mut raw)?;
-                    ipc::dispatch(state.clone(), bridge.clone(), &take_pwstr(raw));
-                }
-                Ok(())
-            })),
-            &mut token,
-        )?;
         let url = match ui {
             Ui::DevServer(url) => url,
             Ui::Folder(dir) => {
@@ -120,9 +108,62 @@ pub fn load(webview: &ICoreWebView2, ui: Ui, state: Arc<AppState>, bridge: Bridg
                 format!("https://{UI_HOST}/index.html")
             }
         };
+        // Only Hydra's own page may run commands, and the window never shows
+        // another: anything else it might be sent to opens nowhere.
+        let origin = origin_of(&url);
+        let mut token = 0i64;
+        let ours = origin.clone();
+        webview.add_WebMessageReceived(
+            &WebMessageReceivedEventHandler::create(Box::new(move |_sender, args| {
+                if let Some(args) = args {
+                    let mut source = windows::core::PWSTR::null();
+                    args.Source(&mut source)?;
+                    let source = take_pwstr(source);
+                    if !source.starts_with(&ours) {
+                        crate::log!("[ipc] ignored a message from another page");
+                        return Ok(());
+                    }
+                    let mut raw = windows::core::PWSTR::null();
+                    args.TryGetWebMessageAsString(&mut raw)?;
+                    ipc::dispatch(state.clone(), bridge.clone(), &take_pwstr(raw));
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        webview.add_NavigationStarting(
+            &NavigationStartingEventHandler::create(Box::new(move |_sender, args| {
+                if let Some(args) = args {
+                    let mut uri = windows::core::PWSTR::null();
+                    args.Uri(&mut uri)?;
+                    if !take_pwstr(uri).starts_with(&origin) {
+                        crate::log!("[page] stopped it from leaving Hydra's page");
+                        args.SetCancel(true)?;
+                    }
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        webview.add_NewWindowRequested(
+            &NewWindowRequestedEventHandler::create(Box::new(|_sender, args| {
+                if let Some(args) = args {
+                    args.SetHandled(true)?;
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
         webview.Navigate(&HSTRING::from(url))?;
     }
     Ok(())
+}
+
+/// "https://hydra.example/index.html" -> "https://hydra.example/".
+fn origin_of(url: &str) -> String {
+    let after_scheme = url.find("://").map_or(0, |i| i + 3);
+    let end = url[after_scheme..].find('/').map_or(url.len(), |i| after_scheme + i);
+    format!("{}/", &url[..end])
 }
 
 pub fn close(hwnd: HWND) {
@@ -281,6 +322,13 @@ mod tests {
         assert_eq!(dropped_text(&dragged(link, "https://www.twitch.tv/xqc")).as_deref(), Some("https://www.twitch.tv/xqc"));
         assert_eq!(dropped_text(&dragged(CF_UNICODETEXT.0, "xqc, shroud")).as_deref(), Some("xqc, shroud"));
         assert_eq!(dropped_text(&dragged(CF_UNICODETEXT.0, " ")), None);
+    }
+
+    #[test]
+    fn origins() {
+        assert_eq!(origin_of("https://hydra.example/index.html"), "https://hydra.example/");
+        assert_eq!(origin_of("http://localhost:1420"), "http://localhost:1420/");
+        assert!(!"https://hydra.example.evil.com/".starts_with(&origin_of("https://hydra.example/index.html")));
     }
 }
 
