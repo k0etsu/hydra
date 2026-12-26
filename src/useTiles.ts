@@ -89,8 +89,9 @@ export function useTiles(options: {
 
   function scheduleRecheck(tile: TileState) {
     const now = Date.now();
-    const delay = recheckDelay(isVideoLink(tile) ? tile.scheduledAt : undefined, now);
-    tile.nextCheckAt = delay > 60000 ? now + delay : undefined;
+    // Up to 15 s later, so tiles opened together don't all ask at once.
+    const delay = recheckDelay(isVideoLink(tile) ? tile.scheduledAt : undefined, now) + Math.random() * 15000;
+    tile.nextCheckAt = delay > 120000 ? now + delay : undefined;
     scheduleRetry(tile.id, delay);
   }
 
