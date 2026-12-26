@@ -4,6 +4,13 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/hydra.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Only Hydra's own scripts run. Pictures come from Twitch's and YouTube's
+         image servers; requests go to Twitch's API, GitHub's (the update check)
+         and, while developing, Vite's live reload. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https://gql.twitch.tv https://api.github.com ws://localhost:1420; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
     <title>Hydra</title>
   </head>
 
