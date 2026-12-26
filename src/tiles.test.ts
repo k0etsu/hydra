@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { favoriteFor, favoriteKey } from "./useFavorites";
-import { addSkip, debugText, formatTime, isVod, recheckDelay, tileLabel, worthResuming, type TileState } from "./types";
+import { addSkip, debugText, reconnectDelay, formatTime, isVod, recheckDelay, tileLabel, worthResuming, type TileState } from "./types";
 import { isNewer } from "./useUpdates";
 
 const tile = (t: Partial<TileState>): TileState => ({
@@ -20,6 +20,11 @@ it("checks on a scheduled video every half hour until shortly before it starts",
   const minute = 60_000;
   expect(recheckDelay(undefined, 0)).toBe(minute);
   expect([600, 61, 45, 30, 10, -5].map((m) => recheckDelay(m * minute, 0) / minute)).toEqual([30, 30, 15, 1, 1, 1]);
+});
+
+it("reconnects less often the longer it fails, and slowly when asked to", () => {
+  expect([1, 2, 3, 4, 5, 10, 11, 50].map((n) => reconnectDelay(n, false) / 1000)).toEqual([3, 6, 12, 24, 30, 30, 300, 300]);
+  expect(reconnectDelay(1, true)).toBe(300_000);
 });
 
 it("adds up skips in a row", () => {

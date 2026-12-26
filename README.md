@@ -216,8 +216,12 @@ where you were in them.
 ## Troubleshooting
 
 **A stream won't load.** The tile says why when Hydra knows. If the channel is offline, Hydra
-keeps checking every minute; if the connection failed, it keeps trying. Some videos can't be
-played at all, like private or age-restricted ones, as Hydra doesn't sign in to YouTube.
+keeps checking every minute; if the connection failed, it keeps trying, every 30 seconds at
+most, and every 5 minutes once it has failed for a few minutes. If YouTube asks this connection
+to sign in ("confirm you're not a bot") or a site says it's getting too many requests, Hydra
+tries again only every 5 minutes, as asking more often keeps the block going. A VPN or proxy
+makes this much more likely. Some videos can't be played at all, like private or
+age-restricted ones, as Hydra doesn't sign in to YouTube.
 
 **Something else is wrong.** Settings (the gear at the top right) has a button for the folder
 with `hydra.log`. Please attach that file to a

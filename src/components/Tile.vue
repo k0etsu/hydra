@@ -81,6 +81,7 @@ function onWheel(e: WheelEvent) {
       <template v-else-if="tile.status === 'reconnecting'">
         <span>Reconnecting…</span>
         <span v-if="tile.errorMessage" class="detail">{{ tile.errorMessage }}</span>
+        <span v-if="tile.nextCheckAt" class="detail">Trying again at {{ formatStart(tile.nextCheckAt) }}</span>
       </template>
       <template v-else-if="tile.status === 'offline'">
         <img v-if="!tile.thumbnail && tile.avatar" class="avatar" :src="tile.avatar" alt="" />

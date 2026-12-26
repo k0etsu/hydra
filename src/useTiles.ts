@@ -5,12 +5,10 @@ import { isVideoLink, linkTime, videoKey, volumeKey } from "./links";
 import { log, logError, tell } from "./log";
 import { pickHeight } from "./quality";
 import { savedCompressed, savedPositions, savedQualities, savedVolumes, serializedSave } from "./saved";
-import { addSkip, inAdBreak, recheckDelay, tileLabel, worthResuming, type PlayerEvent, type Platform, type TileState } from "./types";
+import { addSkip, inAdBreak, recheckDelay, reconnectDelay, tileLabel, worthResuming, type PlayerEvent, type Platform, type TileState } from "./types";
 import { showFrame, type Frame } from "./video";
 import { twitchOffline, twitchStartedAt } from "./uptime";
 
-const RECONNECT_BASE_DELAY_MS = 3000;
-const RECONNECT_MAX_DELAY_MS = 30000;
 const LOADING_TIMEOUT_MS = 15000;
 // YouTube's loading includes yt-dlp looking the video up, which can take
 // longer than that while YouTube makes it prove it isn't a bot. Giving up
@@ -146,8 +144,8 @@ export function useTiles(options: {
     }
   }
 
-  /** Schedules an automatic reconnect with exponential backoff (3s, 6s, 12s... capped at 30s). */
-  function scheduleReconnect(id: string, reason = "") {
+  /** Schedules an automatic reconnect, waiting longer each time (reconnectDelay). */
+  function scheduleReconnect(id: string, reason = "", slowDown = false) {
     const tile = findTile(id);
     if (!tile) return;
     loadingTimers.clear(id);
@@ -155,7 +153,8 @@ export function useTiles(options: {
     tile.errorMessage = reason || undefined;
     const attempt = (retryCounts.get(id) ?? 0) + 1;
     retryCounts.set(id, attempt);
-    const delay = Math.min(RECONNECT_BASE_DELAY_MS * 2 ** (attempt - 1), RECONNECT_MAX_DELAY_MS);
+    const delay = reconnectDelay(attempt, slowDown);
+    tile.nextCheckAt = delay > 60000 ? Date.now() + delay : undefined;
     log(`${tile.channel}: reconnecting in ${delay / 1000}s (attempt ${attempt}) ${reason}`);
     scheduleRetry(id, delay);
   }
@@ -174,7 +173,7 @@ export function useTiles(options: {
       tile.status = "error";
       tile.errorMessage = message;
     } else {
-      scheduleReconnect(id, message);
+      scheduleReconnect(id, message, kind === "wait");
     }
   }
 

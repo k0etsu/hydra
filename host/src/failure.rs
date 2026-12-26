@@ -7,6 +7,9 @@ pub const OFFLINE: &str = "offline: ";
 /// A scheduled live stream or premiere that hasn't started: rechecked every
 /// minute too. The reason after it says when it starts.
 pub const SCHEDULED: &str = "scheduled: ";
+/// The site wants fewer requests from this connection: asking again soon
+/// would only keep that going, so the page waits minutes, not seconds.
+pub const WAIT: &str = "wait: ";
 /// Trying again won't help.
 pub const FATAL: &str = "fatal: ";
 /// Worth trying again. The reason after it may be empty.
@@ -16,7 +19,6 @@ pub const RETRY: &str = "retry: ";
 const KNOWN: &[(&str, &str, bool)] = &[
     ("confirm your age", "Age-restricted: YouTube wants you to sign in", true),
     ("inappropriate for some users", "Age-restricted: YouTube wants you to sign in", true),
-    ("not a bot", "YouTube wants this connection to sign in", false),
     ("Private video", "This video is private", true),
     ("private video", "This video is private", true),
     ("members-only", "For channel members only", true),
@@ -35,13 +37,22 @@ const KNOWN: &[(&str, &str, bool)] = &[
     ("Failed to resolve", "No connection", false),
 ];
 
+/// (what the error contains, what to show) for WAIT.
+const SLOW_DOWN: &[(&str, &str)] = &[
+    ("not a bot", "YouTube wants this connection to sign in"),
+    ("Too Many Requests", "Too many requests from this connection"),
+];
+
 /// For the page. Anything already prefixed stays as it is.
 pub fn describe(error: &str) -> String {
-    if [OFFLINE, SCHEDULED, FATAL, RETRY].iter().any(|p| error.starts_with(p)) {
+    if [OFFLINE, SCHEDULED, WAIT, FATAL, RETRY].iter().any(|p| error.starts_with(p)) {
         return error.to_string();
     }
     if let Some(when) = not_started(error) {
         return format!("{SCHEDULED}{when}");
+    }
+    if let Some((_, message)) = SLOW_DOWN.iter().find(|(text, _)| error.contains(text)) {
+        return format!("{WAIT}{message}");
     }
     match KNOWN.iter().find(|(text, ..)| error.contains(text)) {
         Some((_, message, true)) => format!("{FATAL}{message}"),
@@ -69,6 +80,14 @@ mod tests {
         let age = "ERROR: [youtube] 6wQmK1-BjJ8: Sign in to confirm your age. Use --cookies-from-browser";
         assert_eq!(describe(age), "fatal: Age-restricted: YouTube wants you to sign in");
         assert_eq!(describe("streamlink couldn't resolve x: getaddrinfo failed"), "retry: No connection");
+    }
+
+    #[test]
+    fn being_told_to_slow_down_waits() {
+        let bot = "ERROR: [youtube] abc: Sign in to confirm you're not a bot. Use --cookies-from-browser";
+        assert_eq!(describe(bot), "wait: YouTube wants this connection to sign in");
+        let many = "yt-dlp couldn't resolve @x: ERROR: Unable to download webpage: HTTP Error 429: Too Many Requests";
+        assert_eq!(describe(many), "wait: Too many requests from this connection");
     }
 
     #[test]

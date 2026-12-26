@@ -112,6 +112,21 @@ export function addSkip(run: { total: number; at: number } | undefined, seconds:
   return { total, at: now };
 }
 
+const RECONNECT_BASE = 3000;
+const RECONNECT_MAX = 30_000;
+// After this many failures in a row (about 4 minutes), it isn't coming back
+// soon: trying every 30 s would only be noise for the site.
+const QUICK_TRIES = 10;
+const SLOW_RECONNECT = 5 * MINUTE;
+
+/** How long to wait before reconnecting, the `attempt`th time in a row: 3 s,
+ * 6 s, 12 s... up to 30 s, then 5 minutes. Always 5 minutes when the site
+ * asked for fewer requests (`slowDown`). */
+export function reconnectDelay(attempt: number, slowDown: boolean): number {
+  if (slowDown || attempt > QUICK_TRIES) return SLOW_RECONNECT;
+  return Math.min(RECONNECT_BASE * 2 ** (attempt - 1), RECONNECT_MAX);
+}
+
 /** Whether a video left here continues here next time, rather than from the
  * beginning: not when it was barely started, or is over. */
 export function worthResuming(position: number, duration: number): boolean {
