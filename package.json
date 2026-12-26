@@ -2,7 +2,7 @@
   "name": "hydra",
   "private": true,
   "license": "GPL-3.0-or-later",
-  "version": "1.0.0-rc.5",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
