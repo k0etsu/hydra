@@ -92,6 +92,13 @@ async function run(name, env) {
         await near((at = Math.max(0, at + by)), key);
       }
     },
+    async "skips in a row show how far they went in all"() {
+      await new Promise((r) => setTimeout(r, 1000));
+      const at = await position();
+      for (let i = 0; i < 4; i++) await app.key("ArrowRight");
+      await app.until(`${q(V + " .flash")}?.textContent === "+20 s"`, "+20 s");
+      await near(at + 20, "four skips");
+    },
     async "timeline click jumps"() {
       await app.click(`${V} .timeline`, { fx: 0.5 });
       await near(LENGTH / 2, "timeline");

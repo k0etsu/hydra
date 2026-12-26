@@ -102,6 +102,16 @@ export function recheckDelay(videoStartsAt: number | undefined, now: number): nu
   return Math.min(SHORTLY_BEFORE, Math.max(MINUTE, videoStartsAt - SHORTLY_BEFORE - now));
 }
 
+// As long as the last skip's flash shows (PlaybackOverlay.vue).
+const SKIP_RUN_MS = 800;
+
+/** Skips in a row add up, so their flash shows how far they went in all
+ * ("+5 s", "+10 s"...). A skip after the last one's flash is gone starts over. */
+export function addSkip(run: { total: number; at: number } | undefined, seconds: number, now: number) {
+  const total = run && now - run.at < SKIP_RUN_MS ? run.total + seconds : seconds;
+  return { total, at: now };
+}
+
 /** Whether a video left here continues here next time, rather than from the
  * beginning: not when it was barely started, or is over. */
 export function worthResuming(position: number, duration: number): boolean {
