@@ -11,19 +11,42 @@ use crate::relay::{self, OnAdBreak, Relay};
 #[cfg(windows)]
 pub(crate) const CREATE_NO_WINDOW: u32 = 0x08000000;
 
+/// Only a Twitch name, a YouTube handle, or a link to the platform's own site
+/// gets as far as streamlink or yt-dlp, which would fetch any page they're
+/// given. Links on this PC are the smoke test's videos.
 pub fn channel_url(platform: &str, channel: &str) -> Result<String, String> {
-    match platform {
-        // A VOD or clip link (see parse in AddStreamBar.vue) as it is.
-        "twitch" if channel.starts_with("http") => Ok(channel.to_string()),
-        "twitch" => Ok(format!("https://twitch.tv/{channel}")),
-        "youtube" => Ok(if channel.starts_with("http") {
-            channel.to_string()
-        } else {
-            let handle = channel.trim_start_matches('@');
-            format!("https://www.youtube.com/@{handle}/live")
-        }),
-        other => Err(format!("unsupported platform: {other}")),
+    let (hosts, what): (&[&str], _) = match platform {
+        "twitch" => (&["twitch.tv", "www.twitch.tv", "m.twitch.tv", "clips.twitch.tv"], "Twitch"),
+        "youtube" => (&["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"], "YouTube"),
+        other => return Err(format!("unsupported platform: {other}")),
+    };
+    if channel.starts_with("http") {
+        return match link_host(channel) {
+            Some(host) if hosts.contains(&host.as_str()) || host == "127.0.0.1" => Ok(channel.to_string()),
+            _ => Err(format!("{FATAL}Not a {what} link")),
+        };
     }
+    if platform == "twitch" {
+        let name = channel.len() <= 25 && !channel.is_empty() && channel.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        return if name { Ok(format!("https://twitch.tv/{channel}")) } else { Err(format!("{FATAL}Not a Twitch name")) };
+    }
+    let handle = channel.trim_start_matches('@');
+    if handle.is_empty() || handle.chars().any(|c| c.is_whitespace() || c.is_control() || "/\\?#%&:".contains(c)) {
+        return Err(format!("{FATAL}Not a YouTube handle"));
+    }
+    Ok(format!("https://www.youtube.com/@{handle}/live"))
+}
+
+/// "https://www.twitch.tv/videos/1" -> "www.twitch.tv". None for anything
+/// that isn't a plain http(s) link, such as one with a user name before the
+/// host.
+fn link_host(link: &str) -> Option<String> {
+    let rest = link.strip_prefix("https://").or_else(|| link.strip_prefix("http://"))?;
+    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    if authority.contains(['@', '\\']) {
+        return None;
+    }
+    Some(authority.split(':').next()?.to_ascii_lowercase())
 }
 
 /// What mpv should load, plus the channel name/title when they're known up
@@ -312,6 +335,29 @@ mod tests {
         assert_eq!(url("youtube", "@ludwig"), "https://www.youtube.com/@ludwig/live");
         assert_eq!(url("youtube", "https://youtu.be/abc"), "https://youtu.be/abc");
         assert!(channel_url("kick", "x").is_err());
+    }
+
+    #[test]
+    fn only_twitch_and_youtube_get_through() {
+        assert_eq!(channel_url("twitch", "https://clips.twitch.tv/Abc").unwrap(), "https://clips.twitch.tv/Abc");
+        assert_eq!(channel_url("youtube", "https://www.youtube.com/@x/live").unwrap(), "https://www.youtube.com/@x/live");
+        assert_eq!(channel_url("youtube", "@ホロライブ").unwrap(), "https://www.youtube.com/@ホロライブ/live");
+        assert!(channel_url("youtube", "http://127.0.0.1:8080/video.mkv").is_ok());
+        for (platform, channel) in [
+            ("twitch", "https://example.com/"),
+            ("twitch", "https://www.twitch.tv.example.com/x"),
+            ("twitch", "https://www.twitch.tv@example.com/x"),
+            ("youtube", "https://www.twitch.tv/x"),
+            ("youtube", "file:///C:/x"),
+            ("twitch", "https://youtu.be/abc"),
+            ("twitch", "x/../y"),
+            ("twitch", "--help"),
+            ("twitch", ""),
+            ("youtube", "@a/b"),
+            ("youtube", "@"),
+        ] {
+            assert!(channel_url(platform, channel).unwrap_err().starts_with(FATAL), "{platform} {channel}");
+        }
     }
 
     #[test]
