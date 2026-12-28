@@ -113,6 +113,8 @@ fn lookup_command(cmd: &str) -> Option<CommandFn> {
         "set_compressor" => commands::set_compressor,
         "load_settings" => data::load_settings,
         "open_url" => commands::open_url,
+        "download_update" => crate::update::download_update,
+        "apply_update" => crate::update::apply_update,
         "save_settings" => data::save_settings,
         "load_favorites" => data::load_favorites,
         "save_favorites" => data::save_favorites,
@@ -141,7 +143,7 @@ fn lookup_command(cmd: &str) -> Option<CommandFn> {
 
 /// Commands that wait on another program (streamlink, yt-dlp, the shell).
 fn is_slow(cmd: &str) -> bool {
-    matches!(cmd, "add_stream" | "reload_stream" | "check_live" | "upcoming_video" | "youtube_offline" | "open_url" | "open_data_folder")
+    matches!(cmd, "add_stream" | "reload_stream" | "check_live" | "upcoming_video" | "youtube_offline" | "open_url" | "open_data_folder" | "download_update")
 }
 
 /// Runs a command from the page off this thread, which has the window to

@@ -12,6 +12,7 @@ mod quality;
 mod relay;
 mod streamlink;
 mod sw_video;
+mod update;
 mod webview;
 mod window;
 
@@ -25,7 +26,11 @@ pub fn run() {
         log::init(&dir);
     }
     std::panic::set_hook(Box::new(|info| crate::log!("panic: {info}")));
+    if update::finish_if_asked() {
+        return;
+    }
     crate::log!("--- Hydra {} starting", env!("CARGO_PKG_VERSION"));
+    update::clean_up();
     // Before any other thread exists: set_var isn't safe alongside them.
     let bundled_yt_dlp = use_bundled_tools();
     if !webview2_installed() {

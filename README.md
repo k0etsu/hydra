@@ -198,9 +198,16 @@ on the Updates tab, as on the gear, means a new release is out.
   video pauses as soon as you click another tile or press **Esc**. Live streams never pause.
 - **Updates**: Hydra looks for a new release every time it starts, and once a day while it
   stays open (one request to GitHub, in the background). When there is one, a dot appears on the
-  gear, and Settings offers **Get update** (opens the release page in your browser) or **Skip**
-  for that version. Hydra never installs a new version of itself. **Check now** checks right
-  away, and **Check automatically** turns the automatic checks off. (yt-dlp is separate: see
+  gear, and Settings offers **Update**, **What's new** (the release page in your browser) or
+  **Skip** for that version. **Update** downloads the release (about 200 MB) into an `update`
+  folder next to `hydra.exe`, checks it against the SHA-256 GitHub lists for it, and unpacks it
+  while you keep watching. Then **Restart to update** closes Hydra, puts the new version in its
+  folder and opens it again, with your tiles as they were; if a file can't be replaced,
+  everything stays as it was. Your settings and favorites are kept elsewhere
+  (`%APPDATA%\hydra`), so they're untouched. Hydra never updates without you clicking. If its
+  folder can't be written to (Program Files, say), get the update from the release page
+  instead. Versions before 1.1.0 can't update themselves: download 1.1.0 by hand once.
+  **Check now** checks right away, and **Check automatically** turns the automatic checks off. (yt-dlp is separate: see
   [Troubleshooting](#troubleshooting).)
 - **Show debug info**: see [Troubleshooting](#troubleshooting).
 
@@ -450,7 +457,8 @@ streamlink, yt-dlp and Deno are what run; copies installed on the PC are the fal
 | `src/useTileMenu.ts`, `src/useShortcuts.ts` | Right-click menu; keyboard |
 | `src/links.ts` | Web links for tiles |
 | `src/useFavorites.ts` | Favorites and live checks |
-| `src/useSettings.ts`, `src/useUpdates.ts` | App-wide settings; the update check |
+| `src/useSettings.ts`, `src/useUpdates.ts` | App-wide settings; the update check and updating |
+| `host/src/update.rs` | Updating in place: download, check, unpack, swap on restart |
 | `src/components/` | Title bar (`AddStreamBar.vue`), tile grid, tiles (`Tile.vue`, with the video in `GpuVideo.vue` or `SwVideo.vue`), hover controls, favorites panel, settings dialog |
 | `scripts/` | Fetching pinned binaries, packaging, smoke test and benchmark (`scripts/test/`) |
 

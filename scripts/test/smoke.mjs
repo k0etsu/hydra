@@ -2,10 +2,12 @@
 // features on both renderers, and through streams that fail, all at once.
 // Works offline; about half a minute plus the build. See app.mjs.
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fakeTools, launch, segments, serve, sleep, testVideo, windowState } from "./app.mjs";
+import { basename, join } from "node:path";
+import { fakeTools, launch, release, segments, serve, sleep, testVideo, windowState } from "./app.mjs";
 
 const LENGTH = 90;
 const spec = { size: "1280x720", fps: 30, seconds: LENGTH, bitrate: "2M" };
@@ -626,12 +628,79 @@ async function runWindow() {
   }));
 }
 
+/** A copy like a release's updating itself to a newer one, served from
+ * here as GitHub would. */
+async function runUpdate() {
+  const dir = mkdtempSync(join(tmpdir(), "hydra-update-"));
+  const copy = (to) => {
+    mkdirSync(join(to, "resources"), { recursive: true });
+    cpSync(release.exe, join(to, "hydra.exe"));
+    cpSync(release.ui, join(to, "ui"), { recursive: true });
+  };
+  const installed = join(dir, "installed");
+  copy(installed);
+  copy(join(dir, "next", "hydra"));
+  writeFileSync(join(dir, "next", "hydra", "new.txt"), "from the update");
+  const zip = join(dir, "hydra-v99.0.0-windows-x64.zip");
+  const tar = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
+  execFileSync(tar, ["-a", "-c", "-f", zip, "-C", join(dir, "next"), "hydra"]);
+  const digest = `sha256:${createHash("sha256").update(readFileSync(zip)).digest("hex")}`;
+  const files = await serve([zip]);
+  const exe = join(installed, "hydra.exe");
+  const running = () =>
+    execFileSync("powershell", ["-NoProfile", "-Command", `(Get-Process hydra -ErrorAction SilentlyContinue | ? Path -eq '${exe}').Id`], { encoding: "utf8" })
+      .split(/\s+/)
+      .filter(Boolean);
+
+  const app = await launch({ tiles: [], program: exe, settings: { latestVersion: "99.0.0" } });
+  await app.answer("https://api.github.com/*", {
+    tag_name: "v99.0.0",
+    html_url: "https://github.com/k0etsu/hydra/releases/tag/v99.0.0",
+    assets: [{ name: basename(zip), browser_download_url: files.url(zip), size: readFileSync(zip).length, digest }],
+  });
+  const button = (text) => `[...document.querySelectorAll("button")].find((b) => b.textContent.trim() === ${JSON.stringify(text)})`;
+  try {
+    return await report("Updating", app, {
+      async "downloads the update"() {
+        await app.evaluate(`document.querySelector('[title^="Settings"]').click()`);
+        await app.until(button("Updates"), "Settings");
+        await app.evaluate(`${button("Updates")}.click()`);
+        await app.until(button("Update"), "the Update button");
+        await app.evaluate(`${button("Update")}.click()`);
+        await app.until(button("Restart to update"), "the download", 30000);
+        assert.ok(!existsSync(join(installed, "new.txt")), "nothing changes before the restart");
+      },
+      async "restarts into it, and cleans up"() {
+        await app.evaluate(`${button("Restart to update")}.click()`);
+        const done = () =>
+          existsSync(join(installed, "new.txt")) &&
+          !existsSync(join(installed, "update")) &&
+          !readdirSync(installed).some((name) => name.endsWith(".old")) &&
+          running().length > 0;
+        for (let i = 0; !done(); i++) {
+          if (i > 120) assert.fail(`not updated: ${readdirSync(installed).join(", ")}`);
+          await sleep(250);
+        }
+        assert.match(app.log(), /\[update\] done/);
+        assert.equal((app.log().match(/--- Hydra .* starting/g) ?? []).length, 2, "started again");
+        for (const pid of running()) process.kill(Number(pid));
+      },
+    });
+  } finally {
+    for (const pid of running()) process.kill(Number(pid));
+    await sleep(1000);
+    files.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 const results = await Promise.allSettled([
   run("GPU renderer", {}), run("Software renderer", { HYDRA_FORCE_SW: "1" }),
   runFailures(),
   runWindow(),
   runPositions(),
   runAdding(),
+  runUpdate(),
 ]);
 server.close();
 for (const r of results) if (r.status === "rejected") console.error(r.reason);
