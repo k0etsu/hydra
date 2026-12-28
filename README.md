@@ -86,8 +86,9 @@ channel shows its offline image, or else its profile picture, and its last strea
 low-latency mode, as the Twitch site does. A stream that's behind, right after it opens or
 after a hiccup, plays a little faster (up to 8%, at the same pitch) until it's about a second
 from the newest part of the stream it can have. One whose parts come in a little slower than
-real time plays a little slower instead, so it doesn't freeze. The speed changes gradually,
-so you don't hear it jump.
+real time plays a little slower instead, so it doesn't freeze. Each time a stream runs out
+anyway, Hydra keeps another 0.1 s in hand, and gives it back after each minute it doesn't. The
+speed changes gradually, so you don't hear it jump.
 
 **Twitch ads** are skipped. During an ad break the tile says so and holds the last picture;
 the stream comes back by itself once it's over.
