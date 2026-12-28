@@ -276,6 +276,7 @@ async function runFailures() {
     streams: { "360p30": { url: server.url(small) }, "720p30": { url: server.url(video) }, best: { url: server.url(video) } },
     metadata: { author: "vod", title: "Two qualities" },
   });
+  answer("8", { streams: { best: { url: server.url(video) } }, metadata: { author: "vod", title: "A thumbnail" } });
   const app = await launch({
     env: { HYDRA_TOOLS: fakeTools(), HYDRA_FAKE_STREAMS: streams },
     tiles: [
@@ -292,8 +293,11 @@ async function runFailures() {
     window.__bounds = [];
     bridge.invoke = (cmd, args) => (cmd === "set_gpu_bounds" && window.__bounds.push(args.tileId), invoke(cmd, args));
   })()`);
-  // Live for an hour, a minute and a bit.
-  await app.answer("https://gql.twitch.tv/*", { data: { user: { stream: { createdAt: new Date(Date.now() - 3665_000).toISOString() } } } });
+  // Live for an hour, a minute and a bit. Videos have a thumbnail.
+  const poster = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='640' height='360'/>";
+  await app.answer("https://gql.twitch.tv/*", {
+    data: { user: { stream: { createdAt: new Date(Date.now() - 3665_000).toISOString() } }, video: { previewThumbnailURL: poster } },
+  });
   const tile = (id) => `[data-tile-id="${id}"]`;
   const overlay = (id) => `(${q(tile(id) + " .tile-overlay")}?.innerText ?? "playing")`;
   const says = (id, text, ms) => app.until(`${overlay(id)}.includes(${JSON.stringify(text)})`, `${id} to say "${text}"`, ms);
@@ -363,6 +367,19 @@ async function runFailures() {
         await says("quiet", "playing");
         writeFileSync(join(streams, "quiet.json"), JSON.stringify({ error: "No playable streams found on this URL" }));
         await says("quiet", "quiet is offline", 45000);
+      },
+      async "a video shows its thumbnail until it plays"() {
+        await app.evaluate(`(() => {
+          const input = document.querySelector(".add-bar input");
+          input.value = "https://www.twitch.tv/videos/8";
+          input.dispatchEvent(new Event("input"));
+          input.closest("form").requestSubmit();
+        })()`);
+        const shown = `[...document.querySelectorAll(".poster")].find((p) => p.src.startsWith("data:image/svg"))`;
+        await app.until(shown, "the thumbnail");
+        await app.until(`${shown}.closest(".tile").querySelector("button.paused")`, "loaded, paused");
+        await app.evaluate(`${shown}.closest(".tile").querySelector("button.paused").click()`);
+        await app.until(`!${shown}`, "the thumbnail gone once it plays");
       },
       async "the log tells the story without private links"() {
         const log = app.log();

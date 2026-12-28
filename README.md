@@ -118,7 +118,8 @@ away, like in a video player; move it to bring them back. Resting on the hover b
 
 ### Videos (VODs)
 
-Past broadcasts, clips and YouTube videos load paused; click **▶** to play. Clicking a paused
+Past broadcasts, clips and YouTube videos load paused, showing their thumbnail (not clips)
+until they first play or skip; click **▶** to play. Clicking a paused
 video in another tile selects it and plays it, and clicking the selected video pauses or plays
 it. The keyboard works on the selected video too: **Space** pauses or plays, **← / →** skip 5
 seconds and **↓ / ↑** 60 seconds.

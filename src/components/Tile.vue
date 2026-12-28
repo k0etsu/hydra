@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
 import { debugText, formatTime, inAdBreak, isVod, tileLabel, type TileState } from "../types";
 import GpuVideo from "./GpuVideo.vue";
 import SwVideo from "./SwVideo.vue";
@@ -28,6 +28,20 @@ const emit = defineEmits<{
 const { idle, wake, leave } = useIdle(() => props.tile.status === "playing");
 
 const adBreak = computed(() => (props.tile.status === "playing" || props.tile.status === "loading") && inAdBreak(props.tile));
+
+// A video's thumbnail, until it first plays or skips: mpv may not have
+// drawn anything yet. The next one is tried if one fails, or is YouTube's
+// placeholder for a size the video doesn't have.
+const posterTry = ref(0);
+watch(() => props.tile.poster, () => (posterTry.value = 0));
+const poster = computed(() => {
+  const { tile } = props;
+  const showing = (tile.status === "loading" || tile.status === "playing") && !tile.started && tile.live !== true;
+  return showing ? tile.poster?.[posterTry.value] : undefined;
+});
+function posterLoaded(e: Event) {
+  if ((e.target as HTMLImageElement).naturalWidth <= 120) posterTry.value++;
+}
 
 // Scrolling over the tile: 2% per notch, up is louder.
 /** When a scheduled stream starts: the time today, else the day too, and
@@ -59,6 +73,9 @@ function onWheel(e: WheelEvent) {
   >
     <GpuVideo v-if="tile.renderer === 'gpu'" :id="tile.id" />
     <SwVideo v-else-if="tile.renderer === 'sw'" :id="tile.id" />
+    <Transition name="poster">
+      <img v-if="poster" :key="poster" class="poster" :src="poster" alt="" @load="posterLoaded" @error="posterTry++" />
+    </Transition>
 
     <div v-if="adBreak" class="tile-overlay ad">
       <span class="headline">Ad break</span>
@@ -150,6 +167,25 @@ function onWheel(e: WheelEvent) {
 
 .tile.focused {
   border-color: #6a5cff;
+}
+
+/* Letterboxed like the video, which fades in from below it. */
+.poster {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #000;
+  pointer-events: none;
+}
+
+.poster-leave-active {
+  transition: opacity 0.4s ease-out;
+}
+
+.poster-leave-to {
+  opacity: 0;
 }
 
 .tile-overlay {

@@ -35,6 +35,10 @@ export interface TileState {
   scheduledAt?: number;
   // When an offline tile checks again, if not in a minute.
   nextCheckAt?: number;
+  // A video's thumbnails, best first (see Tile.vue), shown until it first
+  // plays or skips (started): until then, mpv may have nothing to show.
+  poster?: string[];
+  started?: boolean;
   // When a live stream began (ms since 1970), once known.
   startedAt?: number;
   // Live stream or video (VOD), once known (Metadata). mpv can't tell: it

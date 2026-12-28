@@ -1,13 +1,13 @@
 import { reactive, ref } from "vue";
 import { invoke, Channel } from "./bridge";
 import { parseFailure } from "./failure";
-import { isVideoLink, linkTime, videoKey, volumeKey } from "./links";
+import { isVideoLink, linkTime, videoId, videoKey, volumeKey, youtubePosters } from "./links";
 import { log, logError, tell } from "./log";
 import { pickHeight } from "./quality";
 import { savedCompressed, savedPositions, savedQualities, savedVolumes, serializedSave } from "./saved";
 import { addSkip, inAdBreak, recheckDelay, reconnectDelay, tileLabel, worthResuming, type PlayerEvent, type SkipRun, type Platform, type TileState } from "./types";
 import { showFrame, type Frame } from "./video";
-import { twitchOffline, twitchStartedAt } from "./uptime";
+import { twitchOffline, twitchStartedAt, twitchVideoThumbnail } from "./uptime";
 
 const LOADING_TIMEOUT_MS = 15000;
 // YouTube's loading includes yt-dlp looking the video up, which can take
@@ -232,7 +232,24 @@ export function useTiles(options: {
     const quality = (await savedQualities.get()).get(key) ?? null;
     const compressor = (await savedCompressed.get()).has(key);
     const position = await startPosition({ platform, channel }, restored);
-    return { id, platform, channel, muted: true, volume, quality, compressor, position, status: "loading" };
+    const poster = findPoster(id, platform, channel);
+    return { id, platform, channel, muted: true, volume, quality, compressor, position, poster, status: "loading" };
+  }
+
+  /** A video's thumbnails: YouTube's are at known addresses, a Twitch VOD's
+   * comes from Twitch, a moment later. */
+  function findPoster(id: string, platform: Platform, channel: string): string[] | undefined {
+    const video = isVideoLink({ platform, channel }) ? videoId({ platform, channel }) : undefined;
+    if (!video) return undefined;
+    if (platform === "youtube") return youtubePosters(video);
+    twitchVideoThumbnail(video).then(
+      (url) => {
+        const tile = findTile(id);
+        if (tile && url) tile.poster = [url];
+      },
+      (e) => log(`${channel}: couldn't ask Twitch for the video's thumbnail: ${e}`)
+    );
+    return undefined;
   }
 
   /** Loads a tile again, right where it is, if a new cap changes what it
@@ -413,6 +430,8 @@ export function useTiles(options: {
       void rememberPosition(tile);
     } else if (msg.event === "PauseChange") {
       tile.paused = msg.data.paused;
+      // Not the new player's own "not paused", before it has loaded anything.
+      if (!tile.paused && tile.status === "playing") tile.started = true;
       if (lastMoved.has(id)) lastMoved.set(id, Date.now()); // not a stall
     } else if (msg.event === "Qualities") {
       tile.qualities = msg.data.heights;
@@ -604,6 +623,7 @@ export function useTiles(options: {
     if (!tile || tile.status !== "playing" || tile.live !== false) return;
     const run = addSkip(skipRuns.get(id), seconds, Date.now(), tile.position ?? 0, tile.duration);
     skipRuns.set(id, run);
+    tile.started = true;
     const shown = Math.round(run.total);
     flash(tile, shown ? `${shown < 0 ? "−" : "+"}${Math.abs(shown)} s` : "0 s");
     await tell("seek", { tileId: id, seconds });
@@ -614,6 +634,7 @@ export function useTiles(options: {
     const tile = findTile(id);
     if (!tile || tile.status !== "playing" || tile.live !== false) return;
     tile.position = seconds; // the line shouldn't jump back until mpv gets there
+    tile.started = true;
     await tell("seek", { tileId: id, seconds, absolute: true });
   }
 
