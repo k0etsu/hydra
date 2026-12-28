@@ -79,6 +79,12 @@ export function isVideoLink(tile: Pick<TileState, "platform" | "channel">): bool
   return tile.platform === "twitch" || !/\/live\/?$/.test(tile.channel);
 }
 
+/** A video, not a live stream: what a video link opens, unless it turns out
+ * to be live. Its ♡ would save its channel, which it isn't, so it has none. */
+export function isRecording(tile: Pick<TileState, "platform" | "channel" | "live">): boolean {
+  return isVideoLink(tile) && tile.live !== true;
+}
+
 /** volumes.json key: the same channel typed again (or opened from
  * favorites) gets its volume back. Names and handles ignore case; links
  * are kept as typed (YouTube video ids are case-sensitive). */

@@ -8,7 +8,7 @@ import PlaybackOverlay from "./PlaybackOverlay.vue";
 import Timeline from "./Timeline.vue";
 import { useIdle } from "../useIdle";
 import { formatUptime, now } from "../uptime";
-import { isVideoLink } from "../links";
+import { isRecording, isVideoLink } from "../links";
 
 // favorite: null while the tile's channel isn't known yet (a YouTube video
 // link, until mpv reports its channel) — see favoriteFor in useFavorites.ts.
@@ -122,6 +122,7 @@ function onWheel(e: WheelEvent) {
       >
       <TileControls
         :favorite="favorite"
+        :no-favorite="isRecording(tile)"
         :muted="tile.muted"
         :volume="tile.volume"
         :compressor="tile.compressor"

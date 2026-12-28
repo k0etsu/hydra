@@ -103,7 +103,7 @@ from when you opened it; point at it for the time it started. Controls, from lef
 - **Volume slider**: click or drag it. It goes up to 150%; the tick marks 100%, and past it
   is a boost for quiet streams.
 - **Mute**
-- **♡**: save the channel to your favorites.
+- **♡**: save the channel to your favorites (not on videos).
 - **Reload**: restart the stream, or start a video over.
 - **✕**: remove the tile.
 
@@ -178,9 +178,9 @@ Press `?` in Hydra to see them all, mouse actions included.
 
 ### Favorites
 
-Click **♡** on a tile to save its channel. For a YouTube video, Hydra saves the channel it
-belongs to. Open the favorites panel with **☰** (top left) to see who's live right now (a red
-dot). The panel rechecks every 2 minutes while it's open. Click a channel to open it, or to
+Click **♡** on a tile to save its channel. Videos have no ♡; right-click one and choose **Open
+channel's live stream** to save its channel from there. Open the favorites panel with **☰** (top left) to see who's live right now (a red
+dot). The panel rechecks every 2 minutes while it's open, a few channels at a time. Click a channel to open it, or to
 jump to it if it's already in a tile. Clicking anywhere outside the panel closes it.
 
 ### Settings

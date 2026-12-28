@@ -1,6 +1,6 @@
 import { computed, onMounted, onUnmounted, ref, type Ref } from "vue";
 import type { MenuItem } from "./components/ContextMenu.vue";
-import { pageUrl, pageUrlAtPosition } from "./links";
+import { isRecording, pageUrl, pageUrlAtPosition } from "./links";
 import { logError, tell } from "./log";
 import { pickHeight, qualityChoices } from "./quality";
 import type { Favorite, TileState } from "./types";
@@ -106,7 +106,8 @@ export function useTileMenu(
     const channel = favoriteFor(tile);
     if (video && channel) items.push({ label: "Open channel's live stream", run: () => app.openFavorite(channel) });
 
-    if (channel) {
+    const favorable = channel && !isRecording(tile);
+    if (favorable) {
       items.push({
         label: app.isFavorite(tile) ? "Remove from favorites" : "Add to favorites",
         divider: true,
@@ -114,7 +115,7 @@ export function useTileMenu(
       });
     }
     items.push(
-      { label: "Reload", divider: !channel, run: () => void tiles.reload(id) },
+      { label: "Reload", divider: !favorable, run: () => void tiles.reload(id) },
       { label: "Remove", run: () => void tiles.removeStream(id) }
     );
     return items;
