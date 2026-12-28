@@ -5,7 +5,7 @@ import { isVideoLink, linkTime, videoKey, volumeKey } from "./links";
 import { log, logError, tell } from "./log";
 import { pickHeight } from "./quality";
 import { savedCompressed, savedPositions, savedQualities, savedVolumes, serializedSave } from "./saved";
-import { addSkip, inAdBreak, recheckDelay, reconnectDelay, tileLabel, worthResuming, type PlayerEvent, type Platform, type TileState } from "./types";
+import { addSkip, inAdBreak, recheckDelay, reconnectDelay, tileLabel, worthResuming, type PlayerEvent, type SkipRun, type Platform, type TileState } from "./types";
 import { showFrame, type Frame } from "./video";
 import { twitchOffline, twitchStartedAt } from "./uptime";
 
@@ -596,15 +596,16 @@ export function useTiles(options: {
     await tell("toggle_pause", { tileId: id });
   }
 
-  const skipRuns = new Map<string, { total: number; at: number }>();
+  const skipRuns = new Map<string, SkipRun>();
 
   /** Arrow keys: skip a video forward or back. */
   async function seek(id: string, seconds: number) {
     const tile = findTile(id);
     if (!tile || tile.status !== "playing" || tile.live !== false) return;
-    const run = addSkip(skipRuns.get(id), seconds, Date.now());
+    const run = addSkip(skipRuns.get(id), seconds, Date.now(), tile.position ?? 0, tile.duration);
     skipRuns.set(id, run);
-    flash(tile, `${run.total < 0 ? "−" : "+"}${Math.abs(run.total)} s`);
+    const shown = Math.round(run.total);
+    flash(tile, shown ? `${shown < 0 ? "−" : "+"}${Math.abs(shown)} s` : "0 s");
     await tell("seek", { tileId: id, seconds });
   }
 

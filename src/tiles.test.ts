@@ -28,9 +28,14 @@ it("reconnects less often the longer it fails, and slowly when asked to", () => 
 });
 
 it("adds up skips in a row", () => {
-  let run = addSkip(undefined, 5, 0);
-  const totals = [[5, 300], [5, 600], [-60, 900], [5, 2000]].map(([s, at]) => (run = addSkip(run, s, at)).total);
+  let run = addSkip(undefined, 5, 0, 100);
+  const totals = [[5, 300], [5, 600], [-60, 900], [5, 2000]].map(([s, at]) => (run = addSkip(run, s, at, 100)).total);
   expect([5, ...totals]).toEqual([5, 10, 15, -45, 5]);
+  // Not past the start, nor the end.
+  run = addSkip(undefined, -5, 0, 7);
+  expect([run.total, addSkip(run, -5, 300, 7).total]).toEqual([-5, -7]);
+  run = addSkip(undefined, 60, 0, 3570, 3600);
+  expect(addSkip(run, 60, 300, 3570, 3600).total).toBe(30);
 });
 
 it("compares versions by number", () => {

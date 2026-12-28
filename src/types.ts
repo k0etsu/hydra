@@ -105,11 +105,20 @@ export function recheckDelay(videoStartsAt: number | undefined, now: number): nu
 // As long as the last skip's flash shows (PlaybackOverlay.vue).
 const SKIP_RUN_MS = 800;
 
+export interface SkipRun {
+  /** Where the video was when the skips began, and how far they've gone. */
+  from: number;
+  total: number;
+  at: number;
+}
+
 /** Skips in a row add up, so their flash shows how far they went in all
- * ("+5 s", "+10 s"...). A skip after the last one's flash is gone starts over. */
-export function addSkip(run: { total: number; at: number } | undefined, seconds: number, now: number) {
-  const total = run && now - run.at < SKIP_RUN_MS ? run.total + seconds : seconds;
-  return { total, at: now };
+ * ("+5 s", "+10 s"...), which stops at the video's start and end. A skip
+ * after the last one's flash is gone starts over, from `position`. */
+export function addSkip(run: SkipRun | undefined, seconds: number, now: number, position: number, duration?: number): SkipRun {
+  const going = run && now - run.at < SKIP_RUN_MS ? run : { from: position, total: 0 };
+  const to = Math.min(Math.max(going.from + going.total + seconds, 0), duration || Infinity);
+  return { from: going.from, total: to - going.from, at: now };
 }
 
 const RECONNECT_BASE = 3000;
