@@ -420,7 +420,9 @@ pub fn create() -> windows::core::Result<HWND> {
             WS_EX_APPWINDOW,
             PCWSTR(class_name.as_ptr()),
             PCWSTR(title.as_ptr()),
-            WS_OVERLAPPEDWINDOW,
+            // Clipped: painting the background over the chat panel
+            // (Chatterino's window, chatterino.rs) flashed it while moving.
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             100,
             100,
             1000,

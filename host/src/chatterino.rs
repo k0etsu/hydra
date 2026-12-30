@@ -84,6 +84,9 @@ static PANEL: AtomicIsize = AtomicIsize::new(0);
 static EXPECTING: AtomicBool = AtomicBool::new(false);
 // Where the page wants it, in client pixels: None while it's hidden.
 static PLACE: Mutex<Option<Place>> = Mutex::new(None);
+// What was last done to which panel window, so the same place isn't applied
+// again each time the window moves.
+static APPLIED: Mutex<Option<(isize, Option<Place>)>> = Mutex::new(None);
 // One show_chatterino_panel at a time, so a second waits for the first's window.
 static SHOWING: Mutex<()> = Mutex::new(());
 
@@ -178,6 +181,7 @@ pub fn close_chatterino_panel(_state: &AppState, _bridge: &Bridge, _args: Value)
     let parent = window::main()?;
     let Some(panel) = panel(parent) else { return Ok(Value::Null) };
     PANEL.store(0, Ordering::Release);
+    *APPLIED.lock().unwrap() = None;
     unsafe {
         let _ = SetWindowPos(panel, None, 0, 0, 0, 0, SWP_ASYNCWINDOWPOS | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE | SWP_HIDEWINDOW);
     }
@@ -216,9 +220,15 @@ fn panel(parent: HWND) -> Option<HWND> {
 // Async: Chatterino's thread does the moving, so a busy Chatterino can't
 // hold up Hydra's.
 fn apply_place(panel: HWND) {
+    let place = *PLACE.lock().unwrap();
+    let mut applied = APPLIED.lock().unwrap();
+    if *applied == Some((panel.0 as isize, place)) {
+        return;
+    }
+    *applied = Some((panel.0 as isize, place));
     let flags = SWP_ASYNCWINDOWPOS | SWP_NOACTIVATE | SWP_NOZORDER;
     unsafe {
-        let _ = match *PLACE.lock().unwrap() {
+        let _ = match place {
             Some(p) => SetWindowPos(panel, None, p.x, p.y, p.width, p.height, flags | SWP_SHOWWINDOW),
             None => SetWindowPos(panel, None, 0, 0, 0, 0, flags | SWP_NOMOVE | SWP_NOSIZE | SWP_HIDEWINDOW),
         };
