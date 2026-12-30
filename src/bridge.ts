@@ -43,13 +43,16 @@ export interface WindowInfo {
 
 // The host announces changes of the window's size, position and scale on
 // channel 0; those of tiles start at 1. The host keeps one callback per
-// channel, so this one fans out.
-const windowListeners: ((info: WindowInfo) => void)[] = [];
-export function onWindowChange(cb: (info: WindowInfo) => void): void {
-  if (windowListeners.length === 0) {
+// channel, so this one fans out. Returns the function that stops `cb`.
+const windowListeners = new Set<(info: WindowInfo) => void>();
+let windowChannel = false;
+export function onWindowChange(cb: (info: WindowInfo) => void): () => void {
+  if (!windowChannel) {
+    windowChannel = true;
     window.__hostBridge.registerChannel(0, (payload) => {
       for (const l of windowListeners) l(payload as WindowInfo);
     });
   }
-  windowListeners.push(cb);
+  windowListeners.add(cb);
+  return () => windowListeners.delete(cb);
 }

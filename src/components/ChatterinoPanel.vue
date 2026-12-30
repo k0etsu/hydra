@@ -39,9 +39,11 @@ function sendPlace() {
 
 const observer = new ResizeObserver(sendPlace);
 onMounted(() => observer.observe(hole.value!));
-onWindowChange(sendPlace);
+// Stopped once it's closed, or the closed panel would hide the next one.
+const stopWindowChange = onWindowChange(sendPlace);
 watch(() => props.hidden, sendPlace);
 onUnmounted(() => {
+  stopWindowChange();
   observer.disconnect();
   void tell("place_chatterino_panel", { place: null });
 });
