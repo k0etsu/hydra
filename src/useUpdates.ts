@@ -1,12 +1,28 @@
 import { logError } from "./log";
 import { computed, ref } from "vue";
-import { invoke } from "./bridge";
+import { Channel, invoke } from "./bridge";
 import type { Settings } from "./useSettings";
 
 const CURRENT_VERSION = __APP_VERSION__;
 const RELEASES_API = "https://api.github.com/repos/k0etsu/hydra/releases/latest";
 const RELEASES_PAGE = "https://github.com/k0etsu/hydra/releases/latest";
 const CHECK_EVERY_MS = 24 * 60 * 60 * 1000;
+// The release's zip for this PC (release.yml).
+const ASSET = /-windows-x64\.zip$/;
+
+interface Release {
+  tag_name: string;
+  html_url: string;
+  assets: { name: string; browser_download_url: string; size: number; digest: string | null }[];
+}
+
+/** Updating in place (host/src/update.rs): downloading, then ready to
+ * restart into the new version. */
+export type UpdateStage =
+  | { step: "idle" }
+  | { step: "downloading"; done: number; size: number }
+  | { step: "ready" }
+  | { step: "failed"; message: string };
 
 /** Whether version a ("0.3.0") is newer than b. A release is newer than its
  * own candidates ("1.0.0-rc.1"). */
@@ -32,6 +48,7 @@ export function useUpdates(
 ) {
   const checking = ref(false);
   const failed = ref(false);
+  const stage = ref<UpdateStage>({ step: "idle" });
 
   const available = computed(() => !!settings.latestVersion && isNewer(settings.latestVersion, CURRENT_VERSION));
   const showDot = computed(
@@ -43,14 +60,7 @@ export function useUpdates(
     checking.value = true;
     failed.value = false;
     try {
-      const res = await fetch(RELEASES_API, { headers: { Accept: "application/vnd.github+json" } });
-      if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
-      const release = (await res.json()) as { tag_name: string; html_url: string };
-      update({
-        lastUpdateCheck: Date.now(),
-        latestVersion: release.tag_name.replace(/^v/, ""),
-        latestUrl: release.html_url,
-      });
+      await latestRelease();
     } catch (e) {
       logError("update check failed", e);
       failed.value = true;
@@ -73,6 +83,43 @@ export function useUpdates(
     }
   }, 60 * 60 * 1000);
 
+  async function latestRelease(): Promise<Release> {
+    const res = await fetch(RELEASES_API, { headers: { Accept: "application/vnd.github+json" } });
+    if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+    const release = (await res.json()) as Release;
+    update({
+      lastUpdateCheck: Date.now(),
+      latestVersion: release.tag_name.replace(/^v/, ""),
+      latestUrl: release.html_url,
+    });
+    return release;
+  }
+
+  /** Downloads the latest release next to Hydra, for restart() to switch to. */
+  async function download() {
+    if (stage.value.step === "downloading") return;
+    stage.value = { step: "downloading", done: 0, size: 0 };
+    try {
+      const asset = (await latestRelease()).assets.find((a) => ASSET.test(a.name));
+      if (!asset?.digest) throw new Error("the release has no download for Windows");
+      const events = new Channel<{ downloaded: number; size: number }>();
+      events.onmessage = ({ downloaded, size }) => (stage.value = { step: "downloading", done: downloaded, size });
+      await invoke("download_update", { url: asset.browser_download_url, digest: asset.digest, size: asset.size, events });
+      stage.value = { step: "ready" };
+    } catch (e) {
+      logError("update download failed", e);
+      stage.value = { step: "failed", message: e instanceof Error ? e.message : String(e) };
+    }
+  }
+
+  /** Closes Hydra, which the new version replaces and then opens again. */
+  function restart() {
+    invoke("apply_update").catch((e) => {
+      logError("apply_update failed", e);
+      stage.value = { step: "failed", message: e instanceof Error ? e.message : String(e) };
+    });
+  }
+
   function openRelease() {
     const url = settings.latestUrl ?? RELEASES_PAGE;
     invoke("open_url", { url }).catch((e) => logError("open_url failed", e));
@@ -82,7 +129,7 @@ export function useUpdates(
     update({ skippedVersion: settings.latestVersion });
   }
 
-  return { currentVersion: CURRENT_VERSION, checking, failed, available, showDot, check, openRelease, skip };
+  return { currentVersion: CURRENT_VERSION, checking, failed, available, showDot, stage, check, download, restart, openRelease, skip };
 }
 
 export type Updates = ReturnType<typeof useUpdates>;

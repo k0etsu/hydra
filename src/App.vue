@@ -60,7 +60,7 @@ let recheckTimer: ReturnType<typeof setInterval> | undefined;
 
 function refreshFavorites() {
   lastChecked = Date.now();
-  favs.refresh();
+  void favs.refresh(tileForFavorite);
 }
 
 // Check who's live when the panel opens (unless that just happened), and

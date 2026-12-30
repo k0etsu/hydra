@@ -1,22 +1,19 @@
 import { reactive, ref } from "vue";
 import { invoke, Channel } from "./bridge";
 import { parseFailure } from "./failure";
-import { isVideoLink, linkTime, videoKey, volumeKey } from "./links";
+import { isVideoLink, linkTime, videoId, videoKey, volumeKey, youtubePosters } from "./links";
 import { log, logError, tell } from "./log";
 import { pickHeight } from "./quality";
 import { savedCompressed, savedPositions, savedQualities, savedVolumes, serializedSave } from "./saved";
-import { inAdBreak, tileLabel, worthResuming, type PlayerEvent, type Platform, type TileState } from "./types";
+import { addSkip, inAdBreak, recheckDelay, reconnectDelay, tileLabel, worthResuming, type PlayerEvent, type SkipRun, type Platform, type TileState } from "./types";
 import { showFrame, type Frame } from "./video";
-import { twitchStartedAt } from "./uptime";
+import { twitchOffline, twitchStartedAt, twitchVideoThumbnail } from "./uptime";
 
-const RECONNECT_BASE_DELAY_MS = 3000;
-const RECONNECT_MAX_DELAY_MS = 30000;
 const LOADING_TIMEOUT_MS = 15000;
 // YouTube's loading includes yt-dlp looking the video up, which can take
 // longer than that while YouTube makes it prove it isn't a bot. Giving up
 // would only start the lookup over.
 const YOUTUBE_LOADING_TIMEOUT_MS = 45000;
-const OFFLINE_RECHECK_MS = 60000;
 // A playing tile whose position hasn't moved for this long has died quietly.
 const STALL_MS = 20000;
 // How long after an ad break starts the stream can still be playing what it
@@ -75,21 +72,81 @@ export function useTiles(options: {
     retryTimers.set(id, delay, () => void reload(id, false));
   }
 
-  /** The channel isn't live: say so, and quietly check again periodically
-   * so the tile starts playing by itself once the stream goes live. */
-  function markOffline(id: string) {
+  /** The channel isn't live, or a scheduled stream hasn't started (`when`
+   * says when it does): say so, and quietly check again periodically so the
+   * tile starts playing by itself once the stream goes live. */
+  function markOffline(id: string, when?: string) {
     const tile = findTile(id);
     if (!tile) return;
     loadingTimers.clear(id);
     retryCounts.delete(id);
-    if (tile.status !== "offline") log(`${tile.channel}: offline`);
+    if (tile.status !== "offline") log(`${tile.channel}: ${when ? `not live yet: ${when}` : "offline"}`);
     tile.status = "offline";
-    tile.errorMessage = `${tileLabel(tile)} is offline`;
-    scheduleRetry(id, OFFLINE_RECHECK_MS);
+    tile.errorMessage = when ?? `${tileLabel(tile)} is offline`;
+    scheduleRecheck(tile);
+    if (!described.has(id)) void describeOffline(id, !!when);
   }
 
-  /** Schedules an automatic reconnect with exponential backoff (3s, 6s, 12s... capped at 30s). */
-  function scheduleReconnect(id: string, reason = "") {
+  function scheduleRecheck(tile: TileState) {
+    const now = Date.now();
+    // Up to 15 s later, so tiles opened together don't all ask at once.
+    const delay = recheckDelay(isVideoLink(tile) ? tile.scheduledAt : undefined, now) + Math.random() * 15000;
+    tile.nextCheckAt = delay > 120000 ? now + delay : undefined;
+    scheduleRetry(tile.id, delay);
+  }
+
+  // Tiles that have been asked about (describeOffline): once is enough.
+  const described = new Set<string>();
+
+  /** What an offline tile can show instead of nothing: who it is, and a
+   * picture. Twitch says for its channels; yt-dlp for YouTube's: a video
+   * whose stream hasn't started, which mpv can't open to find out, or a
+   * channel's next scheduled stream, else its avatar. */
+  async function describeOffline(id: string, scheduled: boolean) {
+    const tile = findTile(id);
+    if (!tile) return;
+    described.add(id);
+    try {
+      if (tile.platform === "twitch" && !tile.channel.startsWith("http")) {
+        const { name, image, avatar, lastTitle } = await twitchOffline(tile.channel);
+        const now = findTile(id);
+        if (!now) return;
+        now.author ??= name;
+        now.title ??= lastTitle;
+        now.thumbnail = image;
+        now.avatar = avatar;
+      } else if (tile.platform === "youtube" && (scheduled || !isVideoLink(tile))) {
+        type Found = {
+          author: string;
+          title?: string | null;
+          channelUrl?: string | null;
+          thumbnail?: string | null;
+          avatar?: string | null;
+          starts?: number | null;
+        };
+        const found = await invoke<Found>(scheduled && isVideoLink(tile) ? "upcoming_video" : "youtube_offline", {
+          channel: tile.channel,
+        });
+        const now = findTile(id);
+        if (!now) return;
+        now.author ??= found.author;
+        now.title ??= found.title ?? undefined;
+        now.channelUrl ??= found.channelUrl ?? undefined;
+        now.thumbnail = found.thumbnail ?? undefined;
+        now.avatar = found.avatar ?? undefined;
+        now.scheduledAt = found.starts ? found.starts * 1000 : undefined;
+        if (now.status === "offline") scheduleRecheck(now);
+      }
+      // By the name it goes by, now that it's known.
+      const now = findTile(id);
+      if (now?.status === "offline" && !scheduled) now.errorMessage = `${tileLabel(now)} is offline`;
+    } catch (e) {
+      log(`${tile.channel}: couldn't find out more about it while it's offline: ${e}`);
+    }
+  }
+
+  /** Schedules an automatic reconnect, waiting longer each time (reconnectDelay). */
+  function scheduleReconnect(id: string, reason = "", slowDown = false) {
     const tile = findTile(id);
     if (!tile) return;
     loadingTimers.clear(id);
@@ -97,7 +154,8 @@ export function useTiles(options: {
     tile.errorMessage = reason || undefined;
     const attempt = (retryCounts.get(id) ?? 0) + 1;
     retryCounts.set(id, attempt);
-    const delay = Math.min(RECONNECT_BASE_DELAY_MS * 2 ** (attempt - 1), RECONNECT_MAX_DELAY_MS);
+    const delay = reconnectDelay(attempt, slowDown);
+    tile.nextCheckAt = delay > 60000 ? Date.now() + delay : undefined;
     log(`${tile.channel}: reconnecting in ${delay / 1000}s (attempt ${attempt}) ${reason}`);
     scheduleRetry(id, delay);
   }
@@ -107,8 +165,8 @@ export function useTiles(options: {
     const tile = findTile(id);
     if (!tile) return;
     const { kind, message } = parseFailure(error);
-    if (kind === "offline") {
-      markOffline(id);
+    if (kind === "offline" || kind === "scheduled") {
+      markOffline(id, kind === "scheduled" ? message : undefined);
     } else if (kind === "fatal") {
       loadingTimers.clear(id);
       retryTimers.clear(id);
@@ -116,7 +174,7 @@ export function useTiles(options: {
       tile.status = "error";
       tile.errorMessage = message;
     } else {
-      scheduleReconnect(id, message);
+      scheduleReconnect(id, message, kind === "wait");
     }
   }
 
@@ -174,7 +232,24 @@ export function useTiles(options: {
     const quality = (await savedQualities.get()).get(key) ?? null;
     const compressor = (await savedCompressed.get()).has(key);
     const position = await startPosition({ platform, channel }, restored);
-    return { id, platform, channel, muted: true, volume, quality, compressor, position, status: "loading" };
+    const poster = findPoster(id, platform, channel);
+    return { id, platform, channel, muted: true, volume, quality, compressor, position, poster, status: "loading" };
+  }
+
+  /** A video's thumbnails: YouTube's are at known addresses, a Twitch VOD's
+   * comes from Twitch, a moment later. */
+  function findPoster(id: string, platform: Platform, channel: string): string[] | undefined {
+    const video = isVideoLink({ platform, channel }) ? videoId({ platform, channel }) : undefined;
+    if (!video) return undefined;
+    if (platform === "youtube") return youtubePosters(video);
+    twitchVideoThumbnail(video).then(
+      (url) => {
+        const tile = findTile(id);
+        if (tile && url) tile.poster = [url];
+      },
+      (e) => log(`${channel}: couldn't ask Twitch for the video's thumbnail: ${e}`)
+    );
+    return undefined;
   }
 
   /** Loads a tile again, right where it is, if a new cap changes what it
@@ -355,6 +430,8 @@ export function useTiles(options: {
       void rememberPosition(tile);
     } else if (msg.event === "PauseChange") {
       tile.paused = msg.data.paused;
+      // Not the new player's own "not paused", before it has loaded anything.
+      if (!tile.paused && tile.status === "playing") tile.started = true;
       if (lastMoved.has(id)) lastMoved.set(id, Date.now()); // not a stall
     } else if (msg.event === "Qualities") {
       tile.qualities = msg.data.heights;
@@ -402,10 +479,12 @@ export function useTiles(options: {
 
   /** A tile that's gone from the list: its timers and its player. */
   async function stop(id: string) {
+    described.delete(id);
     loadingTimers.clear(id);
     retryTimers.clear(id);
     retryCounts.delete(id);
     lastMoved.delete(id);
+    skipRuns.delete(id);
     await persist();
     await tell("remove_stream", { tileId: id });
   }
@@ -536,11 +615,17 @@ export function useTiles(options: {
     await tell("toggle_pause", { tileId: id });
   }
 
+  const skipRuns = new Map<string, SkipRun>();
+
   /** Arrow keys: skip a video forward or back. */
   async function seek(id: string, seconds: number) {
     const tile = findTile(id);
     if (!tile || tile.status !== "playing" || tile.live !== false) return;
-    flash(tile, `${seconds > 0 ? "+" : "−"}${Math.abs(seconds)} s`);
+    const run = addSkip(skipRuns.get(id), seconds, Date.now(), tile.position ?? 0, tile.duration);
+    skipRuns.set(id, run);
+    tile.started = true;
+    const shown = Math.round(run.total);
+    flash(tile, shown ? `${shown < 0 ? "−" : "+"}${Math.abs(shown)} s` : "0 s");
     await tell("seek", { tileId: id, seconds });
   }
 
@@ -549,6 +634,7 @@ export function useTiles(options: {
     const tile = findTile(id);
     if (!tile || tile.status !== "playing" || tile.live !== false) return;
     tile.position = seconds; // the line shouldn't jump back until mpv gets there
+    tile.started = true;
     await tell("seek", { tileId: id, seconds, absolute: true });
   }
 

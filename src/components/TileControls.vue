@@ -5,8 +5,8 @@ import { ref } from "vue";
 // a fixed share of it, so they line up regardless of glyph/emoji metrics.
 
 // favorite: null while the tile's channel isn't known yet (see favoriteFor
-// in useFavorites.ts).
-defineProps<{ favorite: boolean | null; muted: boolean; volume: number; compressor: boolean }>();
+// in useFavorites.ts). noFavorite: a video, which has no ♡ (isRecording).
+defineProps<{ favorite: boolean | null; noFavorite: boolean; muted: boolean; volume: number; compressor: boolean }>();
 const emit = defineEmits<{
   favorite: [];
   mute: [];
@@ -79,6 +79,7 @@ function onSliderMove(e: PointerEvent) {
       </svg>
     </button>
     <button
+      v-if="!noFavorite"
       :class="{ on: favorite }"
       :disabled="favorite === null"
       :title="favorite === null ? 'Channel not known yet' : favorite ? 'Remove from favorites' : 'Add to favorites'"

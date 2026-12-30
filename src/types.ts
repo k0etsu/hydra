@@ -26,6 +26,19 @@ export interface TileState {
   title?: string;
   // YouTube only: the channel behind a tile opened from a video link.
   channelUrl?: string;
+  // While it's offline: the picture to show (a Twitch channel's offline
+  // image, a scheduled YouTube stream's thumbnail), else the channel's
+  // avatar, and when a scheduled stream starts (ms since 1970): the tile's
+  // own, or a channel's next one.
+  thumbnail?: string;
+  avatar?: string;
+  scheduledAt?: number;
+  // When an offline tile checks again, if not in a minute.
+  nextCheckAt?: number;
+  // A video's thumbnails, best first (see Tile.vue), shown until it first
+  // plays or skips (started): until then, mpv may have nothing to show.
+  poster?: string[];
+  started?: boolean;
   // When a live stream began (ms since 1970), once known.
   startedAt?: number;
   // Live stream or video (VOD), once known (Metadata). mpv can't tell: it
@@ -79,6 +92,52 @@ export type PlayerEvent =
 /** A video (VOD), rather than a live stream. */
 export function isVod(tile: TileState): boolean {
   return tile.live === false && (tile.duration ?? 0) > 0;
+}
+
+const MINUTE = 60_000;
+const SHORTLY_BEFORE = 30 * MINUTE;
+
+/** How long an offline tile waits before checking again: a minute, or for a
+ * scheduled video (`videoStartsAt`), every half hour until half an hour
+ * before it starts. A channel can go live any time; a video it has scheduled
+ * can't start much earlier than planned. */
+export function recheckDelay(videoStartsAt: number | undefined, now: number): number {
+  if (videoStartsAt === undefined) return MINUTE;
+  return Math.min(SHORTLY_BEFORE, Math.max(MINUTE, videoStartsAt - SHORTLY_BEFORE - now));
+}
+
+// As long as the last skip's flash shows (PlaybackOverlay.vue).
+const SKIP_RUN_MS = 800;
+
+export interface SkipRun {
+  /** Where the video was when the skips began, and how far they've gone. */
+  from: number;
+  total: number;
+  at: number;
+}
+
+/** Skips in a row add up, so their flash shows how far they went in all
+ * ("+5 s", "+10 s"...), which stops at the video's start and end. A skip
+ * after the last one's flash is gone starts over, from `position`. */
+export function addSkip(run: SkipRun | undefined, seconds: number, now: number, position: number, duration?: number): SkipRun {
+  const going = run && now - run.at < SKIP_RUN_MS ? run : { from: position, total: 0 };
+  const to = Math.min(Math.max(going.from + going.total + seconds, 0), duration || Infinity);
+  return { from: going.from, total: to - going.from, at: now };
+}
+
+const RECONNECT_BASE = 3000;
+const RECONNECT_MAX = 30_000;
+// After this many failures in a row (about 4 minutes), it isn't coming back
+// soon: trying every 30 s would only be noise for the site.
+const QUICK_TRIES = 10;
+const SLOW_RECONNECT = 5 * MINUTE;
+
+/** How long to wait before reconnecting, the `attempt`th time in a row: 3 s,
+ * 6 s, 12 s... up to 30 s, then 5 minutes. Always 5 minutes when the site
+ * asked for fewer requests (`slowDown`). */
+export function reconnectDelay(attempt: number, slowDown: boolean): number {
+  if (slowDown || attempt > QUICK_TRIES) return SLOW_RECONNECT;
+  return Math.min(RECONNECT_BASE * 2 ** (attempt - 1), RECONNECT_MAX);
 }
 
 /** Whether a video left here continues here next time, rather than from the

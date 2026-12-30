@@ -11,19 +11,42 @@ use crate::relay::{self, OnAdBreak, Relay};
 #[cfg(windows)]
 pub(crate) const CREATE_NO_WINDOW: u32 = 0x08000000;
 
+/// Only a Twitch name, a YouTube handle, or a link to the platform's own site
+/// gets as far as streamlink or yt-dlp, which would fetch any page they're
+/// given. Links on this PC are the smoke test's videos.
 pub fn channel_url(platform: &str, channel: &str) -> Result<String, String> {
-    match platform {
-        // A VOD or clip link (see parse in AddStreamBar.vue) as it is.
-        "twitch" if channel.starts_with("http") => Ok(channel.to_string()),
-        "twitch" => Ok(format!("https://twitch.tv/{channel}")),
-        "youtube" => Ok(if channel.starts_with("http") {
-            channel.to_string()
-        } else {
-            let handle = channel.trim_start_matches('@');
-            format!("https://www.youtube.com/@{handle}/live")
-        }),
-        other => Err(format!("unsupported platform: {other}")),
+    let (hosts, what): (&[&str], _) = match platform {
+        "twitch" => (&["twitch.tv", "www.twitch.tv", "m.twitch.tv", "clips.twitch.tv"], "Twitch"),
+        "youtube" => (&["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"], "YouTube"),
+        other => return Err(format!("unsupported platform: {other}")),
+    };
+    if channel.starts_with("http") {
+        return match link_host(channel) {
+            Some(host) if hosts.contains(&host.as_str()) || host == "127.0.0.1" => Ok(channel.to_string()),
+            _ => Err(format!("{FATAL}Not a {what} link")),
+        };
     }
+    if platform == "twitch" {
+        let name = channel.len() <= 25 && !channel.is_empty() && channel.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        return if name { Ok(format!("https://twitch.tv/{channel}")) } else { Err(format!("{FATAL}Not a Twitch name")) };
+    }
+    let handle = channel.trim_start_matches('@');
+    if handle.is_empty() || handle.chars().any(|c| c.is_whitespace() || c.is_control() || "/\\?#%&:".contains(c)) {
+        return Err(format!("{FATAL}Not a YouTube handle"));
+    }
+    Ok(format!("https://www.youtube.com/@{handle}/live"))
+}
+
+/// "https://www.twitch.tv/videos/1" -> "www.twitch.tv". None for anything
+/// that isn't a plain http(s) link, such as one with a user name before the
+/// host.
+fn link_host(link: &str) -> Option<String> {
+    let rest = link.strip_prefix("https://").or_else(|| link.strip_prefix("http://"))?;
+    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    if authority.contains(['@', '\\']) {
+        return None;
+    }
+    Some(authority.split(':').next()?.to_ascii_lowercase())
 }
 
 /// What mpv should load, plus the channel name/title when they're known up
@@ -169,6 +192,68 @@ pub fn check_live(platform: &str, channel: &str) -> Result<Resolved, String> {
     resolve_stream(platform, channel, 0, None)
 }
 
+/// What YouTube says about a video whose live stream or premiere hasn't
+/// started (failure::SCHEDULED). mpv can't open it until then, so its tile
+/// would know nothing else. starts: seconds since 1970.
+pub fn upcoming_video(link: &str) -> Result<serde_json::Value, String> {
+    let url = channel_url("youtube", link)?;
+    let print = "%(live_status)s\t%(uploader)s\t%(channel_url)s\t%(thumbnail)s\t%(release_timestamp)s\t%(title)s";
+    let output = yt_dlp(&["--skip-download", "--ignore-no-formats-error", "--print", print], &url)?;
+    parse_upcoming(&output).ok_or_else(|| format!("yt-dlp knew nothing about {link}"))
+}
+
+/// What an offline YouTube channel's tile can show: its next scheduled
+/// stream, which its /live page leads to, or else its avatar.
+pub fn youtube_offline(channel: &str) -> Result<serde_json::Value, String> {
+    let live = channel_url("youtube", channel)?;
+    if let Some(next) = upcoming_video(&live).ok().filter(|next| next["upcoming"] == true) {
+        return Ok(next);
+    }
+    let page = live.trim_end_matches('/').trim_end_matches("/live").to_string();
+    let output = yt_dlp(&["--flat-playlist", "--playlist-items", "0", "-J"], &page)?;
+    parse_channel_page(&output).ok_or_else(|| format!("yt-dlp knew nothing about {channel}"))
+}
+
+fn yt_dlp(args: &[&str], url: &str) -> Result<Vec<u8>, String> {
+    let mut cmd = Command::new("yt-dlp");
+    cmd.args(["--no-update", "--no-warnings", "--encoding", "utf-8"]).args(args).arg(url);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let output = cmd.output().map_err(|e| format!("failed to run yt-dlp (is it installed / on PATH?): {e}"))?;
+    Ok(output.stdout)
+}
+
+/// A channel page's name and avatar (yt-dlp -J).
+fn parse_channel_page(json: &[u8]) -> Option<serde_json::Value> {
+    let page: serde_json::Value = serde_json::from_slice(json).ok()?;
+    let author = page["channel"].as_str().or(page["uploader"].as_str())?;
+    let avatar = page["thumbnails"].as_array()?.iter().find(|t| t["id"] == "avatar_uncropped").and_then(|t| t["url"].as_str());
+    Some(serde_json::json!({ "author": author, "avatar": avatar }))
+}
+
+fn parse_upcoming(stdout: &[u8]) -> Option<serde_json::Value> {
+    let stdout = String::from_utf8_lossy(stdout);
+    let mut fields = stdout.trim().splitn(6, '\t').map(|f| Some(f.trim()).filter(|f| !f.is_empty() && *f != "NA"));
+    let mut next = || fields.next().flatten();
+    let upcoming = next() == Some("is_upcoming");
+    let (author, channel_url, thumbnail) = (next(), next(), next());
+    let starts = next().and_then(|s| s.parse::<f64>().ok());
+    let title = next();
+    author.is_some().then(|| {
+        serde_json::json!({
+            "upcoming": upcoming,
+            "author": author,
+            "channelUrl": channel_url,
+            "thumbnail": thumbnail,
+            "starts": starts,
+            "title": title,
+        })
+    })
+}
+
 /// A channel's /live page: ask yt-dlp which video is live right now, so an
 /// offline channel is reported as offline (and rechecked) instead of mpv
 /// failing to open it and the tile reconnecting forever. mpv still gets a
@@ -253,6 +338,29 @@ mod tests {
     }
 
     #[test]
+    fn only_twitch_and_youtube_get_through() {
+        assert_eq!(channel_url("twitch", "https://clips.twitch.tv/Abc").unwrap(), "https://clips.twitch.tv/Abc");
+        assert_eq!(channel_url("youtube", "https://www.youtube.com/@x/live").unwrap(), "https://www.youtube.com/@x/live");
+        assert_eq!(channel_url("youtube", "@ホロライブ").unwrap(), "https://www.youtube.com/@ホロライブ/live");
+        assert!(channel_url("youtube", "http://127.0.0.1:8080/video.mkv").is_ok());
+        for (platform, channel) in [
+            ("twitch", "https://example.com/"),
+            ("twitch", "https://www.twitch.tv.example.com/x"),
+            ("twitch", "https://www.twitch.tv@example.com/x"),
+            ("youtube", "https://www.twitch.tv/x"),
+            ("youtube", "file:///C:/x"),
+            ("twitch", "https://youtu.be/abc"),
+            ("twitch", "x/../y"),
+            ("twitch", "--help"),
+            ("twitch", ""),
+            ("youtube", "@a/b"),
+            ("youtube", "@"),
+        ] {
+            assert!(channel_url(platform, channel).unwrap_err().starts_with(FATAL), "{platform} {channel}");
+        }
+    }
+
+    #[test]
     fn videos_are_not_checked_for_being_live() {
         for (platform, link) in [
             ("youtube", "https://www.youtube.com/watch?v=abc"),
@@ -290,6 +398,35 @@ mod tests {
         assert_eq!(other, "streamlink couldn't resolve x: Unable to open URL");
         assert!(err(parse_streamlink("x", 0, true, b"{}", b"")).contains("no URL"));
         assert!(err(parse_streamlink("x", 0, true, b"oops", b"")).contains("unreadable"));
+    }
+
+    #[test]
+    fn upcoming_video_details() {
+        let out = "is_upcoming\thololive  - VTuber Group\thttps://www.youtube.com/channel/UC1\thttps://i.ytimg.com/vi/a/maxresdefault.jpg\t1798704000\tAR#\ttab\n";
+        assert_eq!(
+            parse_upcoming(out.as_bytes()).unwrap(),
+            serde_json::json!({
+                "upcoming": true,
+                "author": "hololive  - VTuber Group",
+                "channelUrl": "https://www.youtube.com/channel/UC1",
+                "thumbnail": "https://i.ytimg.com/vi/a/maxresdefault.jpg",
+                "starts": 1798704000.0,
+                "title": "AR#\ttab",
+            })
+        );
+        let unknown = parse_upcoming(b"was_live\tName\tNA\tNA\tNA\tTitle").unwrap();
+        assert_eq!(unknown["upcoming"], false);
+        assert_eq!(unknown["thumbnail"], serde_json::Value::Null);
+        assert_eq!(unknown["starts"], serde_json::Value::Null);
+        assert_eq!(parse_upcoming(b""), None);
+    }
+
+    #[test]
+    fn channel_page_details() {
+        let page = br#"{"channel": "Ina", "thumbnails": [{"id": "0", "url": "https://yt3/banner"}, {"id": "avatar_uncropped", "url": "https://yt3/avatar"}]}"#;
+        assert_eq!(parse_channel_page(page).unwrap(), serde_json::json!({ "author": "Ina", "avatar": "https://yt3/avatar" }));
+        assert_eq!(parse_channel_page(br#"{"uploader": "Ina", "thumbnails": []}"#).unwrap()["avatar"], serde_json::Value::Null);
+        assert_eq!(parse_channel_page(b"not json"), None);
     }
 
     #[test]

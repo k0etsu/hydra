@@ -53,6 +53,8 @@ export function useRecent() {
   return { recent, remember };
 }
 
+const CHECKS_AT_ONCE = 3;
+
 export function useFavorites() {
   const favorites = reactive<Favorite[]>([]);
   const live = reactive(new Map<string, LiveState>());
@@ -94,12 +96,12 @@ export function useFavorites() {
     void persist();
   }
 
-  /** Checks every favorite in parallel (each check is a streamlink/yt-dlp
-   * run on its own host thread). Previous results stay visible meanwhile. */
-  function check(f: Favorite) {
+  /** Asks streamlink or yt-dlp whether a favorite is live. Previous results
+   * stay visible meanwhile. */
+  function check(f: Favorite): Promise<void> {
     const key = favoriteKey(f);
     if (!live.has(key)) live.set(key, { status: "checking" });
-    invoke<{ live: boolean; author?: string; title?: string }>("check_live", {
+    return invoke<{ live: boolean; author?: string; title?: string }>("check_live", {
       platform: f.platform,
       channel: f.channel,
     })
@@ -110,11 +112,30 @@ export function useFavorites() {
           void persist();
         }
       })
-      .catch(() => live.set(key, { status: "unknown" }));
+      .catch(() => {
+        live.set(key, { status: "unknown" });
+      });
   }
 
-  function refresh() {
-    favorites.forEach(check);
+  let refreshing = false;
+
+  /** Checks every favorite, a few at a time, so a long list isn't a burst of
+   * requests. One open in a tile (`tileFor`) already knows. */
+  async function refresh(tileFor: (f: Favorite) => TileState | undefined) {
+    if (refreshing) return;
+    refreshing = true;
+    const queue = favorites.filter((f) => {
+      const tile = tileFor(f);
+      if (tile?.status === "playing") live.set(favoriteKey(f), { status: "live", title: tile.title });
+      else if (tile?.status === "offline") live.set(favoriteKey(f), { status: "offline" });
+      else return true;
+      return false;
+    });
+    const checker = async () => {
+      for (let f = queue.shift(); f; f = queue.shift()) await check(f);
+    };
+    await Promise.all(Array.from({ length: CHECKS_AT_ONCE }, checker));
+    refreshing = false;
   }
 
   return { favorites, live, isFavorite, toggle, remove, refresh };
