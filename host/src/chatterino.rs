@@ -4,16 +4,32 @@
 //! the extension's message, which switches a /watching split to the channel.
 //! Stopping sends it an empty channel name, which a Chatterino that knows to
 //! empties /watching; 2.5.6 accepts it and changes nothing.
+//!
+//! The chat panel (T) is a split that Chatterino puts in Hydra's window, as
+//! a child window where the page leaves a see-through hole. Builds that know
+//! the extension's `popup` message with a parentWindowId do that, then say so
+//! with a WM_COPYDATA (window.rs); Hydra moves it from then on, and changes
+//! its channel with the WM_COPYDATA that Chatterino's embed mode takes.
 
 use std::io::Write;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::CloseHandle;
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
+use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetAncestor, IsChild, IsWindow, SendMessageTimeoutW, SetWindowPos, GA_PARENT, SMTO_ABORTIFHUNG,
+    SWP_ASYNCWINDOWPOS, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+    WM_COPYDATA,
+};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
@@ -22,6 +38,7 @@ use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_R
 use crate::commands::{arg, AppState};
 use crate::ipc::Bridge;
 use crate::streamlink::CREATE_NO_WINDOW;
+use crate::window;
 
 // Chatterino's browser extension: its exe passes on what this sends.
 const EXTENSION: &str = "chrome-extension://glknmaideaikkmemifbfkhnomoknepka/";
@@ -61,9 +78,175 @@ pub fn clear_chatterino(_state: &AppState, _bridge: &Bridge, _args: Value) -> Re
     Ok(Value::Null)
 }
 
+// The chat panel's window, once Chatterino has said which it is.
+static PANEL: AtomicIsize = AtomicIsize::new(0);
+// Only while asking for one, so no other window can claim to be it.
+static EXPECTING: AtomicBool = AtomicBool::new(false);
+// Where the page wants it, in client pixels: None while it's hidden.
+static PLACE: Mutex<Option<Place>> = Mutex::new(None);
+// One show_chatterino_panel at a time, so a second waits for the first's window.
+static SHOWING: Mutex<()> = Mutex::new(());
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+struct Place {
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+}
+
+impl Place {
+    fn is_sane(&self) -> bool {
+        const MAX: i32 = 1 << 14;
+        (1..=MAX).contains(&self.width)
+            && (1..=MAX).contains(&self.height)
+            && self.x.unsigned_abs() <= MAX as u32
+            && self.y.unsigned_abs() <= MAX as u32
+    }
+}
+
+/// The chat panel shows `channel`: Chatterino's split, put in the window the
+/// first time (starting Chatterino if it isn't running).
+pub fn show_chatterino_panel(_state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
+    let a: OpenArgs = arg(args)?;
+    if !is_login(&a.channel) {
+        return Err(format!("not a Twitch channel: {}", a.channel));
+    }
+    let _one = SHOWING.lock().unwrap_or_else(|e| e.into_inner());
+    let parent = window::main()?;
+    if let Some(panel) = panel(parent) {
+        return set_channel(panel, &a.channel).map(|_| Value::Null);
+    }
+    let exe = find_exe()?;
+    let name = exe.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let started = !is_running(&name);
+    if started {
+        Command::new(&exe).spawn().map_err(|e| format!("couldn't start Chatterino: {e}"))?;
+    }
+    // A Chatterino that's starting drops messages until it listens, so this
+    // asks again every 2 s.
+    let deadline = Instant::now() + Duration::from_secs(if started { 30 } else { 6 });
+    EXPECTING.store(true, Ordering::Release);
+    let shown = (|| {
+        while Instant::now() < deadline {
+            if is_running(&name) {
+                let mut message = json!({
+                    "action": "popup",
+                    "type": "twitch",
+                    "name": a.channel,
+                    "parentWindowId": (parent.0 as usize).to_string(),
+                });
+                if let Some(p) = *PLACE.lock().unwrap() {
+                    message["bounds"] = json!({ "x": p.x, "y": p.y, "width": p.width, "height": p.height });
+                }
+                send(&exe, &message)?;
+            }
+            let ask_again = Instant::now() + Duration::from_secs(2);
+            while Instant::now() < ask_again {
+                if panel(parent).is_some() {
+                    return Ok(());
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+        Err("Chatterino didn't put its chat in Hydra's window. That takes a Chatterino build that can embed a split".to_string())
+    })();
+    EXPECTING.store(false, Ordering::Release);
+    shown.map(|_| Value::Null)
+}
+
+#[derive(Deserialize)]
+struct PlaceArgs {
+    place: Option<Place>,
+}
+
+/// Where the chat panel goes, or null to hide it.
+pub fn place_chatterino_panel(_state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
+    let a: PlaceArgs = arg(args)?;
+    if a.place.is_some_and(|p| !p.is_sane()) {
+        return Err("bad place".into());
+    }
+    *PLACE.lock().unwrap() = a.place;
+    if let Some(panel) = panel(window::main()?) {
+        apply_place(panel);
+    }
+    Ok(Value::Null)
+}
+
+/// Takes the chat panel out of the window.
+pub fn close_chatterino_panel(_state: &AppState, _bridge: &Bridge, _args: Value) -> Result<Value, String> {
+    let parent = window::main()?;
+    let Some(panel) = panel(parent) else { return Ok(Value::Null) };
+    PANEL.store(0, Ordering::Release);
+    unsafe {
+        let _ = SetWindowPos(panel, None, 0, 0, 0, 0, SWP_ASYNCWINDOWPOS | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE | SWP_HIDEWINDOW);
+    }
+    let exe = find_exe()?;
+    send(&exe, &json!({ "action": "close-popup", "parentWindowId": (parent.0 as usize).to_string() }))?;
+    Ok(Value::Null)
+}
+
+/// Chatterino's word that `child` is the split it put in `parent` (window.rs).
+pub fn panel_created(parent: HWND, child: HWND) {
+    if !EXPECTING.load(Ordering::Acquire) || unsafe { GetAncestor(child, GA_PARENT) } != parent {
+        return;
+    }
+    PANEL.store(child.0 as isize, Ordering::Release);
+    apply_place(child);
+}
+
+/// The chat panel's text box keeps the keyboard until the page is clicked.
+pub fn take_back_focus(parent: HWND) {
+    let Some(panel) = panel(parent) else { return };
+    unsafe {
+        let focus = GetFocus();
+        if focus == panel || IsChild(panel, focus).as_bool() {
+            let _ = SetFocus(Some(parent));
+        }
+    }
+}
+
+/// The panel's window, if it's still there: Chatterino may have closed it.
+fn panel(parent: HWND) -> Option<HWND> {
+    let panel = HWND(PANEL.load(Ordering::Acquire) as *mut _);
+    let alive = !panel.is_invalid() && unsafe { IsWindow(Some(panel)).as_bool() && GetAncestor(panel, GA_PARENT) == parent };
+    alive.then_some(panel)
+}
+
+// Async: Chatterino's thread does the moving, so a busy Chatterino can't
+// hold up Hydra's.
+fn apply_place(panel: HWND) {
+    let flags = SWP_ASYNCWINDOWPOS | SWP_NOACTIVATE | SWP_NOZORDER;
+    unsafe {
+        let _ = match *PLACE.lock().unwrap() {
+            Some(p) => SetWindowPos(panel, None, p.x, p.y, p.width, p.height, flags | SWP_SHOWWINDOW),
+            None => SetWindowPos(panel, None, 0, 0, 0, 0, flags | SWP_NOMOVE | SWP_NOSIZE | SWP_HIDEWINDOW),
+        };
+    }
+}
+
+/// What Chatterino's embed mode takes to change its split's channel.
+fn set_channel(panel: HWND, channel: &str) -> Result<(), String> {
+    let message = json!({ "type": "set-channel", "provider": "twitch", "channel-name": channel }).to_string();
+    let data = COPYDATASTRUCT { dwData: 0, cbData: message.len() as u32, lpData: message.as_ptr() as *mut _ };
+    let sent = unsafe {
+        SendMessageTimeoutW(panel, WM_COPYDATA, WPARAM(0), LPARAM(&data as *const _ as isize), SMTO_ABORTIFHUNG, 2000, None)
+    };
+    if sent.0 == 0 {
+        return Err("Chatterino didn't answer".into());
+    }
+    Ok(())
+}
+
 /// What the extension sends when a Twitch tab is selected: /watching
 /// switches to `channel`.
 fn select(exe: &std::path::Path, channel: &str) -> Result<(), String> {
+    // It only checks that winId is there, unless asked to attach a window.
+    send(exe, &json!({ "action": "select", "type": "twitch", "name": channel, "winId": "hydra" }))
+}
+
+/// A message to the running Chatterino, the way its browser extension sends one.
+fn send(exe: &std::path::Path, message: &Value) -> Result<(), String> {
     let mut host = Command::new(exe)
         .arg(EXTENSION)
         .stdin(Stdio::piped())
@@ -71,8 +254,6 @@ fn select(exe: &std::path::Path, channel: &str) -> Result<(), String> {
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
         .map_err(|e| format!("couldn't reach Chatterino: {e}"))?;
-    // It only checks that winId is there, unless asked to attach a window.
-    let message = json!({ "action": "select", "type": "twitch", "name": channel, "winId": "hydra" });
     let sent = host.stdin.take().unwrap().write_all(&framed(&message.to_string()));
     // Done once its input ends, which dropping it above did.
     let _ = host.wait();
@@ -155,6 +336,19 @@ mod tests {
         let manifest = r#"{"name":"com.chatterino.chatterino","path":"C:/Program Files/Chatterino/chatterino.exe"}"#;
         assert_eq!(exe_in_manifest(manifest), Some(PathBuf::from("C:/Program Files/Chatterino/chatterino.exe")));
         assert_eq!(exe_in_manifest("{}"), None);
+    }
+
+    #[test]
+    fn only_takes_sensible_places() {
+        assert!(Place { x: 0, y: 30, width: 340, height: 700 }.is_sane());
+        for p in [
+            Place { x: 0, y: 0, width: 0, height: 700 },
+            Place { x: 0, y: 0, width: 340, height: -1 },
+            Place { x: 0, y: 0, width: 100_000, height: 700 },
+            Place { x: i32::MIN, y: 0, width: 340, height: 700 },
+        ] {
+            assert!(!p.is_sane(), "{p:?}");
+        }
     }
 
     #[test]

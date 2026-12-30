@@ -21,6 +21,7 @@ export function useShortcuts(
     spotlight: () => boolean;
     toggleSpotlight: () => void;
     toggleChat: (id: string | null) => void;
+    toggleChatPanel: (id: string | null) => void;
     focusAddBox: () => void;
   }
 ) {
@@ -108,7 +109,8 @@ export function useShortcuts(
         app.toggleSpotlight();
         break;
       case "t":
-        app.toggleChat(selected);
+        if (e.shiftKey) app.toggleChat(selected);
+        else app.toggleChatPanel(selected);
         break;
       case "?":
         app.shortcutsOpen.value = true;

@@ -158,7 +158,8 @@ Press `?` in Hydra to see them all, mouse actions included.
 |---|---|
 | `M` | Mute or unmute the selected tile (it stays selected) |
 | `C` | Turn the selected tile's audio compressor on or off |
-| `T` | Show the selected tile's Twitch chat in [Chatterino](https://chatterino.com), and each Twitch tile's you select after it; `T` again stops. If Chatterino isn't running, it starts with the channel's tab; once it is, a split you've set to `/watching` follows the tile you select. Stopping asks Chatterino to empty `/watching`, which only Chatterino builds that support it do; others keep the last channel |
+| `T` | Show the selected tile's Twitch chat in a panel at the right of the window, and each Twitch tile's you select after it; `T` again hides it. Drag the panel's left edge to make it wider or narrower. The chat is a split from [Chatterino](https://chatterino.com), which starts if it isn't running. It takes a Chatterino build that can embed a split in another window |
+| `Shift`+`T` | Show the selected tile's Twitch chat in Chatterino's own window, and each Twitch tile's you select after it; `Shift`+`T` again stops. If Chatterino isn't running, it starts with the channel's tab; once it is, a split you've set to `/watching` follows the tile you select. Stopping asks Chatterino to empty `/watching`, which only Chatterino builds that support it do; others keep the last channel |
 | `F` | Fullscreen the selected tile (fills the monitor); `F` again to go back |
 | `D` | The selected tile fills the window, below the title bar; `D` again to go back |
 | `S` | Switch between the grid and one big tile (the selected one) with the others in a strip along the bottom. Clicking a tile in the strip swaps it with the big one |
@@ -425,7 +426,7 @@ streamlink, yt-dlp and Deno are what run; copies installed on the PC are the fal
 | `host/src/webview.rs` | Hosting WebView2: mouse, cursor, focus, links dropped in |
 | `host/src/ipc.rs`, `src/bridge.ts` | Messages between the page and the host; the list of commands |
 | `host/src/commands.rs` | Commands for tiles |
-| `host/src/chatterino.rs` | Opening a channel's chat in Chatterino |
+| `host/src/chatterino.rs` | Opening a channel's chat in Chatterino, and putting its split in the chat panel |
 | `host/src/data.rs` | Hydra's files, and the commands for them |
 | `host/src/player.rs` | A tile's player: mpv's settings, events and controls |
 | `host/src/gpu_video.rs`, `host/src/gl.rs` | GPU renderer; its OpenGL context |
@@ -443,7 +444,7 @@ streamlink, yt-dlp and Deno are what run; copies installed on the PC are the fal
 | `src/links.ts` | Web links for tiles |
 | `src/useFavorites.ts` | Favorites and live checks |
 | `src/useSettings.ts`, `src/useUpdates.ts` | App-wide settings; the update check |
-| `src/components/` | Title bar (`AddStreamBar.vue`), tile grid, tiles (`Tile.vue`, with the video in `GpuVideo.vue` or `SwVideo.vue`), hover controls, favorites panel, settings dialog |
+| `src/components/` | Title bar (`AddStreamBar.vue`), tile grid, tiles (`Tile.vue`, with the video in `GpuVideo.vue` or `SwVideo.vue`), hover controls, favorites panel, chat panel (`ChatterinoPanel.vue`), settings dialog |
 | `scripts/` | Fetching pinned binaries, packaging, smoke test and benchmark (`scripts/test/`) |
 
 ### Limitations

@@ -11,6 +11,8 @@ use windows::Win32::Graphics::Gdi::{
     MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::SystemServices::{MK_LBUTTON, MK_MBUTTON, MK_RBUTTON};
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -18,7 +20,7 @@ use crate::commands::{arg, AppState};
 use crate::host::{self, WM_APP_DRAIN};
 use crate::ipc::{Bridge, WINDOW_CHANNEL_ID};
 use crate::webview::{self, WM_APP_CURSOR, WM_MOUSELEAVE};
-use crate::data;
+use crate::{chatterino, data};
 
 const CLASS_NAME: &str = "HydraMainWindow";
 
@@ -255,17 +257,52 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             webview::apply_cursor();
             return LRESULT(1);
         }
+        WM_COPYDATA => {
+            if let Some(child) = created_window(wparam, lparam) {
+                chatterino::panel_created(hwnd, child);
+            }
+            return LRESULT(1);
+        }
         WM_MOUSELEAVE => webview::mouse_left(hwnd),
         WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP
         | WM_MBUTTONDOWN | WM_MBUTTONUP | WM_MOUSEWHEEL => {
             if msg == WM_MOUSEMOVE {
                 webview::track_mouse_leave(hwnd);
             }
+            // Held through a drag, which would otherwise end where the
+            // pointer crosses into the chat panel (Chatterino's window).
+            const BUTTONS: usize = (MK_LBUTTON.0 | MK_RBUTTON.0 | MK_MBUTTON.0) as usize;
+            match msg {
+                WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => unsafe {
+                    chatterino::take_back_focus(hwnd);
+                    SetCapture(hwnd);
+                },
+                WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP if wparam.0 & BUTTONS == 0 => unsafe {
+                    let _ = ReleaseCapture();
+                },
+                _ => {}
+            }
             webview::forward_mouse_input(hwnd, msg, wparam, lparam);
         }
         _ => {}
     }
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+}
+
+/// Chatterino's {"type": "created-window", "window-id": "<its HWND>"},
+/// which it sends from that window once it's in ours.
+fn created_window(wparam: WPARAM, lparam: LPARAM) -> Option<HWND> {
+    let data = unsafe { (lparam.0 as *const windows::Win32::System::DataExchange::COPYDATASTRUCT).as_ref()? };
+    if data.lpData.is_null() || data.cbData > 4096 {
+        return None;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(data.lpData as *const u8, data.cbData as usize) };
+    let message: Value = serde_json::from_slice(bytes.strip_suffix(b"\0").unwrap_or(bytes)).ok()?;
+    if message["type"] != "created-window" {
+        return None;
+    }
+    let id: usize = message["window-id"].as_str()?.parse().ok()?;
+    (id != 0 && id == wparam.0).then_some(HWND(id as *mut _))
 }
 
 fn app_icon(hinstance: HINSTANCE, cx: SYSTEM_METRICS_INDEX, cy: SYSTEM_METRICS_INDEX) -> HICON {

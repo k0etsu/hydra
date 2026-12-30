@@ -23,6 +23,8 @@ export function useTileMenu(
     isFavorite: (tile: TileState) => boolean | null;
     chatFollowing: Ref<boolean>;
     toggleChat: (id: string) => void;
+    chatPanelOpen: Ref<boolean>;
+    toggleChatPanel: (id: string) => void;
   }
 ) {
   const menu = ref<{ id: string; x: number; y: number } | null>(null);
@@ -108,8 +110,10 @@ export function useTileMenu(
     if (urlAt) items.push({ label: "Copy link at current time", run: () => copyLink(id, urlAt) });
     const channel = favoriteFor(tile);
     if (video && channel) items.push({ label: "Open channel's live stream", run: () => app.openFavorite(channel) });
-    if (app.chatFollowing.value) items.push({ label: "Stop Chatterino following", keys: "T", run: () => app.toggleChat(id) });
-    else if (twitchChannel(tile)) items.push({ label: "Chat in Chatterino", keys: "T", run: () => app.toggleChat(id) });
+    if (app.chatPanelOpen.value) items.push({ label: "Hide the chat", keys: "T", run: () => app.toggleChatPanel(id) });
+    else if (twitchChannel(tile)) items.push({ label: "Show the chat", keys: "T", run: () => app.toggleChatPanel(id) });
+    if (app.chatFollowing.value) items.push({ label: "Stop Chatterino following", keys: "Shift+T", run: () => app.toggleChat(id) });
+    else if (twitchChannel(tile)) items.push({ label: "Follow in Chatterino", keys: "Shift+T", run: () => app.toggleChat(id) });
 
     if (channel) {
       items.push({

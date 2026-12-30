@@ -115,6 +115,9 @@ fn lookup_command(cmd: &str) -> Option<CommandFn> {
         "open_url" => commands::open_url,
         "open_chatterino" => chatterino::open_chatterino,
         "clear_chatterino" => chatterino::clear_chatterino,
+        "show_chatterino_panel" => chatterino::show_chatterino_panel,
+        "place_chatterino_panel" => chatterino::place_chatterino_panel,
+        "close_chatterino_panel" => chatterino::close_chatterino_panel,
         "save_settings" => data::save_settings,
         "load_favorites" => data::load_favorites,
         "save_favorites" => data::save_favorites,
@@ -141,7 +144,8 @@ fn lookup_command(cmd: &str) -> Option<CommandFn> {
 
 /// Commands that wait on another program (streamlink, yt-dlp, the shell, Chatterino).
 fn is_slow(cmd: &str) -> bool {
-    matches!(cmd, "add_stream" | "reload_stream" | "check_live" | "open_url" | "open_data_folder" | "open_chatterino" | "clear_chatterino")
+    matches!(cmd, "add_stream" | "reload_stream" | "check_live" | "open_url" | "open_data_folder" | "open_chatterino" | "clear_chatterino"
+        | "show_chatterino_panel" | "close_chatterino_panel")
 }
 
 /// Runs a command from the page off this thread, which has the window to

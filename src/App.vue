@@ -13,6 +13,7 @@ import { Channel } from "./bridge";
 import { useShortcuts } from "./useShortcuts";
 import { useTileMenu } from "./useTileMenu";
 import { useChatterino } from "./useChatterino";
+import ChatterinoPanel from "./components/ChatterinoPanel.vue";
 import { useUpdates } from "./useUpdates";
 import { placeAllVideos } from "./video";
 import { favoriteFor, favoriteKey, useFavorites, useRecent } from "./useFavorites";
@@ -162,7 +163,7 @@ function playVideo(id: string) {
   void togglePause(id);
 }
 
-const chat = useChatterino(tileActions);
+const chat = useChatterino(tileActions, fillsMonitor);
 
 const { menu, menuItems } = useTileMenu(tileActions, {
   settings,
@@ -175,6 +176,8 @@ const { menu, menuItems } = useTileMenu(tileActions, {
   isFavorite: favs.isFavorite,
   chatFollowing: chat.following,
   toggleChat: chat.toggle,
+  chatPanelOpen: chat.panel.open,
+  toggleChatPanel: chat.panel.toggle,
 });
 
 const addBar = ref<InstanceType<typeof AddStreamBar>>();
@@ -198,6 +201,7 @@ useShortcuts(tileActions, {
   spotlight: () => settings.spotlight,
   toggleSpotlight,
   toggleChat: chat.toggle,
+  toggleChatPanel: chat.panel.toggle,
   focusAddBox: () => void focusAddBox(),
 });
 
@@ -354,6 +358,7 @@ watch(
       @toggle-favorites="favoritesOpen = !favoritesOpen"
       @open-settings="settingsOpen = true"
     />
+    <div class="body">
     <div class="grid-area">
       <FavoritesPanel
         v-if="favoritesOpen"
@@ -404,6 +409,16 @@ watch(
         @volume="tileActions.setVolume"
         @drag-reorder="tileActions.swap"
       />
+    </div>
+    <ChatterinoPanel
+      v-if="chat.panel.visible.value"
+      :label="chat.panel.channel.value"
+      :message="chat.panel.message.value"
+      :hidden="settingsOpen || shortcutsOpen"
+      :width="settings.chatWidth"
+      @resize="(chatWidth) => updateSettings({ chatWidth })"
+      @close="chat.panel.toggle(null)"
+    />
     </div>
     <ContextMenu
       v-if="menu && menuItems.length"
@@ -459,10 +474,16 @@ body {
   height: 100vh;
 }
 
+.body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
 .grid-area {
   position: relative;
   flex: 1;
-  min-height: 0;
+  min-width: 0;
 }
 
 .drop-hint {
