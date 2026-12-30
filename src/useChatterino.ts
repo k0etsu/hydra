@@ -35,6 +35,7 @@ export function useChatterino(tiles: ReturnType<typeof useTiles>) {
     if (following.value) {
       following.value = false;
       if (id) tiles.flashText(id, "Chatterino stopped following");
+      invoke("clear_chatterino").catch((e) => logError("clear_chatterino failed", e));
       return;
     }
     if (!id) return;

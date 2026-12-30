@@ -2,6 +2,8 @@
 //! takes no orders while it runs, except from its browser extension, so: if
 //! it isn't running, it starts with the channel's tab; if it is, Hydra sends
 //! the extension's message, which switches a /watching split to the channel.
+//! Stopping sends it an empty channel name, which a Chatterino that knows to
+//! empties /watching; 2.5.6 accepts it and changes nothing.
 
 use std::io::Write;
 use std::os::windows::process::CommandExt;
@@ -45,7 +47,24 @@ pub fn open_chatterino(_state: &AppState, _bridge: &Bridge, args: Value) -> Resu
             .map_err(|e| format!("couldn't start Chatterino: {e}"))?;
         return Ok(json!("started"));
     }
-    let mut host = Command::new(&exe)
+    select(&exe, &a.channel)?;
+    Ok(json!("watching"))
+}
+
+/// Empties the /watching split of the Chatterino that's running, if one is.
+pub fn clear_chatterino(_state: &AppState, _bridge: &Bridge, _args: Value) -> Result<Value, String> {
+    let exe = find_exe()?;
+    let name = exe.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if is_running(&name) {
+        select(&exe, "")?;
+    }
+    Ok(Value::Null)
+}
+
+/// What the extension sends when a Twitch tab is selected: /watching
+/// switches to `channel`.
+fn select(exe: &std::path::Path, channel: &str) -> Result<(), String> {
+    let mut host = Command::new(exe)
         .arg(EXTENSION)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -53,12 +72,11 @@ pub fn open_chatterino(_state: &AppState, _bridge: &Bridge, args: Value) -> Resu
         .spawn()
         .map_err(|e| format!("couldn't reach Chatterino: {e}"))?;
     // It only checks that winId is there, unless asked to attach a window.
-    let message = json!({ "action": "select", "type": "twitch", "name": a.channel, "winId": "hydra" });
+    let message = json!({ "action": "select", "type": "twitch", "name": channel, "winId": "hydra" });
     let sent = host.stdin.take().unwrap().write_all(&framed(&message.to_string()));
     // Done once its input ends, which dropping it above did.
     let _ = host.wait();
-    sent.map_err(|e| format!("couldn't reach Chatterino: {e}"))?;
-    Ok(json!("watching"))
+    sent.map_err(|e| format!("couldn't reach Chatterino: {e}"))
 }
 
 fn is_login(name: &str) -> bool {
