@@ -247,6 +247,25 @@ async function run(name, env) {
       await app.until(`!${q(".chat")}`, "the chat panel to go");
       assert.equal(await app.evaluate(gridWidth), before);
     },
+    async "switching to Chatterino's chat closes the chat"() {
+      const flip = async () => {
+        await app.click('[title="Settings"]');
+        await app.until(q(".dialog"), "Settings");
+        await app.evaluate(`[...document.querySelectorAll(".toggle-row")].find((r) => r.innerText.includes("Chat from Chatterino")).querySelector("input").id = "chat-in-chatterino"`);
+        await app.click("#chat-in-chatterino");
+        await app.key("Escape");
+        await app.until(`!${q(".dialog")}`, "Settings to close");
+        await sleep(300);
+      };
+      await app.key("t");
+      await app.until(q(".chat"), "the chat panel");
+      await flip();
+      await app.until(`!${q(".chat")}`, "the chat panel to go");
+      assert.equal(app.dataFile("settings.json").chatOpen, false);
+      assert.equal(app.dataFile("settings.json").chatInChatterino, true);
+      await flip();
+      assert.equal(app.dataFile("settings.json").chatInChatterino, false);
+    },
     async "removing a tile saves the layout"() {
       await app.click(`${L} [title="Remove tile"]`);
       await app.until(`!${q(L)}`, "the tile to go");

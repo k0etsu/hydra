@@ -12,6 +12,8 @@ import { tell } from "./log";
 import { Channel } from "./bridge";
 import { useShortcuts } from "./useShortcuts";
 import { useTileMenu } from "./useTileMenu";
+import { useChatterino } from "./useChatterino";
+import ChatterinoPanel from "./components/ChatterinoPanel.vue";
 import { useUpdates } from "./useUpdates";
 import { useChat } from "./useChat";
 import ChatPanel from "./components/ChatPanel.vue";
@@ -49,6 +51,7 @@ function showShortcuts() {
 
 function changeSettings(changes: Partial<Settings>) {
   const before = settings.maxHeight;
+  if (changes.chatInChatterino !== undefined && changes.chatInChatterino !== settings.chatInChatterino) resetChat();
   updateSettings(changes);
   if (changes.maxHeight !== undefined) tileActions.applyDefaultQuality(before, changes.maxHeight);
   if (changes.defaultVolume !== undefined) void tileActions.applyDefaultVolume(changes.defaultVolume);
@@ -164,6 +167,25 @@ function playVideo(id: string) {
 }
 
 const chat = useChat(tileActions, settings, updateSettings, fillsMonitor);
+const chatterino = useChatterino(tileActions, fillsMonitor);
+
+// T: the chat panel, with the sites' own chat, or Chatterino's if Settings
+// says so. Shift+T, Chatterino's /watching following tiles, only then.
+const chatPanelOpen = computed(() => (settings.chatInChatterino ? chatterino.panel.open.value : settings.chatOpen));
+function toggleChatPanel(id: string | null) {
+  if (settings.chatInChatterino) chatterino.panel.toggle(id);
+  else chat.toggle();
+}
+function toggleFollow(id: string | null) {
+  if (settings.chatInChatterino) chatterino.toggle(id);
+}
+/** Closes the chat panel and stops Chatterino following, for a switch
+ * between the two kinds of chat. */
+function resetChat() {
+  if (settings.chatOpen) updateSettings({ chatOpen: false });
+  if (chatterino.panel.open.value) chatterino.panel.toggle(null);
+  if (chatterino.following.value) chatterino.toggle(null);
+}
 
 const { menu, menuItems } = useTileMenu(tileActions, {
   settings,
@@ -174,8 +196,11 @@ const { menu, menuItems } = useTileMenu(tileActions, {
   openFavorite,
   toggleFavorite,
   isFavorite: favs.isFavorite,
-  chatOpen: () => settings.chatOpen,
-  toggleChat: () => chat.toggle(),
+  chatInChatterino: () => settings.chatInChatterino,
+  chatFollowing: chatterino.following,
+  toggleChat: toggleFollow,
+  chatPanelOpen,
+  toggleChatPanel,
 });
 
 const addBar = ref<InstanceType<typeof AddStreamBar>>();
@@ -198,7 +223,8 @@ useShortcuts(tileActions, {
   setFullscreen,
   spotlight: () => settings.spotlight,
   toggleSpotlight,
-  toggleChat: () => chat.toggle(),
+  toggleChat: toggleFollow,
+  toggleChatPanel,
   focusAddBox: () => void focusAddBox(),
 });
 
@@ -415,6 +441,15 @@ watch(
       :width="settings.chatWidth"
       @resize="(chatWidth) => updateSettings({ chatWidth })"
       @close="chat.toggle()"
+    />
+    <ChatterinoPanel
+      v-else-if="chatterino.panel.visible.value"
+      :label="chatterino.panel.channel.value"
+      :message="chatterino.panel.message.value"
+      :hidden="settingsOpen || shortcutsOpen"
+      :width="settings.chatWidth"
+      @resize="(chatWidth) => updateSettings({ chatWidth })"
+      @close="chatterino.panel.toggle(null)"
     />
     </div>
     <ContextMenu

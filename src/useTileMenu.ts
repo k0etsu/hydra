@@ -4,6 +4,7 @@ import { isRecording, pageUrl, pageUrlAtPosition } from "./links";
 import { logError, tell } from "./log";
 import { pickHeight, qualityChoices } from "./quality";
 import type { Favorite, TileState } from "./types";
+import { panelChat, twitchChannel } from "./useChatterino";
 import { favoriteFor } from "./useFavorites";
 import type { Settings } from "./useSettings";
 import type { useTiles } from "./useTiles";
@@ -20,8 +21,11 @@ export function useTileMenu(
     openFavorite: (favorite: Favorite) => void;
     toggleFavorite: (id: string) => void;
     isFavorite: (tile: TileState) => boolean | null;
-    chatOpen: () => boolean;
-    toggleChat: () => void;
+    chatInChatterino: () => boolean;
+    chatFollowing: Ref<boolean>;
+    toggleChat: (id: string) => void;
+    chatPanelOpen: Ref<boolean>;
+    toggleChatPanel: (id: string) => void;
   }
 ) {
   const menu = ref<{ id: string; x: number; y: number } | null>(null);
@@ -94,8 +98,6 @@ export function useTileMenu(
       });
     }
 
-    items.push({ label: app.chatOpen() ? "Hide chat" : "Show chat", keys: "T", run: () => app.toggleChat() });
-
     const url = pageUrl(tile);
     items.push(
       {
@@ -109,6 +111,11 @@ export function useTileMenu(
     if (urlAt) items.push({ label: "Copy link at current time", run: () => copyLink(id, urlAt) });
     const channel = favoriteFor(tile);
     if (video && channel) items.push({ label: "Open channel's live stream", run: () => app.openFavorite(channel) });
+    const inChatterino = app.chatInChatterino();
+    if (app.chatPanelOpen.value) items.push({ label: "Hide chat", keys: "T", run: () => app.toggleChatPanel(id) });
+    else if (!inChatterino || panelChat(tile)) items.push({ label: "Show chat", keys: "T", run: () => app.toggleChatPanel(id) });
+    if (app.chatFollowing.value) items.push({ label: "Stop Chatterino following", keys: "Shift+T", run: () => app.toggleChat(id) });
+    else if (inChatterino && twitchChannel(tile)) items.push({ label: "Follow in Chatterino", keys: "Shift+T", run: () => app.toggleChat(id) });
 
     const favorable = channel && !isRecording(tile);
     if (favorable) {

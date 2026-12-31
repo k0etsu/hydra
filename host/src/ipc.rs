@@ -10,7 +10,7 @@ use std::sync::{mpsc, Arc};
 use serde_json::json;
 
 use crate::commands::{self, AppState};
-use crate::{chat, data, webview, window};
+use crate::{chat, chatterino, data, webview, window};
 
 /// The channel for changes of the window's size, position and scale. The
 /// page's own start at 1.
@@ -115,6 +115,11 @@ fn lookup_command(cmd: &str) -> Option<CommandFn> {
         "open_url" => commands::open_url,
         "chat_memory" => chat::chat_memory,
         "still_running" => chat::still_running,
+        "open_chatterino" => chatterino::open_chatterino,
+        "clear_chatterino" => chatterino::clear_chatterino,
+        "show_chatterino_panel" => chatterino::show_chatterino_panel,
+        "place_chatterino_panel" => chatterino::place_chatterino_panel,
+        "close_chatterino_panel" => chatterino::close_chatterino_panel,
         "download_update" => crate::update::download_update,
         "apply_update" => crate::update::apply_update,
         "save_settings" => data::save_settings,
@@ -143,9 +148,13 @@ fn lookup_command(cmd: &str) -> Option<CommandFn> {
     })
 }
 
-/// Commands that wait on another program (streamlink, yt-dlp, the shell).
+/// Commands that wait on another program (streamlink, yt-dlp, the shell, Chatterino).
 fn is_slow(cmd: &str) -> bool {
-    matches!(cmd, "add_stream" | "reload_stream" | "check_live" | "upcoming_video" | "youtube_offline" | "open_url" | "open_data_folder" | "download_update" | "chat_memory")
+    matches!(
+        cmd,
+        "add_stream" | "reload_stream" | "check_live" | "upcoming_video" | "youtube_offline" | "open_url" | "open_data_folder"
+            | "download_update" | "open_chatterino" | "clear_chatterino" | "show_chatterino_panel" | "close_chatterino_panel" | "chat_memory"
+    )
 }
 
 /// Runs a command from the page off this thread, which has the window to

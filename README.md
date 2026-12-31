@@ -164,6 +164,7 @@ Press `?` in Hydra to see them all, mouse actions included.
 |---|---|
 | `M` | Mute or unmute the selected tile (it stays selected) |
 | `C` | Turn the selected tile's audio compressor on or off |
+| `Shift`+`T` | With **Chat from Chatterino** on (see [Chat](#chat)): show the selected tile's Twitch chat in Chatterino's own window, and each Twitch tile's you select after it; `Shift`+`T` again stops. If Chatterino isn't running, it starts with the channel's tab; once it is, a split you've set to `/watching` follows the tile you select. Stopping asks Chatterino to empty `/watching`, which only Chatterino builds that support it do; others keep the last channel |
 | `F` | Fullscreen the selected tile (fills the monitor); `F` again to go back |
 | `D` | The selected tile fills the window, below the title bar; `D` again to go back |
 | `T` | Show or hide the chat panel (see [Chat](#chat)) |
@@ -190,6 +191,25 @@ Twitch's and YouTube's chats are known to take more and more memory the longer t
 Hydra keeps only one loaded, none while the panel is closed or a tile is fullscreen, and checks
 the chat's memory every minute. Once it has twice what it took at first (and at least 500 MB),
 the chat starts over in a fresh process, which takes a few seconds.
+
+#### Chat from Chatterino
+
+With **Chat from Chatterino** on in Settings, the panel shows a split from
+[Chatterino](https://chatterino.com) instead, which starts if it isn't running, and `Shift`+`T`
+works. It takes a Chatterino build that can embed a split in another window. Turning it on or off
+closes the chat, and Chatterino stops following.
+
+YouTube chat there comes from a Chatterino plugin that comes with Hydra. To install it:
+
+1. Copy the `chatterino\hydra-youtube-chat` folder from Hydra's folder into Chatterino's `Plugins`
+   folder (`%APPDATA%\Chatterino2\Plugins`).
+2. In Chatterino's settings, under **Plugins**, turn on plugins, then enable **Hydra YouTube chat**
+   and allow what it asks for: network access (to read the chat) and reading its own folder (where
+   Hydra says which chat to show).
+
+The plugin's split is named `hydra_youtube_chat`, since Chatterino embeds only Twitch channels. While
+the channel isn't live, the panel says so and the chat shows once it is; the chat of a finished stream
+isn't shown. Copy the folder again after updating Hydra.
 
 ### Favorites
 
@@ -456,6 +476,8 @@ streamlink, yt-dlp and Deno are what run; copies installed on the PC are the fal
 | `host/src/ipc.rs`, `src/bridge.ts` | Messages between the page and the host; the list of commands |
 | `host/src/commands.rs` | Commands for tiles |
 | `host/src/chat.rs` | How much memory the chat takes |
+| `host/src/chatterino.rs` | Opening a channel's chat in Chatterino, and putting its split in the chat panel |
+| `chatterino-plugin/` | The Chatterino plugin that shows YouTube chat in the chat panel's split |
 | `host/src/data.rs` | Hydra's files, and the commands for them |
 | `host/src/player.rs` | A tile's player: mpv's settings, events and controls |
 | `host/src/gpu_video.rs`, `host/src/gl.rs` | GPU renderer; its OpenGL context |
@@ -474,14 +496,13 @@ streamlink, yt-dlp and Deno are what run; copies installed on the PC are the fal
 | `src/useFavorites.ts` | Favorites and live checks |
 | `src/useSettings.ts`, `src/useUpdates.ts` | App-wide settings; the update check and updating |
 | `host/src/update.rs` | Updating in place: download, check, unpack, swap on restart |
-| `src/components/` | Title bar (`AddStreamBar.vue`), tile grid, tiles (`Tile.vue`, with the video in `GpuVideo.vue` or `SwVideo.vue`), hover controls, favorites panel, settings dialog |
+| `src/components/` | Title bar (`AddStreamBar.vue`), tile grid, tiles (`Tile.vue`, with the video in `GpuVideo.vue` or `SwVideo.vue`), hover controls, favorites panel, chat panel (`ChatPanel.vue`, or `ChatterinoPanel.vue` for Chatterino's), settings dialog |
 | `scripts/` | Fetching pinned binaries, packaging, smoke test and benchmark (`scripts/test/`) |
 
 ### Limitations
 
 - Windows only, 64-bit only.
 - Twitch and YouTube only.
-- No chat.
 
 ## License
 

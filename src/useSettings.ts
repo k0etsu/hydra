@@ -18,6 +18,8 @@ export interface Settings {
   spotlight: boolean;
   /** The chat panel (T) and its width in pixels. */
   chatOpen: boolean;
+  /** The chat panel shows Chatterino's split, not the sites' own chat. */
+  chatInChatterino: boolean;
   chatWidth: number;
   /** Look for a newer release once a day (useUpdates.ts). */
   checkUpdates: boolean;
@@ -37,6 +39,7 @@ export function useSettings() {
     pauseOnLeave: false,
     spotlight: false,
     chatOpen: false,
+    chatInChatterino: false,
     chatWidth: 340,
     checkUpdates: true,
     skippedVersion: null,

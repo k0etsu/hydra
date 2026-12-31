@@ -5,6 +5,7 @@
 //   release/hydra/ui/                    built frontend (dist/)
 //   release/hydra/resources/libmpv-2.dll
 //   release/hydra/tools/                 streamlink, yt-dlp, Deno (fetch-tools.mjs)
+//   release/hydra/chatterino/hydra-youtube-chat/  the Chatterino plugin for YouTube chat
 //   release/hydra/LICENSE.txt, THIRD_PARTY_NOTICES.md
 //   release/hydra/THIRD_PARTY_LICENSES.txt  license texts (licenses.mjs)
 //
@@ -21,6 +22,7 @@ const sources = {
   ui: join(root, "dist"),
   dll: join(root, "host", "resources", "libmpv-2.dll"),
   tools: join(root, "host", "tools"),
+  plugin: join(root, "chatterino-plugin"),
   license: join(root, "LICENSE"),
   notices: join(root, "THIRD_PARTY_NOTICES.md"),
 };
@@ -42,6 +44,7 @@ cpSync(sources.tools, join(out, "tools"), {
   recursive: true,
   filter: (src) => !src.endsWith(".pins.json"),
 });
+cpSync(sources.plugin, join(out, "chatterino", "hydra-youtube-chat"), { recursive: true });
 cpSync(sources.license, join(out, "LICENSE.txt"));
 cpSync(sources.notices, join(out, "THIRD_PARTY_NOTICES.md"));
 writeFileSync(join(out, "THIRD_PARTY_LICENSES.txt"), licenseTexts);

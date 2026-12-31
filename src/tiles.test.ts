@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { favoriteFor, favoriteKey } from "./useFavorites";
 import { addSkip, debugText, reconnectDelay, formatTime, isVod, recheckDelay, tileLabel, worthResuming, type TileState } from "./types";
 import { isNewer } from "./useUpdates";
+import { panelChat } from "./useChatterino";
 
 const tile = (t: Partial<TileState>): TileState => ({
   id: "x", platform: "twitch", channel: "ludwig", muted: true, volume: 100, quality: null, compressor: false, status: "playing", ...t,
@@ -74,4 +75,18 @@ it("labels tiles", () => {
   expect(tileLabel(tile({ channel: "https://clips.twitch.tv/A" }))).toBe("Twitch clip");
   expect(tileLabel(tile({ platform: "youtube", channel: "https://youtu.be/aBc" }))).toBe("YouTube aBc");
   expect(debugText(tile({ renderer: "gpu", decoder: "no" }))).toBe("GPU · software decode");
+});
+
+it("shows a YouTube channel's or video's chat", () => {
+  expect(panelChat(tile({}))).toEqual({ channel: "ludwig" });
+  const yt = (t: Partial<TileState>) => panelChat(tile({ platform: "youtube", ...t }));
+  expect(yt({ channel: "@holoen_raorapanthera" })).toEqual({ channel: "@holoen_raorapanthera", url: "https://www.youtube.com/@holoen_raorapanthera/live" });
+  expect(yt({ channel: "https://www.youtube.com/@Some.Name-1/live" })).toEqual({ channel: "@Some.Name-1", url: "https://www.youtube.com/@Some.Name-1/live" });
+  expect(yt({ channel: "https://www.youtube.com/channel/UCl69AEx4MdqMZH7Jtsm7Tig/live" })).toEqual({ channel: "@UCl69AEx4MdqMZH7Jtsm7Tig", url: "https://www.youtube.com/channel/UCl69AEx4MdqMZH7Jtsm7Tig/live" });
+  // A video link: that video's own chat, by its channel's name once known.
+  expect(yt({ channel: "https://www.youtube.com/watch?v=3xrazOSCySg" })).toEqual({ channel: "YouTube 3xrazOSCySg", url: "https://www.youtube.com/watch?v=3xrazOSCySg" });
+  expect(yt({ channel: "https://youtu.be/3xrazOSCySg?t=60", author: "Nimi Nightmare" })).toEqual({ channel: "Nimi Nightmare", url: "https://www.youtube.com/watch?v=3xrazOSCySg" });
+  expect(yt({ channel: "@ハンドル" })).toEqual({ channel: "@ハンドル", url: "https://www.youtube.com/@%E3%83%8F%E3%83%B3%E3%83%89%E3%83%AB/live" });
+  // Nothing to read the chat of.
+  expect(yt({ channel: "https://www.youtube.com/playlist?list=x" })).toBeNull();
 });

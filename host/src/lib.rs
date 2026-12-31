@@ -1,4 +1,5 @@
 mod chat;
+mod chatterino;
 mod commands;
 mod data;
 mod failure;

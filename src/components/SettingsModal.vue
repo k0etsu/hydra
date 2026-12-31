@@ -100,6 +100,25 @@ const tab = ref<keyof typeof TABS>("general");
           </label>
         </div>
 
+        <h3>Chat</h3>
+        <div class="card">
+          <label class="row toggle-row">
+            <div class="text">
+              <span class="label">Chat from Chatterino</span>
+              <p>
+                The chat panel (T) shows a Chatterino split instead of Twitch's and YouTube's own chat, and Shift+T has
+                Chatterino's /watching split follow the tile you select. Changing this closes the chat.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              class="switch"
+              :checked="settings.chatInChatterino"
+              @change="emit('change', { chatInChatterino: ($event.target as HTMLInputElement).checked })"
+            />
+          </label>
+        </div>
+
       </template>
 
       <template v-if="tab === 'updates'">

@@ -115,6 +115,9 @@ struct Settings {
     spotlight: bool,
     /// The chat panel (T) and its width in pixels.
     chat_open: bool,
+    /// The chat panel shows Chatterino's split (chatterino.rs), not the
+    /// sites' own chat (chat.rs).
+    chat_in_chatterino: bool,
     chat_width: u32,
     /// Look for a newer release once a day (see useUpdates.ts).
     check_updates: bool,
@@ -136,6 +139,7 @@ impl Default for Settings {
             pause_on_leave: false,
             spotlight: false,
             chat_open: false,
+            chat_in_chatterino: false,
             chat_width: 340,
             check_updates: true,
             skipped_version: None,

@@ -46,7 +46,7 @@ export function useChat(
     { immediate: true }
   );
   const tile = computed(() => tiles.tiles.find((t) => t.id === chatId.value) ?? null);
-  const visible = computed(() => settings.chatOpen && !fillsMonitor.value);
+  const visible = computed(() => settings.chatOpen && !settings.chatInChatterino && !fillsMonitor.value);
   // While the chat is away, for its process to go.
   const restarting = ref(false);
   const url = computed(() =>
