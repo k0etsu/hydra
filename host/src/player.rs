@@ -498,7 +498,8 @@ impl Events<'_> {
 /// it's cutting it fine (some streams come in a bit slower than real time,
 /// and a late part would make them stop).
 /// The speed only ever glides, so the sound doesn't jump; mpv keeps the
-/// pitch. Each time a stream runs dry anyway, it keeps more in hand.
+/// pitch. Each time a stream runs dry anyway, it keeps more in hand, and
+/// gives that back a little at a time while it doesn't.
 struct CatchUp {
     /// What was buffered when, over the last few parts.
     samples: VecDeque<(Instant, f64)>,
@@ -506,8 +507,10 @@ struct CatchUp {
     since: Option<Instant>,
     /// The length of the stream's parts, in seconds, once seen.
     part: Option<f64>,
-    /// Seconds kept in hand on top of MARGIN, since running dry.
+    /// Seconds kept in hand on top of MARGIN, since running dry, and when
+    /// that last changed.
     extra: f64,
+    extra_changed: Option<Instant>,
     /// The speed it's playing at, and when that last changed.
     speed: f64,
     changed: Option<Instant>,
@@ -515,7 +518,15 @@ struct CatchUp {
 
 impl Default for CatchUp {
     fn default() -> Self {
-        CatchUp { samples: VecDeque::new(), since: None, part: None, extra: 0.0, speed: 1.0, changed: None }
+        CatchUp {
+            samples: VecDeque::new(),
+            since: None,
+            part: None,
+            extra: 0.0,
+            extra_changed: None,
+            speed: 1.0,
+            changed: None,
+        }
     }
 }
 
@@ -526,8 +537,10 @@ impl CatchUp {
     const LEAST_MARGIN: f64 = 0.5;
     const MARGIN: f64 = 1.0;
     const MOST_MARGIN: f64 = 3.0;
-    /// How much more it keeps in hand each time it runs dry.
+    /// How much more it keeps in hand each time it runs dry, and how long it
+    /// has to play without running dry to keep that much less again.
     const DRY_STEP: f64 = 0.1;
+    const EASE_AFTER: Duration = Duration::from_secs(60);
     /// Speed per second of difference from the margin, within these limits.
     const PER_SECOND: f64 = 0.02;
     const SLOWEST: f64 = 0.97;
@@ -554,11 +567,17 @@ impl CatchUp {
             // and watch afresh.
             if !self.samples.is_empty() {
                 self.extra = (self.extra + Self::DRY_STEP).min(Self::MOST_MARGIN - Self::LEAST_MARGIN);
+                self.extra_changed = Some(now);
                 crate::log!("[player] a live stream ran dry; keeping {:.1}s in hand", self.margin());
             }
             self.samples.clear();
             self.since = Some(now);
             return self.set(now, 1.0);
+        }
+        if self.extra > 0.0 && self.extra_changed.is_some_and(|at| now.duration_since(at) >= Self::EASE_AFTER) {
+            // Rounded, so ten steps back down come to exactly none.
+            self.extra = ((self.extra - Self::DRY_STEP).max(0.0) * 10.0).round() / 10.0;
+            self.extra_changed = Some(now);
         }
         if let Some(&(_, before)) = self.samples.back() {
             let rise = buffered - before;
@@ -688,6 +707,14 @@ mod tests {
         assert_eq!(c.update(at(60.0), 0.0), Some(1.0));
         assert!((c.margin() - 1.1).abs() < 1e-9, "{}", c.margin());
         assert_eq!(c.update(at(60.1), 0.0), None, "nothing in hand yet: not counted twice");
+        // A minute without running dry: back down a step, and the next
+        // minute, another, but not below none.
+        c.update(at(100.0), 2.0);
+        assert!((c.margin() - 1.1).abs() < 1e-9, "{}", c.margin());
+        c.update(at(120.0), 2.0);
+        assert_eq!(c.margin(), 1.0);
+        c.update(at(200.0), 2.0);
+        assert_eq!(c.extra, 0.0);
         // Coming in steadily, with little in hand: no reason to hold back.
         let mut steady = CatchUp::default();
         for i in 0..240 {

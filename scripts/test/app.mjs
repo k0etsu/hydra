@@ -13,6 +13,8 @@ import { basename, join } from "node:path";
 const root = join(import.meta.dirname, "..", "..");
 // HYDRA_EXE: another build, e.g. an older release to compare with.
 const exe = process.env.HYDRA_EXE ?? join(root, "host", "target", "release", "hydra.exe");
+/** The release build and its page, to put together a copy like a release's. */
+export const release = { exe, ui: join(root, "dist") };
 const ffmpeg = join(root, "host", "tools", "streamlink", "ffmpeg", "ffmpeg.exe");
 const cache = join(root, "node_modules", ".cache", "hydra-test");
 
@@ -122,8 +124,9 @@ export function windowState(app, ...args) {
   );
 }
 
-/** files: data files from an earlier run, by name. */
-export async function launch({ tiles, env = {}, settings = {}, files = {} }) {
+/** files: data files from an earlier run, by name. program: another
+ * hydra.exe than the release build. */
+export async function launch({ tiles, env = {}, settings = {}, files = {}, program = exe }) {
   if (!existsSync(exe)) throw new Error("no release build: run npm run build:release first");
   const dir = mkdtempSync(join(tmpdir(), "hydra-test-"));
   const data = join(dir, "appdata", "hydra");
@@ -136,7 +139,7 @@ export async function launch({ tiles, env = {}, settings = {}, files = {} }) {
 
   const port = await freePort();
   const started = performance.now();
-  const child = spawn(exe, [], {
+  const child = spawn(program, [], {
     stdio: "ignore",
     env: {
       ...process.env,

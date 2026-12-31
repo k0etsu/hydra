@@ -79,6 +79,12 @@ export function isVideoLink(tile: Pick<TileState, "platform" | "channel">): bool
   return tile.platform === "twitch" || !/\/live\/?$/.test(tile.channel);
 }
 
+/** A video, not a live stream: what a video link opens, unless it turns out
+ * to be live. Its ♡ would save its channel, which it isn't, so it has none. */
+export function isRecording(tile: Pick<TileState, "platform" | "channel" | "live">): boolean {
+  return isVideoLink(tile) && tile.live !== true;
+}
+
 /** volumes.json key: the same channel typed again (or opened from
  * favorites) gets its volume back. Names and handles ignore case; links
  * are kept as typed (YouTube video ids are case-sensitive). */
@@ -86,14 +92,23 @@ export function volumeKey(platform: Platform, channel: string): string {
   return `${platform}:${channel.startsWith("http") ? channel : channel.toLowerCase()}`;
 }
 
-/** positions.json key: the same video, whichever way it's linked to. */
-export function videoKey({ platform, channel }: Pick<TileState, "platform" | "channel">): string {
+/** A video link's id: a Twitch VOD's number, or a YouTube video's. */
+export function videoId({ platform, channel }: Pick<TileState, "platform" | "channel">): string | undefined {
   const url = new URL(channel);
-  const id =
-    platform === "twitch"
-      ? url.pathname.match(/^\/videos\/(\d+)/)?.[1]
-      : url.searchParams.get("v") ?? url.pathname.match(/^\/(?:live\/|shorts\/|embed\/)?([\w-]{11})$/)?.[1];
-  return `${platform}:${id ?? channel}`;
+  return platform === "twitch"
+    ? url.pathname.match(/^\/videos\/(\d+)/)?.[1]
+    : url.searchParams.get("v") ?? url.pathname.match(/^\/(?:live\/|shorts\/|embed\/)?([\w-]{11})$/)?.[1];
+}
+
+/** positions.json key: the same video, whichever way it's linked to. */
+export function videoKey(video: Pick<TileState, "platform" | "channel">): string {
+  return `${video.platform}:${videoId(video) ?? video.channel}`;
+}
+
+/** A YouTube video's thumbnails, best first: not every video has the
+ * largest, and YouTube answers with a 120-pixel placeholder then. */
+export function youtubePosters(id: string): string[] {
+  return ["maxresdefault", "hqdefault"].map((size) => `https://i.ytimg.com/vi/${id}/${size}.jpg`);
 }
 
 /** The time a video link starts at ("t=1h2m5s", "t=90"), in seconds. */

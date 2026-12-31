@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import type { Settings } from "../useSettings";
 import type { Updates } from "../useUpdates";
 import Modal from "./Modal.vue";
 
 // Opened from the gear in the title bar.
-defineProps<{ settings: Settings; updates: Updates }>();
+const props = defineProps<{ settings: Settings; updates: Updates }>();
+// Updating in place, if it has begun.
+const stage = computed(() => props.updates.stage.value);
 const emit = defineEmits<{
   change: [changes: Partial<Settings>];
   close: [];
@@ -105,17 +107,37 @@ const tab = ref<keyof typeof TABS>("general");
           <div v-if="updates.available.value" class="row highlight">
             <div class="text">
               <span class="label">Hydra {{ settings.latestVersion }} is available</span>
-              <p>
+              <p v-if="stage.step === 'downloading'">
+                Downloading…
+                <template v-if="stage.size">{{ Math.floor((stage.done / stage.size) * 100) }}% of {{ Math.round(stage.size / 1e6) }} MB</template>
+              </p>
+              <p v-else-if="stage.step === 'ready'">Ready. Hydra closes and opens again to finish, with your tiles as they are.</p>
+              <p v-else-if="stage.step === 'failed'">Couldn't update: {{ stage.message }}</p>
+              <p v-else>
                 You have {{ updates.currentVersion }}.
-              <template v-if="settings.skippedVersion === settings.latestVersion">You chose to skip this version.</template>
+                <template v-if="settings.skippedVersion === settings.latestVersion">You chose to skip this version.</template>
               </p>
             </div>
             <div class="actions">
-              <button v-if="settings.skippedVersion !== settings.latestVersion" class="button" @click="updates.skip()">
+              <button
+                v-if="stage.step === 'idle' && settings.skippedVersion !== settings.latestVersion"
+                class="button"
+                @click="updates.skip()"
+              >
                 Skip
               </button>
-              <button class="button primary" title="Opens the release page in your browser" @click="updates.openRelease()">
-                Get update
+              <button class="button" title="Opens the release page in your browser" @click="updates.openRelease()">
+                What's new
+              </button>
+              <button v-if="stage.step === 'ready'" class="button primary" @click="updates.restart()">Restart to update</button>
+              <button
+                v-else
+                class="button primary"
+                :disabled="stage.step === 'downloading'"
+                title="Downloads it next to Hydra, then asks to restart"
+                @click="updates.download()"
+              >
+                {{ stage.step === "failed" ? "Try again" : "Update" }}
               </button>
             </div>
           </div>

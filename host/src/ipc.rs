@@ -115,10 +115,14 @@ fn lookup_command(cmd: &str) -> Option<CommandFn> {
         "open_url" => commands::open_url,
         "chat_memory" => chat::chat_memory,
         "still_running" => chat::still_running,
+        "download_update" => crate::update::download_update,
+        "apply_update" => crate::update::apply_update,
         "save_settings" => data::save_settings,
         "load_favorites" => data::load_favorites,
         "save_favorites" => data::save_favorites,
         "check_live" => commands::check_live,
+        "upcoming_video" => commands::upcoming_video,
+        "youtube_offline" => commands::youtube_offline,
         "add_stream" => commands::add_stream,
         "remove_stream" => commands::remove_stream,
         "reload_stream" => commands::reload_stream,
@@ -141,7 +145,7 @@ fn lookup_command(cmd: &str) -> Option<CommandFn> {
 
 /// Commands that wait on another program (streamlink, yt-dlp, the shell).
 fn is_slow(cmd: &str) -> bool {
-    matches!(cmd, "add_stream" | "reload_stream" | "check_live" | "open_url" | "open_data_folder" | "chat_memory")
+    matches!(cmd, "add_stream" | "reload_stream" | "check_live" | "upcoming_video" | "youtube_offline" | "open_url" | "open_data_folder" | "download_update" | "chat_memory")
 }
 
 /// Runs a command from the page off this thread, which has the window to

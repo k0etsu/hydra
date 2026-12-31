@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
 import { debugText, formatTime, inAdBreak, isVod, tileLabel, type TileState } from "../types";
 import GpuVideo from "./GpuVideo.vue";
 import SwVideo from "./SwVideo.vue";
@@ -8,6 +8,7 @@ import PlaybackOverlay from "./PlaybackOverlay.vue";
 import Timeline from "./Timeline.vue";
 import { useIdle } from "../useIdle";
 import { formatUptime, now } from "../uptime";
+import { isRecording, isVideoLink } from "../links";
 
 // favorite: null while the tile's channel isn't known yet (a YouTube video
 // link, until mpv reports its channel) — see favoriteFor in useFavorites.ts.
@@ -28,7 +29,31 @@ const { idle, wake, leave } = useIdle(() => props.tile.status === "playing");
 
 const adBreak = computed(() => (props.tile.status === "playing" || props.tile.status === "loading") && inAdBreak(props.tile));
 
+// A video's thumbnail, until it first plays or skips: mpv may not have
+// drawn anything yet. The next one is tried if one fails, or is YouTube's
+// placeholder for a size the video doesn't have.
+const posterTry = ref(0);
+watch(() => props.tile.poster, () => (posterTry.value = 0));
+const poster = computed(() => {
+  const { tile } = props;
+  const showing = (tile.status === "loading" || tile.status === "playing") && !tile.started && tile.live !== true;
+  return showing ? tile.poster?.[posterTry.value] : undefined;
+});
+function posterLoaded(e: Event) {
+  if ((e.target as HTMLImageElement).naturalWidth <= 120) posterTry.value++;
+}
+
 // Scrolling over the tile: 2% per notch, up is louder.
+/** When a scheduled stream starts: the time today, else the day too, and
+ * the year if it isn't this one. */
+function formatStart(at: number): string {
+  const [start, today] = [new Date(at), new Date()];
+  const time = { hour: "numeric", minute: "2-digit" } as const;
+  if (start.toDateString() === today.toDateString()) return start.toLocaleTimeString(undefined, time);
+  const year = start.getFullYear() === today.getFullYear() ? {} : ({ year: "numeric" } as const);
+  return start.toLocaleString(undefined, { month: "short", day: "numeric", ...year, ...time });
+}
+
 function onWheel(e: WheelEvent) {
   wake(e);
   if (e.deltaY === 0) return;
@@ -48,6 +73,9 @@ function onWheel(e: WheelEvent) {
   >
     <GpuVideo v-if="tile.renderer === 'gpu'" :id="tile.id" />
     <SwVideo v-else-if="tile.renderer === 'sw'" :id="tile.id" />
+    <Transition name="poster">
+      <img v-if="poster" :key="poster" class="poster" :src="poster" alt="" @load="posterLoaded" @error="posterTry++" />
+    </Transition>
 
     <div v-if="adBreak" class="tile-overlay ad">
       <span class="headline">Ad break</span>
@@ -56,15 +84,32 @@ function onWheel(e: WheelEvent) {
         {{ tile.adBreak?.seconds ? `The stream is back in about ${formatTime(tile.adBreak.seconds)}.` : "The stream is back when they're over." }}
       </span>
     </div>
-    <div v-else-if="tile.status !== 'playing'" class="tile-overlay" :class="tile.status">
+    <div
+      v-else-if="tile.status !== 'playing'"
+      class="tile-overlay"
+      :class="[tile.status, { pictured: tile.status === 'offline' && tile.thumbnail }]"
+      :style="
+        tile.status === 'offline' && tile.thumbnail
+          ? { backgroundImage: `linear-gradient(rgba(0, 0, 0, 0.5), rgba(0, 0, 0, 0.5)), url(${JSON.stringify(tile.thumbnail)})` }
+          : undefined
+      "
+    >
       <span v-if="tile.status === 'loading'">Loading {{ tileLabel(tile) }}…</span>
       <template v-else-if="tile.status === 'reconnecting'">
         <span>Reconnecting…</span>
         <span v-if="tile.errorMessage" class="detail">{{ tile.errorMessage }}</span>
+        <span v-if="tile.nextCheckAt" class="detail">Trying again at {{ formatStart(tile.nextCheckAt) }}</span>
       </template>
       <template v-else-if="tile.status === 'offline'">
+        <img v-if="!tile.thumbnail && tile.avatar" class="avatar" :src="tile.avatar" alt="" />
         <span class="headline">{{ tile.errorMessage }}</span>
-        <span class="detail">Checking every minute</span>
+        <span class="detail">
+          <template v-if="tile.scheduledAt">
+            {{ isVideoLink(tile) ? "" : "Next stream " }}{{ formatStart(tile.scheduledAt) }} ·
+          </template>
+          <template v-if="tile.nextCheckAt">Checking again at {{ formatStart(tile.nextCheckAt) }}</template>
+          <template v-else>Checking every minute</template>
+        </span>
       </template>
       <template v-else-if="tile.status === 'ended'">
         <span class="headline">{{ tile.errorMessage }}</span>
@@ -94,6 +139,7 @@ function onWheel(e: WheelEvent) {
       >
       <TileControls
         :favorite="favorite"
+        :no-favorite="isRecording(tile)"
         :muted="tile.muted"
         :volume="tile.volume"
         :compressor="tile.compressor"
@@ -123,6 +169,25 @@ function onWheel(e: WheelEvent) {
   border-color: #6a5cff;
 }
 
+/* Letterboxed like the video, which fades in from below it. */
+.poster {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #000;
+  pointer-events: none;
+}
+
+.poster-leave-active {
+  transition: opacity 0.4s ease-out;
+}
+
+.poster-leave-to {
+  opacity: 0;
+}
+
 .tile-overlay {
   position: absolute;
   inset: 0;
@@ -145,6 +210,25 @@ function onWheel(e: WheelEvent) {
 .tile-overlay.ad {
   background: rgba(0, 0, 0, 0.75);
   animation: fade-in 0.8s ease-out;
+}
+
+/* An offline channel's own picture, when it has no other. */
+.avatar {
+  width: min(96px, 30%);
+  aspect-ratio: 1;
+  margin-bottom: 6px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+/* The offline picture (thumbnail in types.ts), darkened under the text,
+   and letterboxed like the video. */
+.tile-overlay.pictured {
+  background-size: auto, contain;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-color: #000;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
 }
 
 .headline {

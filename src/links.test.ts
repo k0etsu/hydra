@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isVideoLink, linkTime, pageUrl, pageUrlAtPosition, parseInput, readStreams, splitInput, videoKey, volumeKey } from "./links";
+import { isRecording, isVideoLink, linkTime, pageUrl, pageUrlAtPosition, parseInput, readStreams, splitInput, videoKey, volumeKey } from "./links";
 import type { TileState } from "./types";
 
 const tile = (t: Partial<TileState>): TileState => ({
@@ -36,6 +36,13 @@ it("tells video links from channels", () => {
   expect(video("twitch", "https://www.twitch.tv/videos/1")).toBe(true);
   expect(video("youtube", "https://www.youtube.com/watch?v=a")).toBe(true);
   expect(video("youtube", "https://www.youtube.com/live/aBc")).toBe(true);
+});
+
+it("has no favorite for a video, unless it turns out to be live", () => {
+  const link = "https://www.youtube.com/watch?v=a";
+  expect(isRecording({ platform: "youtube", channel: link })).toBe(true);
+  expect(isRecording({ platform: "youtube", channel: link, live: true })).toBe(false);
+  expect(isRecording({ platform: "twitch", channel: "ludwig", live: false })).toBe(false);
 });
 
 it("remembers volumes per channel, whatever the case, but not for video ids", () => {

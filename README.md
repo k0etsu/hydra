@@ -76,14 +76,19 @@ to swap their places, or use `Ctrl`+`Shift`+arrows.
 A channel that isn't live shows as **offline**. Hydra checks again every minute and starts
 playing by itself as soon as the stream begins. When a live stream ends, its tile fades out
 and goes back to waiting the same way. If a stream drops or stalls, Hydra reconnects on its
-own.
+own. A YouTube link to a scheduled live stream or premiere waits the same way, showing its
+thumbnail, title and channel, and when it starts; until half an hour before then, it checks
+every half hour instead of every minute. An offline YouTube channel shows its next
+scheduled stream the same way, if it has one, and otherwise its avatar. An offline Twitch
+channel shows its offline image, or else its profile picture, and its last stream's title.
 
 **Delay:** live streams play as close to live as they safely can. Twitch channels use Twitch's
 low-latency mode, as the Twitch site does. A stream that's behind, right after it opens or
 after a hiccup, plays a little faster (up to 8%, at the same pitch) until it's about a second
 from the newest part of the stream it can have. One whose parts come in a little slower than
-real time plays a little slower instead, so it doesn't freeze. The speed changes gradually,
-so you don't hear it jump.
+real time plays a little slower instead, so it doesn't freeze. Each time a stream runs out
+anyway, Hydra keeps another 0.1 s in hand, and gives it back after each minute it doesn't. The
+speed changes gradually, so you don't hear it jump.
 
 **Twitch ads** are skipped. During an ad break the tile says so and holds the last picture;
 the stream comes back by itself once it's over.
@@ -98,7 +103,7 @@ from when you opened it; point at it for the time it started. Controls, from lef
 - **Volume slider**: click or drag it. It goes up to 150%; the tick marks 100%, and past it
   is a boost for quiet streams.
 - **Mute**
-- **♡**: save the channel to your favorites.
+- **♡**: save the channel to your favorites (not on videos).
 - **Reload**: restart the stream, or start a video over.
 - **✕**: remove the tile.
 
@@ -113,7 +118,8 @@ away, like in a video player; move it to bring them back. Resting on the hover b
 
 ### Videos (VODs)
 
-Past broadcasts, clips and YouTube videos load paused; click **▶** to play. Clicking a paused
+Past broadcasts, clips and YouTube videos load paused, showing their thumbnail (not clips)
+until they first play or skip; click **▶** to play. Clicking a paused
 video in another tile selects it and plays it, and clicking the selected video pauses or plays
 it. The keyboard works on the selected video too: **Space** pauses or plays, **← / →** skip 5
 seconds and **↓ / ↑** 60 seconds.
@@ -187,9 +193,9 @@ the chat starts over in a fresh process, which takes a few seconds.
 
 ### Favorites
 
-Click **♡** on a tile to save its channel. For a YouTube video, Hydra saves the channel it
-belongs to. Open the favorites panel with **☰** (top left) to see who's live right now (a red
-dot). The panel rechecks every 2 minutes while it's open. Click a channel to open it, or to
+Click **♡** on a tile to save its channel. Videos have no ♡; right-click one and choose **Open
+channel's live stream** to save its channel from there. Open the favorites panel with **☰** (top left) to see who's live right now (a red
+dot). The panel rechecks every 2 minutes while it's open, a few channels at a time. Click a channel to open it, or to
 jump to it if it's already in a tile. Clicking anywhere outside the panel closes it.
 
 ### Settings
@@ -206,9 +212,16 @@ on the Updates tab, as on the gear, means a new release is out.
   video pauses as soon as you click another tile or press **Esc**. Live streams never pause.
 - **Updates**: Hydra looks for a new release every time it starts, and once a day while it
   stays open (one request to GitHub, in the background). When there is one, a dot appears on the
-  gear, and Settings offers **Get update** (opens the release page in your browser) or **Skip**
-  for that version. Hydra never installs a new version of itself. **Check now** checks right
-  away, and **Check automatically** turns the automatic checks off. (yt-dlp is separate: see
+  gear, and Settings offers **Update**, **What's new** (the release page in your browser) or
+  **Skip** for that version. **Update** downloads the release (about 200 MB) into an `update`
+  folder next to `hydra.exe`, checks it against the SHA-256 GitHub lists for it, and unpacks it
+  while you keep watching. Then **Restart to update** closes Hydra, puts the new version in its
+  folder and opens it again, with your tiles as they were; if a file can't be replaced,
+  everything stays as it was. Your settings and favorites are kept elsewhere
+  (`%APPDATA%\hydra`), so they're untouched. Hydra never updates without you clicking. If its
+  folder can't be written to (Program Files, say), get the update from the release page
+  instead. Versions before 1.1.0 can't update themselves: download 1.1.0 by hand once.
+  **Check now** checks right away, and **Check automatically** turns the automatic checks off. (yt-dlp is separate: see
   [Troubleshooting](#troubleshooting).)
 - **Show debug info**: see [Troubleshooting](#troubleshooting).
 
@@ -226,8 +239,12 @@ where you were in them.
 ## Troubleshooting
 
 **A stream won't load.** The tile says why when Hydra knows. If the channel is offline, Hydra
-keeps checking every minute; if the connection failed, it keeps trying. Some videos can't be
-played at all, like private or age-restricted ones, as Hydra doesn't sign in to YouTube.
+keeps checking every minute; if the connection failed, it keeps trying, every 30 seconds at
+most, and every 5 minutes once it has failed for a few minutes. If YouTube asks this connection
+to sign in ("confirm you're not a bot") or a site says it's getting too many requests, Hydra
+tries again only every 5 minutes, as asking more often keeps the block going. A VPN or proxy
+makes this much more likely. Some videos can't be played at all, like private or
+age-restricted ones, as Hydra doesn't sign in to YouTube.
 
 **Something else is wrong.** Settings (the gear at the top right) has a button for the folder
 with `hydra.log`. Please attach that file to a
@@ -455,7 +472,8 @@ streamlink, yt-dlp and Deno are what run; copies installed on the PC are the fal
 | `src/useTileMenu.ts`, `src/useShortcuts.ts` | Right-click menu; keyboard |
 | `src/links.ts` | Web links for tiles |
 | `src/useFavorites.ts` | Favorites and live checks |
-| `src/useSettings.ts`, `src/useUpdates.ts` | App-wide settings; the update check |
+| `src/useSettings.ts`, `src/useUpdates.ts` | App-wide settings; the update check and updating |
+| `host/src/update.rs` | Updating in place: download, check, unpack, swap on restart |
 | `src/components/` | Title bar (`AddStreamBar.vue`), tile grid, tiles (`Tile.vue`, with the video in `GpuVideo.vue` or `SwVideo.vue`), hover controls, favorites panel, settings dialog |
 | `scripts/` | Fetching pinned binaries, packaging, smoke test and benchmark (`scripts/test/`) |
 

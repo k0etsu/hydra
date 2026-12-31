@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { favoriteFor, favoriteKey } from "./useFavorites";
-import { debugText, formatTime, isVod, tileLabel, worthResuming, type TileState } from "./types";
+import { addSkip, debugText, reconnectDelay, formatTime, isVod, recheckDelay, tileLabel, worthResuming, type TileState } from "./types";
 import { isNewer } from "./useUpdates";
 
 const tile = (t: Partial<TileState>): TileState => ({
@@ -14,6 +14,28 @@ it("formats times", () => {
 it("resumes videos that are neither barely started nor over", () => {
   expect([30, 60, 3000, 3590, 3600].map((at) => worthResuming(at, 3600))).toEqual([false, true, true, false, false]);
   expect(worthResuming(40, 50)).toBe(false);
+});
+
+it("checks on a scheduled video every half hour until shortly before it starts", () => {
+  const minute = 60_000;
+  expect(recheckDelay(undefined, 0)).toBe(minute);
+  expect([600, 61, 45, 30, 10, -5].map((m) => recheckDelay(m * minute, 0) / minute)).toEqual([30, 30, 15, 1, 1, 1]);
+});
+
+it("reconnects less often the longer it fails, and slowly when asked to", () => {
+  expect([1, 2, 3, 4, 5, 10, 11, 50].map((n) => reconnectDelay(n, false) / 1000)).toEqual([3, 6, 12, 24, 30, 30, 300, 300]);
+  expect(reconnectDelay(1, true)).toBe(300_000);
+});
+
+it("adds up skips in a row", () => {
+  let run = addSkip(undefined, 5, 0, 100);
+  const totals = [[5, 300], [5, 600], [-60, 900], [5, 2000]].map(([s, at]) => (run = addSkip(run, s, at, 100)).total);
+  expect([5, ...totals]).toEqual([5, 10, 15, -45, 5]);
+  // Not past the start, nor the end.
+  run = addSkip(undefined, -5, 0, 7);
+  expect([run.total, addSkip(run, -5, 300, 7).total]).toEqual([-5, -7]);
+  run = addSkip(undefined, 60, 0, 3570, 3600);
+  expect(addSkip(run, 60, 300, 3570, 3600).total).toBe(30);
 });
 
 it("compares versions by number", () => {

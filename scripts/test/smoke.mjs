@@ -2,10 +2,12 @@
 // features on both renderers, and through streams that fail, all at once.
 // Works offline; about half a minute plus the build. See app.mjs.
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fakeTools, launch, segments, serve, sleep, testVideo, windowState } from "./app.mjs";
+import { basename, join } from "node:path";
+import { fakeTools, launch, release, segments, serve, sleep, testVideo, windowState } from "./app.mjs";
 
 const LENGTH = 90;
 const spec = { size: "1280x720", fps: 30, seconds: LENGTH, bitrate: "2M" };
@@ -91,6 +93,13 @@ async function run(name, env) {
         await app.key(key);
         await near((at = Math.max(0, at + by)), key);
       }
+    },
+    async "skips in a row show how far they went in all"() {
+      await new Promise((r) => setTimeout(r, 1000));
+      const at = await position();
+      for (let i = 0; i < 4; i++) await app.key("ArrowRight");
+      await app.until(`${q(V + " .flash")}?.textContent === "+20 s"`, "+20 s");
+      await near(at + 20, "four skips");
     },
     async "timeline click jumps"() {
       await app.click(`${V} .timeline`, { fx: 0.5 });
@@ -286,6 +295,7 @@ async function runFailures() {
     streams: { "360p30": { url: server.url(small) }, "720p30": { url: server.url(video) }, best: { url: server.url(video) } },
     metadata: { author: "vod", title: "Two qualities" },
   });
+  answer("8", { streams: { best: { url: server.url(video) } }, metadata: { author: "vod", title: "A thumbnail" } });
   const app = await launch({
     env: { HYDRA_TOOLS: fakeTools(), HYDRA_FAKE_STREAMS: streams },
     tiles: [
@@ -302,8 +312,11 @@ async function runFailures() {
     window.__bounds = [];
     bridge.invoke = (cmd, args) => (cmd === "set_gpu_bounds" && window.__bounds.push(args.tileId), invoke(cmd, args));
   })()`);
-  // Live for an hour, a minute and a bit.
-  await app.answer("https://gql.twitch.tv/*", { data: { user: { stream: { createdAt: new Date(Date.now() - 3665_000).toISOString() } } } });
+  // Live for an hour, a minute and a bit. Videos have a thumbnail.
+  const poster = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='640' height='360'/>";
+  await app.answer("https://gql.twitch.tv/*", {
+    data: { user: { stream: { createdAt: new Date(Date.now() - 3665_000).toISOString() } }, video: { previewThumbnailURL: poster } },
+  });
   const tile = (id) => `[data-tile-id="${id}"]`;
   const overlay = (id) => `(${q(tile(id) + " .tile-overlay")}?.innerText ?? "playing")`;
   const says = (id, text, ms) => app.until(`${overlay(id)}.includes(${JSON.stringify(text)})`, `${id} to say "${text}"`, ms);
@@ -373,6 +386,19 @@ async function runFailures() {
         await says("quiet", "playing");
         writeFileSync(join(streams, "quiet.json"), JSON.stringify({ error: "No playable streams found on this URL" }));
         await says("quiet", "quiet is offline", 45000);
+      },
+      async "a video shows its thumbnail until it plays"() {
+        await app.evaluate(`(() => {
+          const input = document.querySelector(".add-bar input");
+          input.value = "https://www.twitch.tv/videos/8";
+          input.dispatchEvent(new Event("input"));
+          input.closest("form").requestSubmit();
+        })()`);
+        const shown = `[...document.querySelectorAll(".poster")].find((p) => p.src.startsWith("data:image/svg"))`;
+        await app.until(shown, "the thumbnail");
+        await app.until(`${shown}.closest(".tile").querySelector("button.paused")`, "loaded, paused");
+        await app.evaluate(`${shown}.closest(".tile").querySelector("button.paused").click()`);
+        await app.until(`!${shown}`, "the thumbnail gone once it plays");
       },
       async "the log tells the story without private links"() {
         const log = app.log();
@@ -619,12 +645,79 @@ async function runWindow() {
   }));
 }
 
+/** A copy like a release's updating itself to a newer one, served from
+ * here as GitHub would. */
+async function runUpdate() {
+  const dir = mkdtempSync(join(tmpdir(), "hydra-update-"));
+  const copy = (to) => {
+    mkdirSync(join(to, "resources"), { recursive: true });
+    cpSync(release.exe, join(to, "hydra.exe"));
+    cpSync(release.ui, join(to, "ui"), { recursive: true });
+  };
+  const installed = join(dir, "installed");
+  copy(installed);
+  copy(join(dir, "next", "hydra"));
+  writeFileSync(join(dir, "next", "hydra", "new.txt"), "from the update");
+  const zip = join(dir, "hydra-v99.0.0-windows-x64.zip");
+  const tar = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
+  execFileSync(tar, ["-a", "-c", "-f", zip, "-C", join(dir, "next"), "hydra"]);
+  const digest = `sha256:${createHash("sha256").update(readFileSync(zip)).digest("hex")}`;
+  const files = await serve([zip]);
+  const exe = join(installed, "hydra.exe");
+  const running = () =>
+    execFileSync("powershell", ["-NoProfile", "-Command", `(Get-Process hydra -ErrorAction SilentlyContinue | ? Path -eq '${exe}').Id`], { encoding: "utf8" })
+      .split(/\s+/)
+      .filter(Boolean);
+
+  const app = await launch({ tiles: [], program: exe, settings: { latestVersion: "99.0.0" } });
+  await app.answer("https://api.github.com/*", {
+    tag_name: "v99.0.0",
+    html_url: "https://github.com/k0etsu/hydra/releases/tag/v99.0.0",
+    assets: [{ name: basename(zip), browser_download_url: files.url(zip), size: readFileSync(zip).length, digest }],
+  });
+  const button = (text) => `[...document.querySelectorAll("button")].find((b) => b.textContent.trim() === ${JSON.stringify(text)})`;
+  try {
+    return await report("Updating", app, {
+      async "downloads the update"() {
+        await app.evaluate(`document.querySelector('[title^="Settings"]').click()`);
+        await app.until(button("Updates"), "Settings");
+        await app.evaluate(`${button("Updates")}.click()`);
+        await app.until(button("Update"), "the Update button");
+        await app.evaluate(`${button("Update")}.click()`);
+        await app.until(button("Restart to update"), "the download", 30000);
+        assert.ok(!existsSync(join(installed, "new.txt")), "nothing changes before the restart");
+      },
+      async "restarts into it, and cleans up"() {
+        await app.evaluate(`${button("Restart to update")}.click()`);
+        const done = () =>
+          existsSync(join(installed, "new.txt")) &&
+          !existsSync(join(installed, "update")) &&
+          !readdirSync(installed).some((name) => name.endsWith(".old")) &&
+          running().length > 0;
+        for (let i = 0; !done(); i++) {
+          if (i > 120) assert.fail(`not updated: ${readdirSync(installed).join(", ")}`);
+          await sleep(250);
+        }
+        assert.match(app.log(), /\[update\] done/);
+        assert.equal((app.log().match(/--- Hydra .* starting/g) ?? []).length, 2, "started again");
+        for (const pid of running()) process.kill(Number(pid));
+      },
+    });
+  } finally {
+    for (const pid of running()) process.kill(Number(pid));
+    await sleep(1000);
+    files.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 const results = await Promise.allSettled([
   run("GPU renderer", {}), run("Software renderer", { HYDRA_FORCE_SW: "1" }),
   runFailures(),
   runWindow(),
   runPositions(),
   runAdding(),
+  runUpdate(),
 ]);
 server.close();
 for (const r of results) if (r.status === "rejected") console.error(r.reason);
