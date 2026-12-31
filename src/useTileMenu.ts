@@ -4,7 +4,7 @@ import { isRecording, pageUrl, pageUrlAtPosition } from "./links";
 import { logError, tell } from "./log";
 import { pickHeight, qualityChoices } from "./quality";
 import type { Favorite, TileState } from "./types";
-import { twitchChannel } from "./useChatterino";
+import { panelChat, twitchChannel } from "./useChatterino";
 import { favoriteFor } from "./useFavorites";
 import type { Settings } from "./useSettings";
 import type { useTiles } from "./useTiles";
@@ -111,7 +111,7 @@ export function useTileMenu(
     const channel = favoriteFor(tile);
     if (video && channel) items.push({ label: "Open channel's live stream", run: () => app.openFavorite(channel) });
     if (app.chatPanelOpen.value) items.push({ label: "Hide the chat", keys: "T", run: () => app.toggleChatPanel(id) });
-    else if (twitchChannel(tile)) items.push({ label: "Show the chat", keys: "T", run: () => app.toggleChatPanel(id) });
+    else if (panelChat(tile)) items.push({ label: "Show the chat", keys: "T", run: () => app.toggleChatPanel(id) });
     if (app.chatFollowing.value) items.push({ label: "Stop Chatterino following", keys: "Shift+T", run: () => app.toggleChat(id) });
     else if (twitchChannel(tile)) items.push({ label: "Follow in Chatterino", keys: "Shift+T", run: () => app.toggleChat(id) });
 

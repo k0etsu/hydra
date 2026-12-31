@@ -10,9 +10,26 @@ export function twitchChannel(tile: TileState): string | null {
   return tile.platform === "twitch" ? (favoriteFor(tile)?.channel ?? null) : null;
 }
 
-/** Chatterino shows Twitch tiles' chat (chatterino.rs). T: in a panel in
- * Hydra's window, of the selected Twitch tile. Shift+T: in Chatterino's own
- * /watching split, which follows the selected tile until Shift+T again. */
+/** The chat the panel can show for a tile: a Twitch channel's, or a YouTube
+ * channel's, by its @handle (or @ and its id) and live page, which Hydra's
+ * Chatterino plugin reads the chat of (chatterino.rs). */
+export function panelChat(tile: TileState): { channel: string; url?: string } | null {
+  const twitch = twitchChannel(tile);
+  if (twitch) return { channel: twitch };
+  const favorite = tile.platform === "youtube" ? favoriteFor(tile) : null;
+  if (!favorite) return null;
+  if (/^@[\w.-]+$/.test(favorite.channel)) {
+    return { channel: favorite.channel, url: `https://www.youtube.com/${favorite.channel}/live` };
+  }
+  // A /live link: @handle/live, or channel/<id>/live.
+  const name = favorite.channel.match(/^https:\/\/www\.youtube\.com\/(?:@|channel\/|c\/|user\/)?([\w.-]+)\/live$/)?.[1];
+  return name ? { channel: `@${name}`, url: favorite.channel } : null;
+}
+
+/** Chatterino shows tiles' chat (chatterino.rs). T: in a panel in Hydra's
+ * window, of the selected Twitch or YouTube tile. Shift+T: in Chatterino's
+ * own /watching split, which follows the selected Twitch tile until Shift+T
+ * again. */
 export function useChatterino(tiles: ReturnType<typeof useTiles>, fillsMonitor: Ref<boolean>) {
   const following = ref(false);
 
@@ -55,7 +72,7 @@ export function useChatterino(tiles: ReturnType<typeof useTiles>, fillsMonitor: 
   const panelMessage = computed(() => {
     switch (panelState.value) {
       case "waiting":
-        return "Select a Twitch tile to see its chat.";
+        return "Select a Twitch or YouTube tile to see its chat.";
       case "opening":
         return "Opening the chat in Chatterino…";
       case "failed":
@@ -65,12 +82,12 @@ export function useChatterino(tiles: ReturnType<typeof useTiles>, fillsMonitor: 
     }
   });
 
-  async function showInPanel(channel: string) {
+  async function showInPanel({ channel, url }: { channel: string; url?: string }) {
     if (panelChannel.value === channel && panelState.value !== "failed") return;
     panelChannel.value = channel;
     if (panelState.value !== "shown") panelState.value = "opening";
     try {
-      await invoke("show_chatterino_panel", { channel });
+      await invoke("show_chatterino_panel", { channel, url });
       if (!panelOpen.value) return closePanel();
       if (panelChannel.value === channel) panelState.value = "shown";
     } catch (e) {
@@ -93,16 +110,16 @@ export function useChatterino(tiles: ReturnType<typeof useTiles>, fillsMonitor: 
       return closePanel();
     }
     const tile = id ? tiles.tiles.find((t) => t.id === id) : undefined;
-    const channel = tile && twitchChannel(tile);
-    if (channel) void showInPanel(channel);
+    const chat = tile && panelChat(tile);
+    if (chat) void showInPanel(chat);
   }
 
   watch(tiles.selectedId, (id) => {
     if (!id) return;
     if (following.value) void show(id, false);
     const tile = tiles.tiles.find((t) => t.id === id);
-    const channel = tile && twitchChannel(tile);
-    if (panelOpen.value && channel) void showInPanel(channel);
+    const chat = tile && panelChat(tile);
+    if (panelOpen.value && chat) void showInPanel(chat);
   });
 
   return {

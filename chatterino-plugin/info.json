@@ -1,0 +1,11 @@
+{
+  "$schema": "https://raw.githubusercontent.com/Chatterino/chatterino2/master/docs/plugin-info.schema.json",
+  "name": "Hydra YouTube chat",
+  "description": "Shows a YouTube stream's live chat in Hydra's chat panel.",
+  "authors": ["k0etsu"],
+  "homepage": "https://github.com/k0etsu/hydra",
+  "tags": ["youtube"],
+  "version": "1.0.0",
+  "license": "GPL-3.0-or-later",
+  "permissions": [{ "type": "Network" }, { "type": "FilesystemRead" }]
+}

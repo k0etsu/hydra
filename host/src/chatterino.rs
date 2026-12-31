@@ -10,6 +10,11 @@
 //! the extension's `popup` message with a parentWindowId do that, then say so
 //! with a WM_COPYDATA (window.rs); Hydra moves it from then on, and changes
 //! its channel with the WM_COPYDATA that Chatterino's embed mode takes.
+//!
+//! A YouTube channel's chat comes from Hydra's Chatterino plugin
+//! (chatterino-plugin/), which fills the split named YOUTUBE_SPLIT with the
+//! chat of what Hydra writes to its data/watch.json. Chatterino only embeds
+//! Twitch channels, so that's a Twitch name, one that no channel should have.
 
 use std::io::Write;
 use std::os::windows::process::CommandExt;
@@ -108,17 +113,40 @@ impl Place {
     }
 }
 
-/// The chat panel shows `channel`: Chatterino's split, put in the window the
-/// first time (starting Chatterino if it isn't running).
+const YOUTUBE_SPLIT: &str = "hydra_youtube_chat";
+const PLUGIN_DIR: &str = "hydra-youtube-chat";
+
+#[derive(Deserialize)]
+struct PanelArgs {
+    channel: String,
+    // YouTube's: the channel's live page.
+    url: Option<String>,
+}
+
+/// The chat panel shows `channel`, a Twitch login or a YouTube @handle:
+/// Chatterino's split, put in the window the first time (starting Chatterino
+/// if it isn't running).
 pub fn show_chatterino_panel(_state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
-    let a: OpenArgs = arg(args)?;
-    if !is_login(&a.channel) {
+    let a: PanelArgs = arg(args)?;
+    let watch = if is_handle(&a.channel) {
+        let url = a.url.filter(|u| is_youtube_page(u)).ok_or("not a YouTube channel's page")?;
+        Some(json!({ "split": YOUTUBE_SPLIT, "page": url, "name": a.channel }))
+    } else if is_login(&a.channel) {
+        None
+    } else {
         return Err(format!("not a Twitch channel: {}", a.channel));
-    }
+    };
+    let channel = if watch.is_some() { YOUTUBE_SPLIT } else { &a.channel };
     let _one = SHOWING.lock().unwrap_or_else(|e| e.into_inner());
+    // A Twitch channel's chat doesn't need the plugin, only that it stops.
+    if watch.is_some() {
+        tell_plugin(watch)?;
+    } else {
+        let _ = tell_plugin(None);
+    }
     let parent = window::main()?;
     if let Some(panel) = panel(parent) {
-        return set_channel(panel, &a.channel).map(|_| Value::Null);
+        return set_channel(panel, channel).map(|_| Value::Null);
     }
     let exe = find_exe()?;
     let name = exe.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -136,7 +164,7 @@ pub fn show_chatterino_panel(_state: &AppState, _bridge: &Bridge, args: Value) -
                 let mut message = json!({
                     "action": "popup",
                     "type": "twitch",
-                    "name": a.channel,
+                    "name": channel,
                     "parentWindowId": (parent.0 as usize).to_string(),
                 });
                 if let Some(p) = *PLACE.lock().unwrap() {
@@ -178,6 +206,7 @@ pub fn place_chatterino_panel(_state: &AppState, _bridge: &Bridge, args: Value) 
 
 /// Takes the chat panel out of the window.
 pub fn close_chatterino_panel(_state: &AppState, _bridge: &Bridge, _args: Value) -> Result<Value, String> {
+    let _ = tell_plugin(None);
     let parent = window::main()?;
     let Some(panel) = panel(parent) else { return Ok(Value::Null) };
     PANEL.store(0, Ordering::Release);
@@ -274,6 +303,36 @@ fn is_login(name: &str) -> bool {
     (1..=25).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
+/// A YouTube @handle, or a channel id after an @.
+fn is_handle(name: &str) -> bool {
+    name.strip_prefix('@').is_some_and(|h| {
+        (1..=100).contains(&h.len()) && h.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+    })
+}
+
+fn is_youtube_page(url: &str) -> bool {
+    url.strip_prefix("https://www.youtube.com/").is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_graphic()))
+}
+
+/// What the plugin shows in YOUTUBE_SPLIT: `watch`, or nothing. Written whole
+/// then renamed into place, so the plugin never reads half of it.
+fn tell_plugin(watch: Option<Value>) -> Result<(), String> {
+    let appdata = std::env::var("APPDATA").map_err(|_| "APPDATA not set".to_string())?;
+    let plugin = PathBuf::from(appdata).join("Chatterino2").join("Plugins").join(PLUGIN_DIR);
+    if !plugin.join("init.lua").is_file() {
+        return match watch {
+            Some(_) => Err("YouTube chat takes Hydra's Chatterino plugin: see the README".into()),
+            None => Ok(()),
+        };
+    }
+    let data = plugin.join("data");
+    std::fs::create_dir_all(&data).map_err(|e| format!("couldn't reach the Chatterino plugin: {e}"))?;
+    let temp = data.join("watch.json.tmp");
+    std::fs::write(&temp, watch.unwrap_or_else(|| json!({})).to_string())
+        .and_then(|_| std::fs::rename(&temp, data.join("watch.json")))
+        .map_err(|e| format!("couldn't reach the Chatterino plugin: {e}"))
+}
+
 /// A browser's message to a native host: its length, then the JSON.
 fn framed(message: &str) -> Vec<u8> {
     let mut bytes = (message.len() as u32).to_le_bytes().to_vec();
@@ -346,6 +405,21 @@ mod tests {
         let manifest = r#"{"name":"com.chatterino.chatterino","path":"C:/Program Files/Chatterino/chatterino.exe"}"#;
         assert_eq!(exe_in_manifest(manifest), Some(PathBuf::from("C:/Program Files/Chatterino/chatterino.exe")));
         assert_eq!(exe_in_manifest("{}"), None);
+    }
+
+    #[test]
+    fn takes_youtube_channels() {
+        for name in ["@holoen_raorapanthera", "@Some.Name-1", "@UCl69AEx4MdqMZH7Jtsm7Tig"] {
+            assert!(is_handle(name), "{name:?}");
+        }
+        for name in ["", "@", "forsen", "@a b", "@a\n", &format!("@{}", "a".repeat(101))] {
+            assert!(!is_handle(name), "{name:?}");
+        }
+        assert!(is_youtube_page("https://www.youtube.com/@holoen_raorapanthera/live"));
+        for url in ["https://www.youtube.com/", "https://www.youtube.com/@a/live x", "http://www.youtube.com/@a/live", "https://example.com/@a"] {
+            assert!(!is_youtube_page(url), "{url:?}");
+        }
+        assert!(is_login(YOUTUBE_SPLIT));
     }
 
     #[test]

@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { favoriteFor, favoriteKey } from "./useFavorites";
 import { addSkip, debugText, reconnectDelay, formatTime, isVod, recheckDelay, tileLabel, worthResuming, type TileState } from "./types";
 import { isNewer } from "./useUpdates";
+import { panelChat } from "./useChatterino";
 
 const tile = (t: Partial<TileState>): TileState => ({
   id: "x", platform: "twitch", channel: "ludwig", muted: true, volume: 100, quality: null, compressor: false, status: "playing", ...t,
@@ -74,4 +75,16 @@ it("labels tiles", () => {
   expect(tileLabel(tile({ channel: "https://clips.twitch.tv/A" }))).toBe("Twitch clip");
   expect(tileLabel(tile({ platform: "youtube", channel: "https://youtu.be/aBc" }))).toBe("YouTube aBc");
   expect(debugText(tile({ renderer: "gpu", decoder: "no" }))).toBe("GPU · software decode");
+});
+
+it("shows a YouTube channel's chat in a split named after its @handle", () => {
+  expect(panelChat(tile({}))).toEqual({ channel: "ludwig" });
+  const yt = (t: Partial<TileState>) => panelChat(tile({ platform: "youtube", ...t }));
+  expect(yt({ channel: "@holoen_raorapanthera" })).toEqual({ channel: "@holoen_raorapanthera", url: "https://www.youtube.com/@holoen_raorapanthera/live" });
+  expect(yt({ channel: "https://www.youtube.com/@Some.Name-1/live" })).toEqual({ channel: "@Some.Name-1", url: "https://www.youtube.com/@Some.Name-1/live" });
+  const video = { channel: "https://www.youtube.com/watch?v=abc", channelUrl: "https://www.youtube.com/channel/UCl69AEx4MdqMZH7Jtsm7Tig" };
+  expect(yt(video)).toEqual({ channel: "@UCl69AEx4MdqMZH7Jtsm7Tig", url: "https://www.youtube.com/channel/UCl69AEx4MdqMZH7Jtsm7Tig/live" });
+  // Nothing to name the split after.
+  expect(yt({ channel: "https://www.youtube.com/watch?v=abc" })).toBeNull();
+  expect(yt({ channel: "@ハンドル" })).toBeNull();
 });

@@ -12,7 +12,7 @@ const groups: { title: string; note?: string; items: { keys: string[]; action: s
     items: [
       { keys: ["M"], action: "Mute or unmute" },
       { keys: ["C"], action: "Audio compressor on or off" },
-      { keys: ["T"], action: "Its Twitch chat in a panel at the right, from Chatterino; T again hides it" },
+      { keys: ["T"], action: "Its Twitch or YouTube chat in a panel at the right, from Chatterino; T again hides it" },
       { keys: ["Shift", "T"], action: "Chatterino's /watching split follows as you select tiles; again stops" },
       { keys: ["F"], action: "Fullscreen, or back" },
       { keys: ["D"], action: "Fill the window, or back" },
