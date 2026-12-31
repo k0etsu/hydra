@@ -1,4 +1,4 @@
-import { computed, ref, watch, type Ref } from "vue";
+import { computed, onUnmounted, ref, watch, type Ref } from "vue";
 import { invoke } from "./bridge";
 import { logError } from "./log";
 import { isVideoLink, videoId } from "./links";
@@ -83,6 +83,8 @@ export function useChatterino(tiles: ReturnType<typeof useTiles>, fillsMonitor: 
   });
   const panelState = ref<"waiting" | "opening" | "shown" | "failed">("waiting");
   const panelError = ref("");
+  // Shown under the panel's header until clicked: the plugin was updated.
+  const panelNotice = ref<string | null>(null);
   const panelVisible = computed(() => panelOpen.value && !fillsMonitor.value);
   const panelMessage = computed(() => {
     switch (panelState.value) {
@@ -104,14 +106,15 @@ export function useChatterino(tiles: ReturnType<typeof useTiles>, fillsMonitor: 
     panelChannel.value = channel;
     if (panelState.value !== "shown") panelState.value = "opening";
     try {
-      await invoke("show_chatterino_panel", { channel, url });
+      const shown = await invoke<{ notice: string | null }>("show_chatterino_panel", { channel, url });
       if (!panelOpen.value) return closePanel();
+      if (shown.notice) panelNotice.value = shown.notice;
       if (panelKey.value === key) panelState.value = "shown";
     } catch (e) {
       logError("show_chatterino_panel failed", e);
       if (panelKey.value !== key) return;
       panelState.value = "failed";
-      panelError.value = String(e);
+      panelError.value = e instanceof Error ? e.message : String(e);
     }
   }
 
@@ -125,6 +128,7 @@ export function useChatterino(tiles: ReturnType<typeof useTiles>, fillsMonitor: 
       panelChannel.value = null;
       panelKey.value = null;
       panelState.value = "waiting";
+      panelNotice.value = null;
       return closePanel();
     }
     const tile = id ? tiles.tiles.find((t) => t.id === id) : undefined;
@@ -140,9 +144,18 @@ export function useChatterino(tiles: ReturnType<typeof useTiles>, fillsMonitor: 
     if (panelOpen.value && chat) void showInPanel(chat);
   });
 
+  // Back from Chatterino, where the plugin may have just been turned on.
+  function retry() {
+    const tile = tiles.tiles.find((t) => t.id === tiles.selectedId.value);
+    const chat = tile && panelChat(tile);
+    if (panelOpen.value && panelState.value === "failed" && chat) void showInPanel(chat);
+  }
+  addEventListener("focus", retry);
+  onUnmounted(() => removeEventListener("focus", retry));
+
   return {
     following,
     toggle,
-    panel: { open: panelOpen, visible: panelVisible, channel: panelLabel, message: panelMessage, toggle: togglePanel },
+    panel: { open: panelOpen, visible: panelVisible, channel: panelLabel, message: panelMessage, notice: panelNotice, toggle: togglePanel },
   };
 }

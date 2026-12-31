@@ -446,10 +446,12 @@ watch(
       v-else-if="chatterino.panel.visible.value"
       :label="chatterino.panel.channel.value"
       :message="chatterino.panel.message.value"
-      :hidden="settingsOpen || shortcutsOpen"
+      :notice="chatterino.panel.notice.value"
+      :hidden="settingsOpen || shortcutsOpen || chatterino.panel.message.value !== null"
       :width="settings.chatWidth"
       @resize="(chatWidth) => updateSettings({ chatWidth })"
       @close="chatterino.panel.toggle(null)"
+      @dismiss="chatterino.panel.notice.value = null"
     />
     </div>
     <ContextMenu

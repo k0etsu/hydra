@@ -15,6 +15,8 @@
 //! (chatterino-plugin/), which fills the split named YOUTUBE_SPLIT with the
 //! chat of what Hydra writes to its data/watch.json. Chatterino only embeds
 //! Twitch channels, so that's a Twitch name, one that no channel should have.
+//! Hydra puts the plugin in Chatterino's Plugins folder itself; turning it on
+//! is up to the user.
 
 use std::io::Write;
 use std::os::windows::process::CommandExt;
@@ -115,6 +117,11 @@ impl Place {
 
 const YOUTUBE_SPLIT: &str = "hydra_youtube_chat";
 const PLUGIN_DIR: &str = "hydra-youtube-chat";
+const PLUGIN_FILES: [(&str, &str); 2] = [
+    ("info.json", include_str!("../../chatterino-plugin/info.json")),
+    ("init.lua", include_str!("../../chatterino-plugin/init.lua")),
+];
+const COPY_PLUGIN: &str = r"copy the chatterino\hydra-youtube-chat folder from Hydra's folder into Chatterino's Plugins folder";
 
 #[derive(Deserialize)]
 struct PanelArgs {
@@ -141,14 +148,17 @@ pub fn show_chatterino_panel(_state: &AppState, _bridge: &Bridge, args: Value) -
     let channel = if watch.is_some() { YOUTUBE_SPLIT } else { &a.channel };
     let _one = SHOWING.lock().unwrap_or_else(|e| e.into_inner());
     // A Twitch channel's chat doesn't need the plugin, only that it stops.
+    let mut notice = None;
     if watch.is_some() {
+        notice = ensure_plugin()?;
         tell_plugin(watch)?;
     } else {
         let _ = tell_plugin(None);
     }
+    let shown = json!({ "notice": notice });
     let parent = window::main()?;
     if let Some(panel) = panel(parent) {
-        return set_channel(panel, channel).map(|_| Value::Null);
+        return set_channel(panel, channel).map(|_| shown);
     }
     let exe = find_exe()?;
     let name = exe.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -160,7 +170,7 @@ pub fn show_chatterino_panel(_state: &AppState, _bridge: &Bridge, args: Value) -
     // asks again every 2 s.
     let deadline = Instant::now() + Duration::from_secs(if started { 30 } else { 6 });
     EXPECTING.store(true, Ordering::Release);
-    let shown = (|| {
+    let embedded = (|| {
         while Instant::now() < deadline {
             if is_running(&name) {
                 let mut message = json!({
@@ -185,7 +195,7 @@ pub fn show_chatterino_panel(_state: &AppState, _bridge: &Bridge, args: Value) -
         Err("Chatterino didn't put its chat in Hydra's window. That takes a Chatterino build that can embed a split".to_string())
     })();
     EXPECTING.store(false, Ordering::Release);
-    shown.map(|_| Value::Null)
+    embedded.map(|_| shown)
 }
 
 #[derive(Deserialize)]
@@ -314,6 +324,47 @@ fn is_youtube_page(url: &str) -> bool {
     url.strip_prefix("https://www.youtube.com/").is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_graphic()))
 }
 
+/// Before a YouTube chat: the plugin in Chatterino's Plugins folder, and on.
+/// A notice if its files were just updated, which Chatterino only runs once
+/// it's reloaded.
+fn ensure_plugin() -> Result<Option<String>, String> {
+    let chatterino = std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("Chatterino2")).filter(|d| d.is_dir());
+    let Some(chatterino) = chatterino else {
+        return Err(format!("YouTube chat takes Hydra's Chatterino plugin: {COPY_PLUGIN}"));
+    };
+    let changed = install_plugin(&chatterino.join("Plugins").join(PLUGIN_DIR))
+        .map_err(|e| format!("Couldn't put Hydra's plugin in Chatterino's Plugins folder ({e}): {COPY_PLUGIN}"))?;
+    let settings = std::fs::read_to_string(chatterino.join("Settings").join("settings.json")).unwrap_or_default();
+    if !plugin_enabled(&settings) {
+        return Err("Hydra's YouTube chat plugin is in Chatterino's Plugins folder. In Chatterino's Settings, under Plugins, turn on plugins and Hydra YouTube chat, then close Settings and come back to Hydra".into());
+    }
+    Ok(changed.then(|| "Hydra updated its Chatterino plugin: reload it in Chatterino's Settings, under Plugins".to_string()))
+}
+
+/// Writes the plugin's files into `dir` where they differ: whether any did.
+fn install_plugin(dir: &std::path::Path) -> std::io::Result<bool> {
+    std::fs::create_dir_all(dir)?;
+    let mut changed = false;
+    for (name, text) in PLUGIN_FILES {
+        let path = dir.join(name);
+        if std::fs::read_to_string(&path).ok().as_deref() != Some(text) {
+            std::fs::write(&path, text)?;
+            changed = true;
+        }
+    }
+    Ok(changed)
+}
+
+/// From Chatterino's settings.json, which it saves when its Settings close:
+/// plugins on, and this one. If it can't be read, Hydra doesn't nag.
+fn plugin_enabled(settings: &str) -> bool {
+    if settings.is_empty() {
+        return false;
+    }
+    let Ok(s) = serde_json::from_str::<Value>(settings) else { return true };
+    s["plugins"]["supportEnabled"] == true && s["plugins"]["enabledPlugins"].as_array().is_some_and(|a| a.iter().any(|p| p == PLUGIN_DIR))
+}
+
 /// What the plugin shows in YOUTUBE_SPLIT: `watch`, or nothing. Written whole
 /// then renamed into place, so the plugin never reads half of it.
 fn tell_plugin(watch: Option<Value>) -> Result<(), String> {
@@ -420,6 +471,25 @@ mod tests {
             assert!(!is_youtube_page(url), "{url:?}");
         }
         assert!(is_login(YOUTUBE_SPLIT));
+    }
+
+    #[test]
+    fn puts_the_plugin_in_place() {
+        let dir = std::env::temp_dir().join(format!("hydra-plugin-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(install_plugin(&dir).unwrap());
+        assert!(!install_plugin(&dir).unwrap(), "nothing to change");
+        std::fs::write(dir.join("init.lua"), "-- older").unwrap();
+        assert!(install_plugin(&dir).unwrap());
+        assert_eq!(std::fs::read_to_string(dir.join("init.lua")).unwrap(), PLUGIN_FILES[1].1);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        assert!(plugin_enabled(r#"{"plugins": {"supportEnabled": true, "enabledPlugins": ["yt-chat", "hydra-youtube-chat"]}}"#));
+        assert!(!plugin_enabled(r#"{"plugins": {"supportEnabled": false, "enabledPlugins": ["hydra-youtube-chat"]}}"#));
+        assert!(!plugin_enabled(r#"{"plugins": {"supportEnabled": true, "enabledPlugins": ["yt-chat"]}}"#));
+        assert!(!plugin_enabled(r#"{"appearance": {}}"#));
+        assert!(!plugin_enabled(""));
+        assert!(plugin_enabled("not json"));
     }
 
     #[test]

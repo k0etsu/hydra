@@ -199,17 +199,19 @@ With **Chat from Chatterino** on in Settings, the panel shows a split from
 works. It takes a Chatterino build that can embed a split in another window. Turning it on or off
 closes the chat, and Chatterino stops following.
 
-YouTube chat there comes from a Chatterino plugin that comes with Hydra. To install it:
-
-1. Copy the `chatterino\hydra-youtube-chat` folder from Hydra's folder into Chatterino's `Plugins`
-   folder (`%APPDATA%\Chatterino2\Plugins`).
-2. In Chatterino's settings, under **Plugins**, turn on plugins, then enable **Hydra YouTube chat**
-   and allow what it asks for: network access (to read the chat) and reading its own folder (where
-   Hydra says which chat to show).
+YouTube chat there comes from a Chatterino plugin that comes with Hydra. The first time the panel
+shows a YouTube chat, Hydra puts the plugin in Chatterino's `Plugins` folder
+(`%APPDATA%\Chatterino2\Plugins\hydra-youtube-chat`) and asks you to turn it on: in Chatterino's
+settings, under **Plugins**, turn on plugins, then enable **Hydra YouTube chat** and allow what it
+asks for: network access (to read the chat) and reading its own folder (where Hydra says which chat
+to show). Close Chatterino's settings and come back to Hydra, and the chat shows. When a newer Hydra
+brings a newer plugin, Hydra updates the files and the panel asks you to reload the plugin there. A
+portable Chatterino keeps its plugins elsewhere: copy the `chatterino\hydra-youtube-chat` folder from
+Hydra's folder into its `Plugins` folder.
 
 The plugin's split is named `hydra_youtube_chat`, since Chatterino embeds only Twitch channels. While
 the channel isn't live, the panel says so and the chat shows once it is; the chat of a finished stream
-isn't shown. Copy the folder again after updating Hydra.
+isn't shown.
 
 ### Favorites
 

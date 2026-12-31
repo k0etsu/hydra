@@ -12,11 +12,13 @@ const props = defineProps<{
   label: string | null;
   // Shown where the chat goes, while it isn't there.
   message: string | null;
+  // Shown under the header until clicked.
+  notice: string | null;
   // Over the page's dialogs, Chatterino's window would take their clicks.
   hidden: boolean;
   width: number;
 }>();
-const emit = defineEmits<{ resize: [width: number]; close: [] }>();
+const emit = defineEmits<{ resize: [width: number]; close: []; dismiss: [] }>();
 
 const MIN_WIDTH = 260;
 // Of the window's width.
@@ -84,6 +86,7 @@ function onPointerUp() {
         <span class="label">{{ label ? `Chat · ${label}` : "Chat" }}</span>
         <button title="Close the chat (T)" @click="emit('close')">✕</button>
       </header>
+      <button v-if="notice" class="notice" title="Click to dismiss" @click="emit('dismiss')">{{ notice }}</button>
       <div ref="hole" class="hole" :class="{ empty: message }">
         <p v-if="message" class="message">{{ message }}</p>
       </div>
@@ -121,6 +124,16 @@ header {
   font-size: 0.85em;
   font-weight: 600;
   background: #18181b;
+  border-bottom: 1px solid #333;
+}
+
+.notice {
+  flex: none;
+  border-radius: 0;
+  padding: 6px 12px;
+  text-align: left;
+  font-size: 0.8em;
+  background: #3b2f12;
   border-bottom: 1px solid #333;
 }
 
