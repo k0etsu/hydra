@@ -123,13 +123,15 @@ struct PanelArgs {
     url: Option<String>,
 }
 
-/// The chat panel shows `channel`, a Twitch login or a YouTube @handle:
-/// Chatterino's split, put in the window the first time (starting Chatterino
-/// if it isn't running).
+/// The chat panel shows `channel`, a Twitch login, or with `url` a YouTube
+/// page's chat that `channel` names: Chatterino's split, put in the window
+/// the first time (starting Chatterino if it isn't running).
 pub fn show_chatterino_panel(_state: &AppState, _bridge: &Bridge, args: Value) -> Result<Value, String> {
     let a: PanelArgs = arg(args)?;
-    let watch = if is_handle(&a.channel) {
-        let url = a.url.filter(|u| is_youtube_page(u)).ok_or("not a YouTube channel's page")?;
+    let watch = if let Some(url) = a.url {
+        if !is_youtube_page(&url) || !is_label(&a.channel) {
+            return Err("not a YouTube page".into());
+        }
         Some(json!({ "split": YOUTUBE_SPLIT, "page": url, "name": a.channel }))
     } else if is_login(&a.channel) {
         None
@@ -303,11 +305,9 @@ fn is_login(name: &str) -> bool {
     (1..=25).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
-/// A YouTube @handle, or a channel id after an @.
-fn is_handle(name: &str) -> bool {
-    name.strip_prefix('@').is_some_and(|h| {
-        (1..=100).contains(&h.len()) && h.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
-    })
+/// What the plugin calls a YouTube chat: a channel's name, or its @handle.
+fn is_label(name: &str) -> bool {
+    (1..=100).contains(&name.chars().count()) && !name.chars().any(char::is_control)
 }
 
 fn is_youtube_page(url: &str) -> bool {
@@ -409,11 +409,11 @@ mod tests {
 
     #[test]
     fn takes_youtube_channels() {
-        for name in ["@holoen_raorapanthera", "@Some.Name-1", "@UCl69AEx4MdqMZH7Jtsm7Tig"] {
-            assert!(is_handle(name), "{name:?}");
+        for name in ["@holoen_raorapanthera", "Nimi Nightmare", "@ハンドル"] {
+            assert!(is_label(name), "{name:?}");
         }
-        for name in ["", "@", "forsen", "@a b", "@a\n", &format!("@{}", "a".repeat(101))] {
-            assert!(!is_handle(name), "{name:?}");
+        for name in ["", "a\nb", &"a".repeat(101)] {
+            assert!(!is_label(name), "{name:?}");
         }
         assert!(is_youtube_page("https://www.youtube.com/@holoen_raorapanthera/live"));
         for url in ["https://www.youtube.com/", "https://www.youtube.com/@a/live x", "http://www.youtube.com/@a/live", "https://example.com/@a"] {

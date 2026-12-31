@@ -1,7 +1,8 @@
 import { computed, ref, watch, type Ref } from "vue";
 import { invoke } from "./bridge";
 import { logError } from "./log";
-import type { TileState } from "./types";
+import { isVideoLink, videoId } from "./links";
+import { tileLabel, type TileState } from "./types";
 import { favoriteFor } from "./useFavorites";
 import type { useTiles } from "./useTiles";
 
@@ -11,19 +12,25 @@ export function twitchChannel(tile: TileState): string | null {
 }
 
 /** The chat the panel can show for a tile: a Twitch channel's, or a YouTube
- * channel's, by its @handle (or @ and its id) and live page, which Hydra's
- * Chatterino plugin reads the chat of (chatterino.rs). */
+ * page's, which Hydra's Chatterino plugin reads (chatterino.rs), with what
+ * to call it. */
 export function panelChat(tile: TileState): { channel: string; url?: string } | null {
   const twitch = twitchChannel(tile);
   if (twitch) return { channel: twitch };
-  const favorite = tile.platform === "youtube" ? favoriteFor(tile) : null;
-  if (!favorite) return null;
-  if (/^@[\w.-]+$/.test(favorite.channel)) {
-    return { channel: favorite.channel, url: `https://www.youtube.com/${favorite.channel}/live` };
+  if (tile.platform !== "youtube") return null;
+  if (isVideoLink(tile)) {
+    const id = videoId(tile);
+    return id ? { channel: tileLabel(tile), url: `https://www.youtube.com/watch?v=${id}` } : null;
   }
-  // A /live link: @handle/live, or channel/<id>/live.
-  const name = favorite.channel.match(/^https:\/\/www\.youtube\.com\/(?:@|channel\/|c\/|user\/)?([\w.-]+)\/live$/)?.[1];
-  return name ? { channel: `@${name}`, url: favorite.channel } : null;
+  const favorite = favoriteFor(tile);
+  if (!favorite) return null;
+  if (favorite.channel.startsWith("@")) {
+    return { channel: favorite.channel, url: `https://www.youtube.com/@${encodeURIComponent(favorite.channel.slice(1))}/live` };
+  }
+  // A /live link (links.ts keeps them as URL.href, so encoded): @handle/live,
+  // or channel/<id>/live.
+  const name = favorite.channel.match(/^https:\/\/www\.youtube\.com\/(?:@|channel\/|c\/|user\/)?([^/]+)\/live$/)?.[1];
+  return name ? { channel: tile.author ?? `@${decodeURIComponent(name)}`, url: favorite.channel } : null;
 }
 
 /** Chatterino shows tiles' chat (chatterino.rs). T: in a panel in Hydra's
@@ -66,6 +73,14 @@ export function useChatterino(tiles: ReturnType<typeof useTiles>, fillsMonitor: 
   // The panel: open, whose chat it has, and what's happening with it.
   const panelOpen = ref(false);
   const panelChannel = ref<string | null>(null);
+  // Which chat it is: the label can be the same for two of one channel's videos.
+  const panelKey = ref<string | null>(null);
+  // A video's channel is named once it plays, after its chat was asked for.
+  const panelLabel = computed(() => {
+    const tile = tiles.tiles.find((t) => t.id === tiles.selectedId.value);
+    const chat = tile && panelChat(tile);
+    return chat && (chat.url ?? chat.channel) === panelKey.value ? chat.channel : panelChannel.value;
+  });
   const panelState = ref<"waiting" | "opening" | "shown" | "failed">("waiting");
   const panelError = ref("");
   const panelVisible = computed(() => panelOpen.value && !fillsMonitor.value);
@@ -83,16 +98,18 @@ export function useChatterino(tiles: ReturnType<typeof useTiles>, fillsMonitor: 
   });
 
   async function showInPanel({ channel, url }: { channel: string; url?: string }) {
-    if (panelChannel.value === channel && panelState.value !== "failed") return;
+    const key = url ?? channel;
+    if (panelKey.value === key && panelState.value !== "failed") return;
+    panelKey.value = key;
     panelChannel.value = channel;
     if (panelState.value !== "shown") panelState.value = "opening";
     try {
       await invoke("show_chatterino_panel", { channel, url });
       if (!panelOpen.value) return closePanel();
-      if (panelChannel.value === channel) panelState.value = "shown";
+      if (panelKey.value === key) panelState.value = "shown";
     } catch (e) {
       logError("show_chatterino_panel failed", e);
-      if (panelChannel.value !== channel) return;
+      if (panelKey.value !== key) return;
       panelState.value = "failed";
       panelError.value = String(e);
     }
@@ -106,6 +123,7 @@ export function useChatterino(tiles: ReturnType<typeof useTiles>, fillsMonitor: 
     panelOpen.value = !panelOpen.value;
     if (!panelOpen.value) {
       panelChannel.value = null;
+      panelKey.value = null;
       panelState.value = "waiting";
       return closePanel();
     }
@@ -125,6 +143,6 @@ export function useChatterino(tiles: ReturnType<typeof useTiles>, fillsMonitor: 
   return {
     following,
     toggle,
-    panel: { open: panelOpen, visible: panelVisible, channel: panelChannel, message: panelMessage, toggle: togglePanel },
+    panel: { open: panelOpen, visible: panelVisible, channel: panelLabel, message: panelMessage, toggle: togglePanel },
   };
 }
