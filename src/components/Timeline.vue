@@ -27,6 +27,8 @@ function point(e: PointerEvent) {
 
 function down(e: PointerEvent) {
   if (e.button !== 0) return;
+  // As the volume slider (TileControls.vue): no text selection or drag.
+  e.preventDefault();
   barRef.value!.setPointerCapture(e.pointerId);
   dragging.value = true;
   point(e);

@@ -39,6 +39,9 @@ function levelAt(e: PointerEvent): number {
 
 function onSliderDown(e: PointerEvent) {
   if (e.button !== 0) return;
+  // Otherwise the press also starts selecting text, or drags a selection
+  // there is, and the drag stops reaching the slider.
+  e.preventDefault();
   sliding.value = true;
   sliderRef.value!.setPointerCapture(e.pointerId);
   emit("volume", levelAt(e));

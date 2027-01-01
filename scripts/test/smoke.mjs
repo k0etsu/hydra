@@ -136,6 +136,19 @@ async function run(name, env) {
       await sleep(300);
       assert.deepEqual(Object.values(app.dataFile("volumes.json")), [90]);
     },
+    async "pressing the volume slider or timeline starts no text selection or drag"() {
+      // The press's default action: selecting text, or dragging a selection
+      // there is, which took the drag away from the slider.
+      const pressed = (selector) =>
+        app.evaluate(`(() => {
+          const e = new PointerEvent("pointerdown", { button: 0, bubbles: true, cancelable: true, pointerId: 1 });
+          ${q(selector)}.dispatchEvent(e);
+          ${q(selector)}.dispatchEvent(new PointerEvent("pointerup", { button: 0, bubbles: true, pointerId: 1 }));
+          return e.defaultPrevented;
+        })()`);
+      assert.equal(await pressed(V + " .volume"), true);
+      assert.equal(await pressed(V + " .timeline"), true);
+    },
     async "right-click menu opens and Esc closes it"() {
       await app.click(V, { fx: 0.25, fy: 0.3, button: "right" });
       await app.until(`${q("[role=menu]")}?.innerText.includes("Copy link")`, "the menu");
