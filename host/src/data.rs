@@ -128,6 +128,9 @@ struct Settings {
     last_update_check: Option<f64>,
     latest_version: Option<String>,
     latest_url: Option<String>,
+    /// An mpv hwdec value to use instead of Hydra's choice (player.rs), set
+    /// by hand for trying decoders: no switch in Settings.
+    decoder: Option<String>,
 }
 
 impl Default for Settings {
@@ -146,8 +149,24 @@ impl Default for Settings {
             last_update_check: None,
             latest_version: None,
             latest_url: None,
+            decoder: None,
         }
     }
+}
+
+/// settings.json's decoder, if it's one mpv could take: names, commas and
+/// dashes (e.g. "vulkan-copy" or "dxva2-copy,no").
+pub fn decoder() -> Option<String> {
+    let decoder = read::<Settings>("settings.json").decoder?;
+    if is_hwdec(&decoder) {
+        return Some(decoder);
+    }
+    crate::log!("[data] settings.json's decoder {decoder:?} isn't an mpv hwdec value; ignored");
+    None
+}
+
+fn is_hwdec(value: &str) -> bool {
+    (1..=100).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-,".contains(&b))
 }
 
 #[cfg(test)]
@@ -163,6 +182,16 @@ mod tests {
         assert_eq!(s.max_height, 1080);
         let empty: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(empty.default_volume, 100);
+    }
+
+    #[test]
+    fn takes_only_decoder_names() {
+        for ok in ["vulkan-copy", "dxva2-copy,no", "d3d11va-copy"] {
+            assert!(is_hwdec(ok), "{ok:?}");
+        }
+        for bad in ["", "Vulkan", "a b", "d3d11va;vo=x", &"a".repeat(101)] {
+            assert!(!is_hwdec(bad), "{bad:?}");
+        }
     }
 
     #[test]

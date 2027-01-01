@@ -29,6 +29,9 @@ export interface Settings {
   lastUpdateCheck: number | null;
   latestVersion: string | null;
   latestUrl: string | null;
+  /** An mpv hwdec value instead of Hydra's choice, set by hand in
+   * settings.json (data.rs). */
+  decoder: string | null;
 }
 
 export function useSettings() {
@@ -46,6 +49,7 @@ export function useSettings() {
     lastUpdateCheck: null,
     latestVersion: null,
     latestUrl: null,
+    decoder: null,
   });
   const save = serializedSave(() => invoke("save_settings", { settings: { ...settings } }));
 

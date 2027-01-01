@@ -311,7 +311,7 @@ Hydra has been tested on NVIDIA and AMD. If it misbehaves on your hardware, a
 | Per-channel quality | `%APPDATA%\hydra\qualities.json` |
 | Where you were in the last 500 videos | `%APPDATA%\hydra\positions.json` |
 | Per-channel compressor setting | `%APPDATA%\hydra\compressor.json` |
-| Settings (default volume and quality, updates, debug info) | `%APPDATA%\hydra\settings.json` |
+| Settings (default volume and quality, updates, debug info; a decoder to try, see [Decoding](#decoding)) | `%APPDATA%\hydra\settings.json` |
 | Window size and position | `%APPDATA%\hydra\window.json` |
 | Log, and the one before it once it gets big | `%APPDATA%\hydra\hydra.log`, `hydra.old.log` |
 | Browser data for Hydra's window | `%TEMP%\hydra-webview2` |
@@ -446,6 +446,12 @@ NVIDIA cards use `nvdec` for as many tiles as comfortably fit (all of a 9-tile g
 three tiles with 4 GB) and `d3d11va-copy` for the rest. mpv loads NVIDIA's CUDA runtime again for
 every `nvdec` tile, hence the size. mpv's direct `d3d11va` and `dxva2` modes don't work with
 this OpenGL context. The software renderer uses `d3d11va-copy`.
+
+To try another decoder, set `"decoder"` in `%APPDATA%\hydra\settings.json` to an
+[mpv `hwdec`](https://mpv.io/manual/stable/#options-hwdec) value, such as `"vulkan-copy"` or
+`"dxva2-copy"`, with Hydra closed (it saves the file over your change otherwise), then start it.
+Every tile then uses it; the debug info (Settings) shows which one each tile got. `null` goes
+back to Hydra's choice. The `HYDRA_HWDEC` environment variable does the same and comes first.
 
 ### Turning a channel into a stream
 
