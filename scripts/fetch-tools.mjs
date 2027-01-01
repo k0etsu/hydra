@@ -4,6 +4,7 @@
 //   tools/streamlink/bin/streamlink.exe   streamlink's portable build
 //   tools/yt-dlp.exe
 //   tools/deno.exe                        JavaScript runtime yt-dlp needs for YouTube
+//   tools/angle/                          ANGLE's libEGL.dll and libGLESv2.dll (angle.rs)
 //   tools/licenses/                       license files of the above
 //
 // Each download must match its pinned SHA-256. Skips everything when
@@ -44,6 +45,12 @@ try {
       cpSync(file, join(out, tool.asset));
     } else if (tool.install === "exe-from-zip") {
       execFileSync(sevenZip.path7za, ["e", file, `-o${out}`, "*.exe", "-y"], { stdio: "ignore" });
+    } else if (tool.install === "files-from-zip") {
+      // Just the named files, into tools/<name>.
+      execFileSync(sevenZip.path7za, ["e", file, `-o${join(out, tool.name)}`, ...tool.files, "-y"], { stdio: "ignore" });
+      for (const name of tool.files) {
+        if (!existsSync(join(out, tool.name, name))) throw new Error(`${tool.asset} has no ${name}`);
+      }
     } else if (tool.install === "folder") {
       // The archive holds one top-level folder; it becomes tools/<name>.
       const unpacked = join(work, tool.name);
@@ -61,6 +68,13 @@ try {
       if (!license.ok) throw new Error(`${licenseUrl}: ${license.status} ${license.statusText}`);
       mkdirSync(join(out, "licenses"), { recursive: true });
       writeFileSync(join(out, "licenses", `${tool.name}-${name}`), Buffer.from(await license.arrayBuffer()));
+    }
+    // Licenses that aren't in the release's own repo.
+    for (const licenseUrl of tool.licenseUrls ?? []) {
+      const license = await fetch(licenseUrl);
+      if (!license.ok) throw new Error(`${licenseUrl}: ${license.status} ${license.statusText}`);
+      mkdirSync(join(out, "licenses"), { recursive: true });
+      writeFileSync(join(out, "licenses", `${tool.name}-${licenseUrl.split("/").pop()}`), Buffer.from(await license.arrayBuffer()));
     }
     console.log(`${tool.name} ${tool.tag} (SHA-256 ok)`);
   }

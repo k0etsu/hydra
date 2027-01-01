@@ -48,6 +48,7 @@ Pinned in [tools.json](tools.json). Hydra runs these as separate programs.
 | [Streamlink](https://streamlink.github.io/) 8.6.3, [portable Windows build](https://github.com/streamlink/windows-builds) | BSD-2-Clause | Resolving Twitch streams | `tools/streamlink/LICENSE.txt`; the build's own Python (PSF-2.0), FFmpeg (GPL-3.0) and Python packages carry theirs under `tools/streamlink/` |
 | [yt-dlp](https://github.com/yt-dlp/yt-dlp) 2026.12.12 | Unlicense | YouTube streams (via mpv's ytdl hook) | `tools/licenses/yt-dlp-LICENSE`, `tools/licenses/yt-dlp-THIRD_PARTY_LICENSES.txt` (what's packed into yt-dlp.exe) |
 | [Deno](https://deno.com/) 2.9.9 | MIT | JavaScript runtime yt-dlp needs for YouTube | `tools/licenses/deno-LICENSE.md` |
+| [ANGLE](https://chromium.googlesource.com/angle/angle) (`libEGL.dll`, `libGLESv2.dll`), Chromium's build as shipped in [Electron](https://github.com/electron/electron) 43.10.1 | BSD-3-Clause | OpenGL ES on Direct3D 11, for the GPU renderer's ANGLE route | `tools/licenses/angle-LICENSE` |
 
 Hydra updates the bundled yt-dlp from yt-dlp's official releases at most once a day.
 

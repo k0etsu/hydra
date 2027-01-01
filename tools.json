@@ -31,6 +31,22 @@
       "licenses": [
         "LICENSE.md"
       ]
+    },
+    {
+      "name": "angle",
+      "comment": "ANGLE (OpenGL ES on Direct3D 11) for the GPU renderer's ANGLE route: the two DLLs of Chromium's build that Electron's Windows release carries (43 is the last that has them as files). Its license is ANGLE's own, at a fixed commit.",
+      "repo": "electron/electron",
+      "tag": "v43.10.1",
+      "asset": "electron-v43.10.1-win32-x64.zip",
+      "sha256": "ff9986831bf094c492caa2cfc34c0a8a769841f0973866f23f24388b8041c15a",
+      "install": "files-from-zip",
+      "files": [
+        "libEGL.dll",
+        "libGLESv2.dll"
+      ],
+      "licenseUrls": [
+        "https://raw.githubusercontent.com/google/angle/33d178b87a1a1b5e6b9d6018491dc2b98ca56c85/LICENSE"
+      ]
     }
   ]
 }
