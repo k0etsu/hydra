@@ -128,6 +128,7 @@ function leave() {
 .length {
   right: 6px;
   bottom: 9px;
-  transition: opacity 0.15s;
+  /* With the hover bar's fade (Tile.vue). */
+  transition: opacity 0.15s steps(5);
 }
 </style>
