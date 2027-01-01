@@ -263,6 +263,35 @@ async function run(name, env, settings = {}) {
       await app.until(`!${q(".chat")}`, "the chat panel to go");
       assert.equal(await app.evaluate(gridWidth), before);
     },
+    async "the decoder list follows the ANGLE switch"() {
+      const angle = !!settings.angle;
+      const options = () => app.evaluate(`[...${q("#decoder")}.options].map((o) => o.textContent)`);
+      const pick = (label) =>
+        app.evaluate(`(() => { const s = ${q("#decoder")}; s.value = [...s.options].find((o) => o.textContent === "${label}").value; s.dispatchEvent(new Event("change")); })()`);
+      const flipAngle = async () => {
+        await app.evaluate(`[...document.querySelectorAll(".toggle-row")].find((r) => r.innerText.includes("Draw with ANGLE")).querySelector("input").id = "angle"`);
+        await app.click("#angle");
+        await sleep(300);
+      };
+      await app.click('[title="Settings"]');
+      await app.until(q(".dialog"), "Settings");
+      await app.evaluate(`[...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent.trim() === "Advanced").click()`);
+      await app.until(q("#decoder"), "the Advanced tab");
+      assert.equal((await options()).includes("d3d11va"), angle);
+      if (!angle) await flipAngle();
+      assert.ok((await options()).includes("d3d11va"), "ANGLE on offers d3d11va");
+      await pick("d3d11va");
+      await sleep(300);
+      assert.equal(app.dataFile("settings.json").decoder, "d3d11va");
+      await flipAngle();
+      assert.ok(!(await options()).includes("d3d11va"), "ANGLE off doesn't");
+      assert.equal(app.dataFile("settings.json").angle, false);
+      assert.equal(app.dataFile("settings.json").decoder, null, "d3d11va goes back to Automatic");
+      if (angle) await flipAngle();
+      await app.key("Escape");
+      await app.until(`!${q(".dialog")}`, "Settings to close");
+      assert.equal(app.dataFile("settings.json").angle, angle);
+    },
     async "switching to Chatterino's chat closes the chat"() {
       const flip = async () => {
         await app.click('[title="Settings"]');

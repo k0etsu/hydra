@@ -128,11 +128,10 @@ struct Settings {
     last_update_check: Option<f64>,
     latest_version: Option<String>,
     latest_url: Option<String>,
-    /// An mpv hwdec value to use instead of Hydra's choice (player.rs), set
-    /// by hand for trying decoders: no switch in Settings.
+    /// An mpv hwdec value to use instead of Hydra's choice (player.rs).
     decoder: Option<String>,
     /// Tiles without nvdec draw with ANGLE, where d3d11va needs no copy
-    /// (gpu_video.rs). By hand, while it's new.
+    /// (gpu_video.rs).
     angle: bool,
 }
 

@@ -129,14 +129,15 @@ fn buffer_options(live: bool) -> [(&'static str, &'static str); 2] {
     [("demuxer-max-bytes", ahead), ("demuxer-max-back-bytes", behind)]
 }
 
-/// mpv's hwdec setting, to try a specific decoder: `HYDRA_HWDEC` if set,
-/// else settings.json's decoder, else `default`.
+/// A decoder picked instead of Hydra's choice: `HYDRA_HWDEC` if set, else
+/// the one in Settings.
+pub fn chosen_hwdec() -> Option<String> {
+    std::env::var("HYDRA_HWDEC").ok().filter(|v| !v.is_empty()).or_else(crate::data::decoder)
+}
+
+/// mpv's hwdec setting: the chosen decoder, else `default`.
 pub fn hwdec_option(default: &str) -> String {
-    std::env::var("HYDRA_HWDEC")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .or_else(crate::data::decoder)
-        .unwrap_or_else(|| default.to_string())
+    chosen_hwdec().unwrap_or_else(|| default.to_string())
 }
 
 // ─── Controls ───────────────────────────────────────────────────────────────

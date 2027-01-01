@@ -2,6 +2,7 @@
 import { computed, ref } from "vue";
 import type { Settings } from "../useSettings";
 import type { Updates } from "../useUpdates";
+import { decoderAfterAngle, decoderOptions } from "../decoders";
 import Modal from "./Modal.vue";
 
 // Opened from the gear in the title bar.
@@ -18,8 +19,23 @@ const emit = defineEmits<{
 // Matches volume-max in the players' mpv options.
 const MAX_VOLUME = 150;
 
-const TABS = { general: "General", updates: "Updates", troubleshooting: "Troubleshooting" } as const;
+const TABS = {
+  general: "General",
+  updates: "Updates",
+  troubleshooting: "Troubleshooting",
+  advanced: "Advanced",
+} as const;
 const tab = ref<keyof typeof TABS>("general");
+
+const decoders = computed(() => decoderOptions(props.settings.angle, props.settings.decoder));
+
+function changeAngle(angle: boolean) {
+  emit("change", { angle, decoder: decoderAfterAngle(angle, props.settings.decoder) });
+}
+
+function changeDecoder(index: number) {
+  emit("change", { decoder: decoders.value[index].value });
+}
 </script>
 
 <template>
@@ -226,6 +242,43 @@ const tab = ref<keyof typeof TABS>("general");
           </div>
         </div>
       </template>
+      <template v-if="tab === 'advanced'">
+        <h3>Decoding</h3>
+        <div class="card">
+          <label class="row toggle-row">
+            <div class="text">
+              <span class="label">Draw with ANGLE</span>
+              <p>
+                Tiles not on nvdec draw through Direct3D, so d3d11va hands frames over without copying them: much less
+                CPU and GPU on AMD and Intel cards.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              class="switch"
+              :checked="settings.angle"
+              @change="changeAngle(($event.target as HTMLInputElement).checked)"
+            />
+          </label>
+          <div class="row">
+            <div class="text">
+              <label for="decoder">Decoder</label>
+              <p>
+                Automatic uses nvdec on NVIDIA while video memory allows, else
+                {{ settings.angle ? "d3d11va" : "d3d11va-copy" }}. Any other goes for every tile.
+              </p>
+            </div>
+            <select
+              id="decoder"
+              :value="decoders.findIndex((o) => o.value === settings.decoder)"
+              @change="changeDecoder(Number(($event.target as HTMLSelectElement).value))"
+            >
+              <option v-for="(o, i) in decoders" :key="o.value ?? ''" :value="i">{{ o.label }}</option>
+            </select>
+          </div>
+          <p class="note">Tiles you add use these right away; the open ones when Hydra next starts.</p>
+        </div>
+      </template>
     </div>
   </Modal>
 </template>
@@ -341,6 +394,14 @@ kbd {
   margin: 2px 0 0;
   font-size: 12px;
   line-height: 1.4;
+  color: #999;
+}
+
+.note {
+  margin: 0;
+  padding: 10px 14px;
+  border-top: 1px solid #2e2e2e;
+  font-size: 12px;
   color: #999;
 }
 

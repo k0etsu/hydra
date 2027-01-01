@@ -141,10 +141,14 @@ impl GpuVideo {
     fn run(&self, thread: &PlayerThread) -> Result<(), String> {
         let (device, context) = create_device()?;
         let adapter = adapter_of(&device)?;
-        let nvdec = NvdecSlot::take(&adapter);
+        // A decoder picked in Settings goes for every tile, past the budget.
+        let chosen = player::chosen_hwdec();
+        let nvdec = if chosen.is_none() { NvdecSlot::take(&adapter) } else { None };
+        let uses_nvdec = |hwdec: &str| hwdec.split(',').any(|d| d == "nvdec");
+        let wants_nvdec = chosen.as_deref().map_or(nvdec.is_some(), uses_nvdec);
         // Without nvdec: ANGLE, where d3d11va hands its frames over directly,
-        // if settings.json asks for it (while it's new), else a copy.
-        if nvdec.is_none() && crate::data::angle() {
+        // if Settings ask for it, else a copy.
+        if !wants_nvdec && crate::data::angle() {
             match AngleContext::new(&device)
                 .and_then(|angle| AngleSurface::new(angle, device.clone(), context.clone(), &adapter))
             {
@@ -165,7 +169,7 @@ impl GpuVideo {
         let hwdec = hwdec_option(if nvdec.is_some() { "nvdec,d3d11va-copy" } else { "d3d11va-copy" });
         // Which ways of handing decoded frames to OpenGL mpv sets up. For
         // nvdec that means loading CUDA, whether or not it ends up used.
-        let interop = if hwdec.split(',').any(|d| d == "nvdec") { "cuda" } else { "no" };
+        let interop = if uses_nvdec(&hwdec) { "cuda" } else { "no" };
         let init =
             OpenGlInitParams { get_proc_address: gl::get_proc_address, get_proc_address_ctx: gl.opengl32.0 };
         self.play(thread, &mut surface, &hwdec, interop, init)

@@ -222,8 +222,9 @@ jump to it if it's already in a tile. Clicking anywhere outside the panel closes
 
 ### Settings
 
-The **gear** at the top right opens Settings, in three tabs: **General** (volume, quality,
-pausing), **Updates**, and **Troubleshooting** (debug info, the log, keyboard shortcuts). A dot
+The **gear** at the top right opens Settings, in four tabs: **General** (volume, quality,
+pausing, chat), **Updates**, **Troubleshooting** (debug info, the log, keyboard shortcuts) and
+**Advanced** (decoding). A dot
 on the Updates tab, as on the gear, means a new release is out.
 
 - **Default volume**: the volume for every channel you haven't set one for, including ones
@@ -246,6 +247,7 @@ on the Updates tab, as on the gear, means a new release is out.
   **Check now** checks right away, and **Check automatically** turns the automatic checks off. (yt-dlp is separate: see
   [Troubleshooting](#troubleshooting).)
 - **Show debug info**: see [Troubleshooting](#troubleshooting).
+- **Draw with ANGLE** and **Decoder**: see [Decoding](#decoding).
 
 Press **Esc** or click outside the dialog to close it.
 
@@ -311,7 +313,7 @@ Hydra has been tested on NVIDIA and AMD. If it misbehaves on your hardware, a
 | Per-channel quality | `%APPDATA%\hydra\qualities.json` |
 | Where you were in the last 500 videos | `%APPDATA%\hydra\positions.json` |
 | Per-channel compressor setting | `%APPDATA%\hydra\compressor.json` |
-| Settings (default volume and quality, updates, debug info; a decoder to try and ANGLE, see [Decoding](#decoding)) | `%APPDATA%\hydra\settings.json` |
+| Settings (default volume and quality, updates, debug info, decoding) | `%APPDATA%\hydra\settings.json` |
 | Window size and position | `%APPDATA%\hydra\window.json` |
 | Log, and the one before it once it gets big | `%APPDATA%\hydra\hydra.log`, `hydra.old.log` |
 | Browser data for Hydra's window | `%TEMP%\hydra-webview2` |
@@ -423,8 +425,8 @@ itself if the GPU one can't start.
   that's shared with Direct3D 11 via `WGL_NV_DX_interop2` (supported by NVIDIA, AMD and Intel
   drivers), copied into a composition swap chain, and shown as a DirectComposition visual
   positioned under the tile's place in the page. Frames never touch the CPU or the IPC
-  bridge, so the cost doesn't grow with tile size. With `"angle": true` in `settings.json`
-  (new, so off by default), tiles that don't get `nvdec` use
+  bridge, so the cost doesn't grow with tile size. With **Draw with ANGLE** on (Settings,
+  Advanced; new, so off by default), tiles that don't get `nvdec` use
   [ANGLE](https://chromium.googlesource.com/angle/angle) (`angle.rs`, `tools/angle/`) for
   OpenGL instead: OpenGL ES drawn with Direct3D 11 on the tile's own device, into a texture
   that's copied into the swap chain the same way. mpv's `d3d11va` can then hand its frames
@@ -456,14 +458,17 @@ regular OpenGL context, only with ANGLE's. With four 1080p tiles on one PC, ANGL
 took a fifth of the CPU and a quarter of the GPU's 3D work that `d3d11va-copy` did. The software
 renderer uses `d3d11va-copy`.
 
-To use ANGLE, set `"angle": true` in `%APPDATA%\hydra\settings.json` with Hydra closed, then
-start it. The tiles' debug info shows `d3d11va` for the ones that got it. `false` turns it off.
+To use ANGLE, turn on **Draw with ANGLE** in Settings, under Advanced. The tiles' debug info
+shows `d3d11va` for the ones that got it.
 
-To try another decoder, set `"decoder"` in `%APPDATA%\hydra\settings.json` to an
-[mpv `hwdec`](https://mpv.io/manual/stable/#options-hwdec) value, such as `"vulkan-copy"` or
-`"dxva2-copy"`, with Hydra closed (it saves the file over your change otherwise), then start it.
-Every tile then uses it; the debug info (Settings) shows which one each tile got. `null` goes
-back to Hydra's choice. The `HYDRA_HWDEC` environment variable does the same and comes first.
+To try another decoder, pick one under **Decoder** there: `nvdec` (NVIDIA only), `d3d11va`
+(with ANGLE only), `d3d11va-copy`, `dxva2-copy`, or Software, where the CPU decodes. Every tile
+then uses it, `nvdec` past the video memory budget too; **Automatic** goes back to Hydra's
+choice. Tiles you add use the new setting right away, the open ones the next time Hydra starts.
+Any other [mpv `hwdec`](https://mpv.io/manual/stable/#options-hwdec) value, such as
+`"vulkan-copy"`, can go in `"decoder"` in `%APPDATA%\hydra\settings.json` with Hydra closed (it
+saves the file over your change otherwise); the list shows it too. The `HYDRA_HWDEC` environment
+variable does the same and comes first.
 
 ### Turning a channel into a stream
 

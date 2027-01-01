@@ -29,11 +29,9 @@ export interface Settings {
   lastUpdateCheck: number | null;
   latestVersion: string | null;
   latestUrl: string | null;
-  /** An mpv hwdec value instead of Hydra's choice, set by hand in
-   * settings.json (data.rs). */
+  /** An mpv hwdec value instead of Hydra's choice (decoders.ts). */
   decoder: string | null;
-  /** Tiles without nvdec draw with ANGLE (gpu_video.rs), set by hand in
-   * settings.json while it's new. */
+  /** Tiles without nvdec draw with ANGLE (gpu_video.rs). */
   angle: boolean;
 }
 
