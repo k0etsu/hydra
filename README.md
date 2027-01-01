@@ -311,7 +311,7 @@ Hydra has been tested on NVIDIA and AMD. If it misbehaves on your hardware, a
 | Per-channel quality | `%APPDATA%\hydra\qualities.json` |
 | Where you were in the last 500 videos | `%APPDATA%\hydra\positions.json` |
 | Per-channel compressor setting | `%APPDATA%\hydra\compressor.json` |
-| Settings (default volume and quality, updates, debug info; a decoder to try, see [Decoding](#decoding)) | `%APPDATA%\hydra\settings.json` |
+| Settings (default volume and quality, updates, debug info; a decoder to try and ANGLE, see [Decoding](#decoding)) | `%APPDATA%\hydra\settings.json` |
 | Window size and position | `%APPDATA%\hydra\window.json` |
 | Log, and the one before it once it gets big | `%APPDATA%\hydra\hydra.log`, `hydra.old.log` |
 | Browser data for Hydra's window | `%TEMP%\hydra-webview2` |
@@ -330,7 +330,7 @@ repo pins, check their SHA-256 checksums, and put them in place:
 | Command | Downloads | Pinned in |
 |---|---|---|
 | `npm run fetch-libmpv` | `libmpv-2.dll` (the mpv player library) → `host/resources/` | [libmpv.json](libmpv.json) |
-| `npm run fetch-tools` | streamlink, yt-dlp and Deno → `host/tools/` | [tools.json](tools.json) |
+| `npm run fetch-tools` | streamlink, yt-dlp, Deno and ANGLE → `host/tools/` | [tools.json](tools.json) |
 
 ### Run in development
 
@@ -366,7 +366,7 @@ release/hydra/
 ├── hydra.exe
 ├── ui/                     the built UI
 ├── resources/libmpv-2.dll
-├── tools/                  streamlink, yt-dlp, Deno and their licenses
+├── tools/                  streamlink, yt-dlp, Deno, ANGLE and their licenses
 ├── LICENSE.txt
 ├── THIRD_PARTY_LICENSES.txt
 └── THIRD_PARTY_NOTICES.md
@@ -396,7 +396,7 @@ without publishing anything.
 | Variable | Effect |
 |---|---|
 | `HYDRA_FORCE_SW=1` | Skip the GPU renderer and use the software renderer for every tile. |
-| `HYDRA_TOOLS=<folder>` | Look for streamlink, yt-dlp and Deno in this folder instead of `tools/`. |
+| `HYDRA_TOOLS=<folder>` | Look for streamlink, yt-dlp, Deno and ANGLE in this folder instead of `tools/`. |
 | `HYDRA_HWDEC=<value>` | Use this [mpv `hwdec`](https://mpv.io/manual/stable/#options-hwdec) setting instead of the default (see [Decoding](#decoding)), e.g. `d3d11va-copy` or `no`. |
 | `HYDRA_VRAM_MB=<megabytes>` | Pretend this much video memory is available when choosing a decoder. |
 | `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333` | Exposes the UI to Chrome DevTools at `localhost:9333`. |
@@ -423,7 +423,12 @@ itself if the GPU one can't start.
   that's shared with Direct3D 11 via `WGL_NV_DX_interop2` (supported by NVIDIA, AMD and Intel
   drivers), copied into a composition swap chain, and shown as a DirectComposition visual
   positioned under the tile's place in the page. Frames never touch the CPU or the IPC
-  bridge, so the cost doesn't grow with tile size.
+  bridge, so the cost doesn't grow with tile size. With `"angle": true` in `settings.json`
+  (new, so off by default), tiles that don't get `nvdec` use
+  [ANGLE](https://chromium.googlesource.com/angle/angle) (`angle.rs`, `tools/angle/`) for
+  OpenGL instead: OpenGL ES drawn with Direct3D 11 on the tile's own device, into a texture
+  that's copied into the swap chain the same way. mpv's `d3d11va` can then hand its frames
+  to the renderer directly, on any GPU. If ANGLE doesn't start, the tile goes on as before.
 - **Software** (`sw_video.rs`, `SwVideo.vue`): mpv renders raw pixels on the CPU, which are sent
   base64-encoded over IPC and painted onto a `<canvas>`. Slower, and choppier as tiles get
   bigger, but it works without the GPU interop.
@@ -440,12 +445,19 @@ With the GPU renderer, each tile picks a decoder when it's added:
 | | Works on | Video memory per tile | Frames go |
 |---|---|---|---|
 | `nvdec` | NVIDIA | about 580 MB | straight to the renderer |
+| `d3d11va`, with ANGLE | any GPU | less than `d3d11va-copy` | straight to the renderer |
 | `d3d11va-copy` | any GPU | about 200 MB | through regular memory, which takes more CPU |
 
 NVIDIA cards use `nvdec` for as many tiles as comfortably fit (all of a 9-tile grid with 8 GB,
-three tiles with 4 GB) and `d3d11va-copy` for the rest. mpv loads NVIDIA's CUDA runtime again for
-every `nvdec` tile, hence the size. mpv's direct `d3d11va` and `dxva2` modes don't work with
-this OpenGL context. The software renderer uses `d3d11va-copy`.
+three tiles with 4 GB) and the others for the rest: `d3d11va` with ANGLE on (see
+[Renderers](#renderers)), else `d3d11va-copy`. mpv loads NVIDIA's CUDA runtime again for every
+`nvdec` tile, hence the size. mpv's direct `d3d11va` and `dxva2` modes don't work with the
+regular OpenGL context, only with ANGLE's. With four 1080p tiles on one PC, ANGLE's `d3d11va`
+took a fifth of the CPU and a quarter of the GPU's 3D work that `d3d11va-copy` did. The software
+renderer uses `d3d11va-copy`.
+
+To use ANGLE, set `"angle": true` in `%APPDATA%\hydra\settings.json` with Hydra closed, then
+start it. The tiles' debug info shows `d3d11va` for the ones that got it. `false` turns it off.
 
 To try another decoder, set `"decoder"` in `%APPDATA%\hydra\settings.json` to an
 [mpv `hwdec`](https://mpv.io/manual/stable/#options-hwdec) value, such as `"vulkan-copy"` or
@@ -488,7 +500,7 @@ streamlink, yt-dlp and Deno are what run; copies installed on the PC are the fal
 | `chatterino-plugin/` | The Chatterino plugin that shows YouTube chat in the chat panel's split |
 | `host/src/data.rs` | Hydra's files, and the commands for them |
 | `host/src/player.rs` | A tile's player: mpv's settings, events and controls |
-| `host/src/gpu_video.rs`, `host/src/gl.rs` | GPU renderer; its OpenGL context |
+| `host/src/gpu_video.rs`, `host/src/gl.rs`, `host/src/angle.rs` | GPU renderer; its OpenGL context, or ANGLE's |
 | `host/src/sw_video.rs` | Software renderer |
 | `host/src/mpv.rs` | libmpv bindings |
 | `host/src/streamlink.rs` | Channel → stream resolution (streamlink, yt-dlp), live checks |

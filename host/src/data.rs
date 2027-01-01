@@ -131,6 +131,9 @@ struct Settings {
     /// An mpv hwdec value to use instead of Hydra's choice (player.rs), set
     /// by hand for trying decoders: no switch in Settings.
     decoder: Option<String>,
+    /// Tiles without nvdec draw with ANGLE, where d3d11va needs no copy
+    /// (gpu_video.rs). By hand, while it's new.
+    angle: bool,
 }
 
 impl Default for Settings {
@@ -150,6 +153,7 @@ impl Default for Settings {
             latest_version: None,
             latest_url: None,
             decoder: None,
+            angle: false,
         }
     }
 }
@@ -163,6 +167,11 @@ pub fn decoder() -> Option<String> {
     }
     crate::log!("[data] settings.json's decoder {decoder:?} isn't an mpv hwdec value; ignored");
     None
+}
+
+/// settings.json's angle.
+pub fn angle() -> bool {
+    read::<Settings>("settings.json").angle
 }
 
 fn is_hwdec(value: &str) -> bool {

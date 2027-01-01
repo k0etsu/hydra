@@ -32,9 +32,10 @@ const L = '[data-tile-id="live"]';
 const q = (sel) => `document.querySelector('${sel}')`;
 const seconds = (t) => t.split(":").reduce((a, b) => a * 60 + Number(b), 0);
 
-async function run(name, env) {
+async function run(name, env, settings = {}) {
   const app = await launch({
     env,
+    settings,
     tiles: [
       { id: "video", url: server.url(video) },
       { id: "live", url: server.url(live) },
@@ -60,6 +61,8 @@ async function run(name, env) {
     async "uses the expected renderer"() {
       const text = await app.until(`${q(V + " .debug-info")}?.textContent`);
       assert.match(text, env.HYDRA_FORCE_SW ? /^software render/ : /^GPU/);
+      // ANGLE's decoder, which hands frames over without a copy.
+      if (settings.angle) await app.until(`${q(V + " .debug-info")}?.textContent.startsWith("GPU · d3d11va ·")`, "d3d11va");
     },
     async "play button plays and selects"() {
       await app.click(`${V} button.paused`);
@@ -745,6 +748,8 @@ async function runUpdate() {
 
 const results = await Promise.allSettled([
   run("GPU renderer", {}), run("Software renderer", { HYDRA_FORCE_SW: "1" }),
+  // No tile fits nvdec with this little video memory.
+  run("GPU renderer with ANGLE", { HYDRA_VRAM_MB: "1000" }, { angle: true }),
   runFailures(),
   runWindow(),
   runPositions(),

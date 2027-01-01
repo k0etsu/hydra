@@ -32,6 +32,9 @@ export interface Settings {
   /** An mpv hwdec value instead of Hydra's choice, set by hand in
    * settings.json (data.rs). */
   decoder: string | null;
+  /** Tiles without nvdec draw with ANGLE (gpu_video.rs), set by hand in
+   * settings.json while it's new. */
+  angle: boolean;
 }
 
 export function useSettings() {
@@ -50,6 +53,7 @@ export function useSettings() {
     latestVersion: null,
     latestUrl: null,
     decoder: null,
+    angle: false,
   });
   const save = serializedSave(() => invoke("save_settings", { settings: { ...settings } }));
 

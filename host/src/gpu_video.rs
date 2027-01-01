@@ -22,9 +22,9 @@ use windows::core::Interface;
 use windows::Win32::Foundation::{HANDLE, HMODULE};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_BIND_RENDER_TARGET,
-    D3D11_BIND_SHADER_RESOURCE, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC,
-    D3D11_USAGE_DEFAULT,
+    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Multithread, ID3D11Texture2D,
+    D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+    D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT,
 };
 use windows::Win32::Graphics::DirectComposition::IDCompositionVisual;
 use windows::Win32::Graphics::Dxgi::Common::{
@@ -36,6 +36,7 @@ use windows::Win32::Graphics::Dxgi::{
     DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_USAGE_RENDER_TARGET_OUTPUT,
 };
 
+use crate::angle::{self, AngleContext};
 use crate::ipc::Bridge;
 use crate::gl::{self, GlContext};
 use crate::host;
@@ -138,18 +139,50 @@ impl GpuVideo {
     }
 
     fn run(&self, thread: &PlayerThread) -> Result<(), String> {
+        let (device, context) = create_device()?;
+        let adapter = adapter_of(&device)?;
+        let nvdec = NvdecSlot::take(&adapter);
+        // Without nvdec: ANGLE, where d3d11va hands its frames over directly,
+        // if settings.json asks for it (while it's new), else a copy.
+        if nvdec.is_none() && crate::data::angle() {
+            match AngleContext::new(&device)
+                .and_then(|angle| AngleSurface::new(angle, device.clone(), context.clone(), &adapter))
+            {
+                Ok(mut surface) => {
+                    let init = OpenGlInitParams {
+                        get_proc_address: angle::get_proc_address,
+                        get_proc_address_ctx: surface.angle.proc_ctx(),
+                    };
+                    let hwdec = hwdec_option("d3d11va,d3d11va-copy");
+                    return self.play(thread, &mut surface, &hwdec, "auto", init);
+                }
+                Err(e) => crate::log!("[gpu_video] ANGLE didn't start ({e}); OpenGL with d3d11va-copy instead"),
+            }
+        }
         // Taken down in reverse order: mpv goes before what it draws with.
         let gl = GlContext::new()?;
-        let mut surface = Surface::new(&gl)?;
-        let _layer = Layer::new(self.layer, &surface.swap_chain);
-        let nvdec = NvdecSlot::take(&surface.adapter);
+        let mut surface = Surface::new(&gl, device, context, &adapter)?;
         let hwdec = hwdec_option(if nvdec.is_some() { "nvdec,d3d11va-copy" } else { "d3d11va-copy" });
         // Which ways of handing decoded frames to OpenGL mpv sets up. For
         // nvdec that means loading CUDA, whether or not it ends up used.
         let interop = if hwdec.split(',').any(|d| d == "nvdec") { "cuda" } else { "no" };
-        let mpv = thread.create_mpv(&[("hwdec", &hwdec), ("gpu-hwdec-interop", interop)])?;
         let init =
             OpenGlInitParams { get_proc_address: gl::get_proc_address, get_proc_address_ctx: gl.opengl32.0 };
+        self.play(thread, &mut surface, &hwdec, interop, init)
+    }
+
+    /// mpv decoding with `hwdec` and drawing into `surface` until the tile
+    /// goes.
+    fn play(
+        &self,
+        thread: &PlayerThread,
+        surface: &mut impl Target,
+        hwdec: &str,
+        interop: &str,
+        init: OpenGlInitParams,
+    ) -> Result<(), String> {
+        let _layer = Layer::new(self.layer, surface.swap_chain());
+        let mpv = thread.create_mpv(&[("hwdec", hwdec), ("gpu-hwdec-interop", interop)])?;
         let renderer = Renderer::new(
             &mpv,
             &[
@@ -164,7 +197,7 @@ impl GpuVideo {
 
             // A new size is drawn even without a new frame: a paused video
             // would otherwise keep its old picture, stretched.
-            let new_size = self.new_size.lock().unwrap().take().filter(|&size| size != surface.size);
+            let new_size = self.new_size.lock().unwrap().take().filter(|&size| size != surface.size());
             if let Some(size) = new_size {
                 if let Err(e) = surface.resize(size) {
                     events.fail();
@@ -244,13 +277,100 @@ impl Drop for Layer {
 
 // ─── What mpv draws into ────────────────────────────────────────────────────
 
-/// The layer's swap chain, and the texture shared between Direct3D and
-/// OpenGL that's copied into it.
+/// What a tile's mpv draws into (OpenGL's framebuffer `fbo`), and the swap
+/// chain of its layer that it's shown with.
+trait Target {
+    fn swap_chain(&self) -> &IDXGISwapChain1;
+    fn size(&self) -> (i32, i32);
+    fn resize(&mut self, size: (i32, i32)) -> Result<(), String>;
+    /// Has `render` draw into the framebuffer it's given, and shows that.
+    fn draw(&self, render: impl FnOnce(u32, (i32, i32)));
+}
+
+/// The tile's own Direct3D device: its layer's swap chain, and the decoder's
+/// with ANGLE. Video support is only needed for that; cards without it
+/// still get one.
+fn create_device() -> Result<(ID3D11Device, ID3D11DeviceContext), String> {
+    let create = |flags| unsafe {
+        let (mut device, mut context) = (None, None);
+        D3D11CreateDevice(
+            None,
+            D3D_DRIVER_TYPE_HARDWARE,
+            HMODULE::default(),
+            flags,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            Some(&mut context),
+        )
+        .map(|()| (device.unwrap(), context.unwrap()))
+    };
+    create(D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT)
+        .or_else(|_| create(D3D11_CREATE_DEVICE_BGRA_SUPPORT))
+        .map_err(|e| format!("D3D11CreateDevice failed: {e}"))
+}
+
+fn adapter_of(device: &ID3D11Device) -> Result<IDXGIAdapter, String> {
+    let dxgi: IDXGIDevice = device.cast().map_err(|e| format!("cast to IDXGIDevice failed: {e}"))?;
+    unsafe { dxgi.GetAdapter() }.map_err(|e| format!("GetAdapter failed: {e}"))
+}
+
+fn composition_swap_chain(device: &ID3D11Device, adapter: &IDXGIAdapter) -> Result<IDXGISwapChain1, String> {
+    unsafe {
+        let factory: IDXGIFactory2 = adapter.GetParent().map_err(|e| format!("GetParent (factory) failed: {e}"))?;
+        factory
+            .CreateSwapChainForComposition(
+                device,
+                &DXGI_SWAP_CHAIN_DESC1 {
+                    Width: 1,
+                    Height: 1,
+                    Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                    BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                    BufferCount: 2,
+                    Scaling: DXGI_SCALING_STRETCH,
+                    SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
+                    AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
+                    ..Default::default()
+                },
+                None,
+            )
+            .map_err(|e| format!("CreateSwapChainForComposition failed: {e}"))
+    }
+}
+
+/// A texture of the swap chain's size for mpv to draw into, then copied into
+/// the swap chain.
+fn render_texture(device: &ID3D11Device, (w, h): (i32, i32)) -> Result<ID3D11Texture2D, String> {
+    let mut texture = None;
+    unsafe {
+        device.CreateTexture2D(
+            &D3D11_TEXTURE2D_DESC {
+                Width: w as u32,
+                Height: h as u32,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
+                ..Default::default()
+            },
+            None,
+            Some(&mut texture),
+        )
+    }
+    .map_err(|e| format!("CreateTexture2D failed: {e}"))?;
+    Ok(texture.unwrap())
+}
+
+/// Regular OpenGL: the layer's swap chain, and the texture shared between
+/// Direct3D and OpenGL that's copied into it.
 struct Surface<'a> {
     gl: &'a GlContext,
     device: ID3D11Device,
     context: ID3D11DeviceContext,
-    adapter: IDXGIAdapter,
     swap_chain: IDXGISwapChain1,
     /// The Direct3D device, as OpenGL knows it.
     dx_device: HANDLE,
@@ -267,96 +387,32 @@ struct SharedTexture {
 }
 
 impl<'a> Surface<'a> {
-    fn new(gl: &'a GlContext) -> Result<Self, String> {
-        let failed = |what: &'static str| move |e: windows::core::Error| format!("{what} failed: {e}");
+    fn new(
+        gl: &'a GlContext,
+        device: ID3D11Device,
+        context: ID3D11DeviceContext,
+        adapter: &IDXGIAdapter,
+    ) -> Result<Self, String> {
+        let swap_chain = composition_swap_chain(&device, adapter)?;
         unsafe {
-            let (mut device, mut context) = (None, None);
-            D3D11CreateDevice(
-                None,
-                D3D_DRIVER_TYPE_HARDWARE,
-                HMODULE::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                None,
-                D3D11_SDK_VERSION,
-                Some(&mut device),
-                None,
-                Some(&mut context),
-            )
-            .map_err(failed("D3D11CreateDevice"))?;
-            let (device, context) = (device.unwrap(), context.unwrap());
-            let dxgi: IDXGIDevice = device.cast().map_err(failed("cast to IDXGIDevice"))?;
-            let adapter = dxgi.GetAdapter().map_err(failed("GetAdapter"))?;
-            let factory: IDXGIFactory2 = adapter.GetParent().map_err(failed("GetParent (factory)"))?;
-            let size = (1, 1);
-            let swap_chain = factory
-                .CreateSwapChainForComposition(
-                    &device,
-                    &DXGI_SWAP_CHAIN_DESC1 {
-                        Width: 1,
-                        Height: 1,
-                        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-                        BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-                        BufferCount: 2,
-                        Scaling: DXGI_SCALING_STRETCH,
-                        SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
-                        AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
-                        ..Default::default()
-                    },
-                    None,
-                )
-                .map_err(failed("CreateSwapChainForComposition"))?;
             let dx_device = (gl.fns.dx_open_device)(device.as_raw());
             if dx_device.is_invalid() {
                 return Err("wglDXOpenDeviceNV failed".into());
             }
             let mut fbo = 0;
             (gl.fns.gen_framebuffers)(1, &mut fbo);
-            let mut surface = Surface { gl, device, context, adapter, swap_chain, dx_device, fbo, target: None, size };
+            let size = (1, 1);
+            let mut surface = Surface { gl, device, context, swap_chain, dx_device, fbo, target: None, size };
             surface.target = Some(surface.share_texture(size)?);
             Ok(surface)
         }
     }
 
-    fn resize(&mut self, size: (i32, i32)) -> Result<(), String> {
-        self.release_target();
-        let (w, h) = size;
-        unsafe {
-            // Nothing may still refer to the old buffers.
-            self.context.ClearState();
-            self.context.Flush();
-            self.swap_chain
-                .ResizeBuffers(2, w as u32, h as u32, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SWAP_CHAIN_FLAG(0))
-                .map_err(|e| format!("ResizeBuffers({w}x{h}) failed: {e}"))?;
-        }
-        self.target = Some(self.share_texture(size)?);
-        self.size = size;
-        Ok(())
-    }
-
     /// Makes a texture and attaches it to the framebuffer.
-    fn share_texture(&self, (w, h): (i32, i32)) -> Result<SharedTexture, String> {
+    fn share_texture(&self, size: (i32, i32)) -> Result<SharedTexture, String> {
         let fns = &self.gl.fns;
+        let texture = render_texture(&self.device, size)?;
         unsafe {
-            let mut texture = None;
-            self.device
-                .CreateTexture2D(
-                    &D3D11_TEXTURE2D_DESC {
-                        Width: w as u32,
-                        Height: h as u32,
-                        MipLevels: 1,
-                        ArraySize: 1,
-                        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-                        Usage: D3D11_USAGE_DEFAULT,
-                        BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
-                        ..Default::default()
-                    },
-                    None,
-                    Some(&mut texture),
-                )
-                .map_err(|e| format!("CreateTexture2D failed: {e}"))?;
-            let texture = texture.unwrap();
             let mut gl_texture = 0;
             (fns.gen_textures)(1, &mut gl_texture);
             let object = (fns.dx_register_object)(
@@ -389,21 +445,6 @@ impl<'a> Surface<'a> {
         }
     }
 
-    /// Has `render` draw into the framebuffer it's given, and shows that.
-    fn draw(&self, render: impl FnOnce(u32, (i32, i32))) {
-        let Some(target) = &self.target else { return };
-        let fns = &self.gl.fns;
-        unsafe {
-            (fns.dx_lock_objects)(self.dx_device, 1, &target.object);
-            render(self.fbo, self.size);
-            (fns.dx_unlock_objects)(self.dx_device, 1, &target.object);
-            if let Ok(buffer) = self.swap_chain.GetBuffer::<ID3D11Texture2D>(0) {
-                self.context.CopyResource(&buffer, &target.texture);
-            }
-            let _ = self.swap_chain.Present(1, DXGI_PRESENT(0));
-        }
-    }
-
     fn release_target(&mut self) {
         if let Some(target) = self.target.take() {
             unsafe {
@@ -411,6 +452,114 @@ impl<'a> Surface<'a> {
                 (self.gl.fns.delete_textures)(1, &target.gl_texture);
             }
         }
+    }
+}
+
+impl Target for Surface<'_> {
+    fn swap_chain(&self) -> &IDXGISwapChain1 {
+        &self.swap_chain
+    }
+
+    fn size(&self) -> (i32, i32) {
+        self.size
+    }
+
+    fn resize(&mut self, size: (i32, i32)) -> Result<(), String> {
+        self.release_target();
+        unsafe {
+            // Nothing may still refer to the old buffers.
+            self.context.ClearState();
+            self.context.Flush();
+        }
+        resize_buffers(&self.swap_chain, size)?;
+        self.target = Some(self.share_texture(size)?);
+        self.size = size;
+        Ok(())
+    }
+
+    fn draw(&self, render: impl FnOnce(u32, (i32, i32))) {
+        let Some(target) = &self.target else { return };
+        let fns = &self.gl.fns;
+        unsafe {
+            (fns.dx_lock_objects)(self.dx_device, 1, &target.object);
+            render(self.fbo, self.size);
+            (fns.dx_unlock_objects)(self.dx_device, 1, &target.object);
+        }
+        present(&self.swap_chain, &self.context, &target.texture);
+    }
+}
+
+fn resize_buffers(swap_chain: &IDXGISwapChain1, (w, h): (i32, i32)) -> Result<(), String> {
+    unsafe { swap_chain.ResizeBuffers(2, w as u32, h as u32, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SWAP_CHAIN_FLAG(0)) }
+        .map_err(|e| format!("ResizeBuffers({w}x{h}) failed: {e}"))
+}
+
+/// Copies what was drawn into the swap chain, and shows it.
+fn present(swap_chain: &IDXGISwapChain1, context: &ID3D11DeviceContext, texture: &ID3D11Texture2D) {
+    unsafe {
+        if let Ok(buffer) = swap_chain.GetBuffer::<ID3D11Texture2D>(0) {
+            context.CopyResource(&buffer, texture);
+        }
+        let _ = swap_chain.Present(1, DXGI_PRESENT(0));
+    }
+}
+
+/// ANGLE: draws with Direct3D into a texture of the tile's own device, which
+/// is copied into the layer's swap chain. The decoder shares the device.
+struct AngleSurface {
+    // Before the device: ANGLE is still using it.
+    angle: AngleContext,
+    device: ID3D11Device,
+    context: ID3D11DeviceContext,
+    swap_chain: IDXGISwapChain1,
+    texture: ID3D11Texture2D,
+    size: (i32, i32),
+}
+
+impl AngleSurface {
+    fn new(
+        mut angle: AngleContext,
+        device: ID3D11Device,
+        context: ID3D11DeviceContext,
+        adapter: &IDXGIAdapter,
+    ) -> Result<Self, String> {
+        // The decoder works on the device from threads of its own.
+        if let Ok(multithread) = device.cast::<ID3D11Multithread>() {
+            let _ = unsafe { multithread.SetMultithreadProtected(true) };
+        }
+        let swap_chain = composition_swap_chain(&device, adapter)?;
+        let size = (1, 1);
+        let texture = render_texture(&device, size)?;
+        angle.set_target(&texture, size)?;
+        Ok(AngleSurface { angle, device, context, swap_chain, texture, size })
+    }
+}
+
+impl Target for AngleSurface {
+    fn swap_chain(&self) -> &IDXGISwapChain1 {
+        &self.swap_chain
+    }
+
+    fn size(&self) -> (i32, i32) {
+        self.size
+    }
+
+    // No ClearState here: ANGLE keeps track of what it set on the device,
+    // and draws only into its own texture.
+    fn resize(&mut self, size: (i32, i32)) -> Result<(), String> {
+        self.angle.flush();
+        resize_buffers(&self.swap_chain, size)?;
+        let texture = render_texture(&self.device, size)?;
+        self.angle.set_target(&texture, size)?;
+        self.texture = texture;
+        self.size = size;
+        Ok(())
+    }
+
+    fn draw(&self, render: impl FnOnce(u32, (i32, i32))) {
+        render(0, self.size);
+        self.angle.flush();
+        present(&self.swap_chain, &self.context, &self.texture);
     }
 }
 

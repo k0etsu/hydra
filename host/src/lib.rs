@@ -1,3 +1,4 @@
+mod angle;
 mod chat;
 mod chatterino;
 mod commands;
@@ -119,10 +120,7 @@ fn webview2_installed() -> bool {
 /// HYDRA_TOOLS uses another folder instead (the smoke test's stand-ins).
 /// Returns the bundled yt-dlp, if there is one.
 fn use_bundled_tools() -> Option<PathBuf> {
-    let exe_tools = std::env::current_exe().ok()?.parent()?.join("tools");
-    let dev_tools = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tools");
-    let own_tools = std::env::var_os("HYDRA_TOOLS").map(PathBuf::from);
-    let tools = own_tools.into_iter().chain([exe_tools, dev_tools]).find(|d| d.is_dir())?;
+    let tools = tools_dir()?;
     let mut path = vec![tools.clone(), tools.join("streamlink").join("bin")];
     if let Some(existing) = std::env::var_os("PATH") {
         path.extend(std::env::split_paths(&existing));
@@ -132,6 +130,14 @@ fn use_bundled_tools() -> Option<PathBuf> {
     }
     let yt_dlp = tools.join("yt-dlp.exe");
     yt_dlp.exists().then_some(yt_dlp)
+}
+
+/// HYDRA_TOOLS, else tools/ next to hydra.exe, else the source folder's.
+fn tools_dir() -> Option<PathBuf> {
+    let exe_tools = std::env::current_exe().ok()?.parent()?.join("tools");
+    let dev_tools = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tools");
+    let own_tools = std::env::var_os("HYDRA_TOOLS").map(PathBuf::from);
+    own_tools.into_iter().chain([exe_tools, dev_tools]).find(|d| d.is_dir())
 }
 
 /// YouTube changes often break older yt-dlp versions, so the bundled copy
