@@ -342,12 +342,14 @@ fn ensure_plugin() -> Result<Option<String>, String> {
 }
 
 /// Writes the plugin's files into `dir` where they differ: whether any did.
+/// Line endings don't count: releases up to 1.3.0-rc.1 were built with CRLF.
 fn install_plugin(dir: &std::path::Path) -> std::io::Result<bool> {
     std::fs::create_dir_all(dir)?;
     let mut changed = false;
     for (name, text) in PLUGIN_FILES {
         let path = dir.join(name);
-        if std::fs::read_to_string(&path).ok().as_deref() != Some(text) {
+        let installed = std::fs::read_to_string(&path).ok().map(|t| t.replace('\r', ""));
+        if installed.as_deref() != Some(&text.replace('\r', "")) {
             std::fs::write(&path, text)?;
             changed = true;
         }
@@ -479,6 +481,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert!(install_plugin(&dir).unwrap());
         assert!(!install_plugin(&dir).unwrap(), "nothing to change");
+        std::fs::write(dir.join("init.lua"), PLUGIN_FILES[1].1.replace('\n', "\r\n")).unwrap();
+        assert!(!install_plugin(&dir).unwrap(), "only line endings differ");
         std::fs::write(dir.join("init.lua"), "-- older").unwrap();
         assert!(install_plugin(&dir).unwrap());
         assert_eq!(std::fs::read_to_string(dir.join("init.lua")).unwrap(), PLUGIN_FILES[1].1);
