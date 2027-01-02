@@ -14,6 +14,7 @@ export function decoderOptions(angle: boolean, current: string | null): DecoderO
     ...(angle ? [{ value: "d3d11va", label: "d3d11va" }] : []),
     { value: "d3d11va-copy", label: "d3d11va-copy" },
     { value: "dxva2-copy", label: "dxva2-copy" },
+    { value: "vulkan-copy", label: "vulkan-copy" },
     { value: "no", label: "Software (CPU)" },
   ];
   if (current !== null && !options.some((o) => o.value === current)) options.push({ value: current, label: current });

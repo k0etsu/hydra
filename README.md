@@ -462,11 +462,12 @@ To use ANGLE, turn on **Draw with ANGLE** in Settings, under Advanced. The tiles
 shows `d3d11va` for the ones that got it.
 
 To try another decoder, pick one under **Decoder** there: `nvdec` (NVIDIA only), `d3d11va`
-(with ANGLE only), `d3d11va-copy`, `dxva2-copy`, or Software, where the CPU decodes. Every tile
-then uses it, `nvdec` past the video memory budget too; **Automatic** goes back to Hydra's
-choice. Tiles you add use the new setting right away, the open ones the next time Hydra starts.
+(with ANGLE only), `d3d11va-copy`, `dxva2-copy`, `vulkan-copy`, or Software, where the CPU
+decodes. Every tile then uses it, `nvdec` past the video memory budget too; **Automatic**
+goes back to Hydra's choice. Tiles you add use the new setting right away, the open ones the
+next time Hydra starts.
 Any other [mpv `hwdec`](https://mpv.io/manual/stable/#options-hwdec) value, such as
-`"vulkan-copy"`, can go in `"decoder"` in `%APPDATA%\hydra\settings.json` with Hydra closed (it
+`"nvdec-copy"`, can go in `"decoder"` in `%APPDATA%\hydra\settings.json` with Hydra closed (it
 saves the file over your change otherwise); the list shows it too. The `HYDRA_HWDEC` environment
 variable does the same and comes first.
 
